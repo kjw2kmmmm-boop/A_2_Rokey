@@ -13,7 +13,7 @@ try:
     from isaacsim.core.utils.viewports import set_camera_view
 
     # 원본 STL은 변경하지 않는다. 설계 단위는 mm로 가정한다.
-    stl_path = Path(__file__).resolve().parent / "assets" / "WET-DRY NOZZLE.stl"
+    stl_path = Path(__file__).resolve().parent / "assets" / "nozzle_lowpoly_1000.stl"
     scale = 0.001
 
     # ASCII 또는 바이너리 STL을 직접 읽어 USD Mesh로 구성한다.
