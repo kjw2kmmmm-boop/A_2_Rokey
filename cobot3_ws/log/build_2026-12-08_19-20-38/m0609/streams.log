@@ -1,0 +1,20 @@
+[0.349s] Invoking command in '/home/rokey/cobot3_ws/src/m0609': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/rokey/cobot3_ws/build/m0609/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/rokey/cobot3_ws/install/m0609/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/m0609 build --build-base /home/rokey/cobot3_ws/build/m0609/build install --record /home/rokey/cobot3_ws/build/m0609/install.log --install-scripts $base/lib/m0609 --single-version-externally-managed install_data
+[0.468s] running egg_info
+[0.475s] writing ../../build/m0609/m0609.egg-info/PKG-INFO
+[0.475s] writing dependency_links to ../../build/m0609/m0609.egg-info/dependency_links.txt
+[0.475s] writing requirements to ../../build/m0609/m0609.egg-info/requires.txt
+[0.475s] writing top-level names to ../../build/m0609/m0609.egg-info/top_level.txt
+[0.489s] reading manifest file '../../build/m0609/m0609.egg-info/SOURCES.txt'
+[0.489s] adding license file 'LICENSE'
+[0.489s] writing manifest file '../../build/m0609/m0609.egg-info/SOURCES.txt'
+[0.489s] running build
+[0.489s] running build_py
+[0.489s] running install
+[0.492s] running install_lib
+[0.499s] running install_data
+[0.499s] running install_egg_info
+[0.507s] removing '/home/rokey/cobot3_ws/install/m0609/lib/python3.12/site-packages/m0609-0.0.0-py3.12.egg-info' (and everything under it)
+[0.507s] Copying ../../build/m0609/m0609.egg-info to /home/rokey/cobot3_ws/install/m0609/lib/python3.12/site-packages/m0609-0.0.0-py3.12.egg-info
+[0.507s] running install_scripts
+[0.557s] writing list of installed files to '/home/rokey/cobot3_ws/build/m0609/install.log'
+[0.570s] Invoked command in '/home/rokey/cobot3_ws/src/m0609' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/rokey/cobot3_ws/build/m0609/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/rokey/cobot3_ws/install/m0609/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../../build/m0609 build --build-base /home/rokey/cobot3_ws/build/m0609/build install --record /home/rokey/cobot3_ws/build/m0609/install.log --install-scripts $base/lib/m0609 --single-version-externally-managed install_data
