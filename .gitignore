@@ -1,0 +1,29 @@
+# colcon 빌드 결과
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 에디터
+.vscode/
+.idea/
+
+# 데이터 · 모델 (용량 큼)
+*.mcap
+*.db3
+*.pt
+
+# 프론트엔드
+node_modules/
+frontend/dist/
+frontend/build/
+
+# DB · 환경변수
+*.sqlite
+*.sqlite3
+.env
