@@ -1,0 +1,41 @@
+{
+    "version": "1.0",
+    "file_records": [
+        {
+            "source_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/Clearpath/RidgebackUr/ridgeback_ur5.usd",
+            "source_hash": "ebcd2a8959a06e221792f4cc560bed29af37c8cb",
+            "target_url": "./ridgeback_ur5.usd",
+            "target_hash": "d7a88c2da713d28c11a25ef0d1397721a5fdcc8a"
+        },
+        {
+            "source_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/Clearpath/RidgebackUr/configuration/ridgeback_ur5_robot_schema.usd",
+            "source_hash": "b8922972ed2ec25ec9b5295bc47a46c06151e9b7",
+            "target_url": "./configuration/ridgeback_ur5_robot_schema.usd",
+            "target_hash": "0d6ae70794a2d7991f83bdc4d53ce0e912f38a18"
+        },
+        {
+            "source_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Environments/Grid/default_environment.usd",
+            "source_hash": "1e8a624b2558ee96c7e17c187088bda5330b61bb",
+            "target_url": "./Environments/Grid/default_environment.usd",
+            "target_hash": "7053b68ecbbf82c4fecc572ef20dba64560a051c"
+        },
+        {
+            "source_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Environments/Grid/Materials/Textures/WireframeBlur_basecolor.png",
+            "source_hash": "981013c4855f01411ccf74e5b7cabb6b2155f516",
+            "target_url": "./Environments/Grid/Materials/Textures/WireframeBlur_basecolor.png",
+            "target_hash": "e70b69d16b1f136d4493952e411cc9dcaa02e825"
+        },
+        {
+            "source_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Environments/Grid/Materials/Textures/WireframeBlur_blue.png",
+            "source_hash": "6a989a8128b8101db37167f421473d22ed2c4eee",
+            "target_url": "./Environments/Grid/Materials/Textures/WireframeBlur_blue.png",
+            "target_hash": "b7f99aa40c63fc621cf023314d5a6438a3dfedba"
+        },
+        {
+            "source_url": "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Environments/Grid/Materials/Textures/Wireframe_blue.png",
+            "source_hash": "089460953c4996cc198cc79b811cc311a439ad43",
+            "target_url": "./Environments/Grid/Materials/Textures/Wireframe_blue.png",
+            "target_hash": "edd0063c1b83fe9cfd94adef0bbf75f98a9b3335"
+        }
+    ]
+}
