@@ -1,0 +1,8 @@
+# ROS2 build artifacts
+build/
+install/
+log/
+
+# Large bag files (exceeds GitHub 100MB limit)
+my_rgb_bag/
+*.mcap
