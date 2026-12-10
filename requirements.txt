@@ -1,0 +1,9 @@
+# pip로만 설치할 수 있는 Python 라이브러리 목록
+# 설치: pip install -r requirements.txt
+#
+# 규칙
+# - ROS 패키지나 apt로 설치할 수 있는 것은 여기가 아니라 src/*/package.xml 에 적는다.
+# - 반드시 버전을 고정한다. 예) ultralytics==8.3.0
+# - numpy, opencv-python 은 추가하지 않는다 (시스템 apt 버전과 충돌해 cv_bridge가 깨질 수 있음).
+#
+# 아래에 한 줄에 하나씩 추가
