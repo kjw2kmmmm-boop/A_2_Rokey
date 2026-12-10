@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    customLayerData = {
+        string description = "One metre long panel; scene instances provide actual dimensions."
+    }
+    defaultPrim = "WallPanel"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "WallPanel"
+{
+    def Cube "Body" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        color3f[] primvars:displayColor = [(0.61, 0.67, 0.7)]
+        double size = 1
+        float3 xformOp:scale = (1, 1, 1)
+        double3 xformOp:translate = (0, 0, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+

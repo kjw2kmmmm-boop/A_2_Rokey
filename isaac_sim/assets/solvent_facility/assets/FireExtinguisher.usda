@@ -1,0 +1,96 @@
+#usda 1.0
+(
+    defaultPrim = "FireExtinguisher"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "FireExtinguisher"
+{
+    uniform token[] xformOpOrder = []
+
+    def Cylinder "Body" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Z"
+        float3[] extent = [(-0.08, -0.08, -0.275), (0.08, 0.08, 0.275)]
+        double height = 0.55
+        rel material:binding = </FireExtinguisher/Looks/SafetyRed>
+        color3f[] primvars:displayColor = [(0.8, 0.05, 0.05)]
+        double radius = 0.08
+        double3 xformOp:translate = (0, 0, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "Top" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.08, -0.08, -0.08), (0.08, 0.08, 0.08)]
+        rel material:binding = </FireExtinguisher/Looks/SafetyRed>
+        color3f[] primvars:displayColor = [(0.8, 0.05, 0.05)]
+        double radius = 0.08
+        double3 xformOp:translate = (0, 0, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cylinder "Valve" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Z"
+        float3[] extent = [(-0.02, -0.02, -0.03), (0.02, 0.02, 0.03)]
+        double height = 0.06
+        rel material:binding = </FireExtinguisher/Looks/SteelDark>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double radius = 0.02
+        double3 xformOp:translate = (0, 0, 0.7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cube "Stand" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </FireExtinguisher/Looks/SteelDark>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.25, 0.25, 0.04)
+        double3 xformOp:translate = (0, 0, 0.02)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "SafetyRed"
+        {
+            token outputs:surface.connect = </FireExtinguisher/Looks/SafetyRed/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.05, 0.05)
+                float inputs:metallic = 0.1
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+
+        def Material "SteelDark"
+        {
+            token outputs:surface.connect = </FireExtinguisher/Looks/SteelDark/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.18, 0.19, 0.2)
+                float inputs:metallic = 0.7
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }
+        }
+    }
+}
+

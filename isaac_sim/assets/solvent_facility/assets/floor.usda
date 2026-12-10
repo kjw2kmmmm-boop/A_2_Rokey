@@ -1,0 +1,39 @@
+#usda 1.0
+(
+    customLayerData = {
+        string description = "CAD 12 m by 7 m; top elevation 0 m."
+    }
+    defaultPrim = "Floor"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Floor"
+{
+    def Cube "Slab" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </Floor/LightGrayEpoxy>
+        color3f[] primvars:displayColor = [(0.7, 0.71, 0.72)]
+        double size = 1
+        float3 xformOp:scale = (12, 7, 0.18)
+        double3 xformOp:translate = (6, 3.5, -0.09)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Material "LightGrayEpoxy"
+    {
+        token outputs:surface.connect = </Floor/LightGrayEpoxy/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.7, 0.71, 0.72)
+            float inputs:metallic = 0
+            float inputs:roughness = 0.35
+            token outputs:surface
+        }
+    }
+}
+
