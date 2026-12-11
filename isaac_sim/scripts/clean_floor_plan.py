@@ -204,6 +204,10 @@ class ToolGeometry:
     handle_m: tuple = (0.022, 0.50, 0.60)            # 손잡이 (그리퍼가 잡는 곳)
     peg_m: tuple = (0.036, 0.60, 0.70)               # 도킹 핀 (슬롯 컵 안쪽 반지름 0.045 에 꽂힘)
     mass_kg: float = 1.2
+    # 호스 연결구: 손이 쥐는 곳(손잡이 0.50~0.60) 바로 아래 막대에서 +y 쪽으로 비스듬히 나온 짧은 관
+    hose_port_height_m: float = 0.465                # 연결구 뿌리 높이 (막대 표면)
+    hose_port_tilt_deg: float = 60.0                 # 연결구가 '막대 아래 방향'에서 +y 쪽으로 기운 각도
+    hose_cuff_m: tuple = (0.019, 0.055)              # 연결구 관 반지름, 길이
 
     @property
     def length_m(self) -> float:
@@ -213,6 +217,31 @@ class ToolGeometry:
     def grasp_m(self) -> float:
         """손잡이 가운데 (도구 원점에서)."""
         return (self.handle_m[1] + self.handle_m[2]) / 2
+
+
+@dataclass
+class TankGeometry:
+    """
+    몸체 위 수거통 (빨아들인 액체가 모이는 통). 좌표는 base_link 프레임 m.
+
+    슬롯 왼쪽 뒤에 둔다: 보관 자세에서 흡입기 연결구가 이쪽(-x, +y)을 향해 호스가 짧게 이어진다.
+    호스는 통 안 자동 감김 릴에 감겨 있다가 필요한 만큼 풀려 나온다 (hose_paid_out_m).
+    ⚠ 로봇 에셋의 홀더 배치는 확인하지 못했다. 홀더·다른 툴과 겹치면 center_xy_m 을 옮긴다.
+    """
+
+    center_xy_m: tuple = (-0.36, 0.28)
+    radius_m: float = 0.065                          # 통 바깥 반지름
+    height_m: float = 0.20                           # 통 높이 (뚜껑 제외)
+    wall_m: float = 0.004
+    lid_m: float = 0.025                             # 뚜껑 두께
+    inlet_m: tuple = (0.02, 0.05)                    # 뚜껑 위 흡입구 관 반지름, 높이
+    initial_level_m: float = 0.015                   # 처음부터 고여 있는 액체 높이
+
+    def inner_area_m2(self) -> float:
+        return math.pi * (self.radius_m - self.wall_m) ** 2
+
+    def inner_height_m(self) -> float:
+        return self.height_m - self.wall_m
 
 
 @dataclass
@@ -239,6 +268,12 @@ class CleanParams:
     joint_speed_rad_s: float = 0.6
     grip_dwell_sec: float = 1.5
     grip_up_sign: float = 1.0                        # 헤드가 아래일 때 그리퍼 y 축이 위(+1)/아래(-1)
+    tank: TankGeometry = field(default_factory=TankGeometry)
+    hose_radius_m: float = 0.016                     # 호스 바깥 반지름
+    hose_length_m: float = 2.1                       # 호스 전체 길이 (경로 전체 최대 거리 1.68 m 보다 길어야 끊기지 않는다)
+    # 수거통 안 자동 감김 릴: 두 끝 거리 × 비율 + 여유 만큼만 풀려 나오고 나머지는 감겨 있다
+    hose_slack_ratio: float = 1.15
+    hose_slack_extra_m: float = 0.12
 
     @property
     def grasp_from_bottom_m(self) -> float:
@@ -616,3 +651,165 @@ def clearance_report(model: ArmModel, plan: Plan, p: CleanParams, samples: int =
                 worst_floor, where_floor = pt[2] - p.floor_z_m, seg.name
     return {'deck_clearance_m': worst_deck, 'deck_where': where_deck,
             'floor_clearance_m': worst_floor, 'floor_where': where_floor}
+
+
+# ── 호스·수거통 (보이기만 하는 모양, 물리 없음) ───────────────
+def hose_port_in_tool(geom: ToolGeometry) -> tuple:
+    """
+    도구 프레임에서 호스 연결구. 반환: (뿌리 점, 끝 점, 바깥 방향 단위벡터).
+
+    호스는 끝 점에서 바깥 방향으로 나간다. 연결구 관은 뿌리 → 끝.
+    """
+    tilt = math.radians(geom.hose_port_tilt_deg)
+    direction = np.array([0.0, math.sin(tilt), -math.cos(tilt)])
+    root = np.array([0.0, geom.wand_m[0], geom.hose_port_height_m])
+    return root, root + direction * geom.hose_cuff_m[1], direction
+
+
+def tank_inlet(p: CleanParams) -> tuple:
+    """수거통 흡입구 관 끝 (base_link) 과 호스가 나가는 방향 (위)."""
+    t = p.tank
+    top = p.deck_top_m + t.height_m + t.lid_m + t.inlet_m[1]
+    return np.array([t.center_xy_m[0], t.center_xy_m[1], top]), np.array([0.0, 0.0, 1.0])
+
+
+HOSE_DRAPE_SLOPE = 2.5   # 몸체 모서리에서 흘러내리는 기울기 (밖으로 1 m 당 내려가는 높이)
+HOSE_EDGE_ROUND_M = 0.05  # 모서리 바깥 이만큼은 몸체 높이로 받친다 (호스 마디가 모서리를 가로질러 뚫지 않게)
+
+
+def hose_paid_out_m(start, end, p: CleanParams) -> float:
+    """릴에서 풀려 나온 호스 길이: 두 끝 거리에 여유를 더하되 호스 전체 길이를 넘지 않는다."""
+    chord = float(np.linalg.norm(np.asarray(end, float) - np.asarray(start, float)))
+    return min(p.hose_length_m, chord * p.hose_slack_ratio + p.hose_slack_extra_m)
+
+
+def _bezier(p0, p1, p2, p3, u: np.ndarray) -> np.ndarray:
+    u = u[:, None]
+    return (1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u ** 2 * p2 + u ** 3 * p3
+
+
+def _polyline_length(points: np.ndarray) -> float:
+    return float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
+
+
+def hose_points(start, start_dir, end, end_dir, length_m: float, segments: int, p: CleanParams) -> tuple:
+    """
+    길이가 정해진 호스 모양 (양 끝 방향을 따라 나온 뒤 중력으로 처진 3차 베지어 곡선).
+
+    로봇 몸체 윗면·수거통·바닥 아래로 들어간 점은 그 위로 올린다 (얹혀 흘러내리는 모양, _keep_hose_outside).
+    이렇게 맞춘 뒤의 곡선 길이가 length_m 이 되도록 처짐량을 이분법으로 고른다.
+    반환: (점 (segments+1, 3), 팽팽함 = 두 끝 사이 거리 / 호스 길이). 팽팽함이 1 을 넘으면 호스가 모자란 것.
+    """
+    p0, p3 = np.asarray(start, float), np.asarray(end, float)
+    d0 = np.asarray(start_dir, float) / np.linalg.norm(start_dir)
+    d3 = np.asarray(end_dir, float) / np.linalg.norm(end_dir)
+    chord = float(np.linalg.norm(p3 - p0))
+    arm = float(np.clip(0.25 * chord + 0.05, 0.05, 0.30))     # 연결구에서 곧게 나오는 정도
+    fine = np.linspace(0.0, 1.0, 4 * segments + 1)
+    down = np.array([0.0, 0.0, -1.0])
+
+    def curve(sag: float, u: np.ndarray) -> np.ndarray:
+        points = _bezier(p0, p0 + d0 * arm + down * sag, p3 + d3 * arm + down * sag, p3, u)
+        return _keep_hose_outside(points, p)
+
+    low, high = 0.0, length_m
+    if _polyline_length(curve(0.0, fine)) < length_m:
+        for _ in range(40):
+            mid = (low + high) / 2
+            if _polyline_length(curve(mid, fine)) < length_m:
+                low = mid
+            else:
+                high = mid
+    return curve(low, np.linspace(0.0, 1.0, segments + 1)), chord / length_m
+
+
+def _keep_hose_outside(points: np.ndarray, p: CleanParams) -> np.ndarray:
+    """
+    호스 점을 받침 높이 위로 올린다 (양 끝 점은 연결구라 그대로).
+
+    받침: 로봇 몸체 윗면과 수거통 뚜껑. 둘 다 가장자리 밖 HOSE_EDGE_ROUND_M 까지는 같은 높이로 받치고
+    그 뒤로는 HOSE_DRAPE_SLOPE 로 낮아진다 → 호스가 모서리를 넘어 흘러내리고, 마디 직선이 모서리를 뚫지 않는다.
+    """
+    points = points.copy()
+    inner = points[1:-1]
+    r = p.hose_radius_m
+    hx, hy = p.deck_half_m
+    outside_deck = np.hypot(np.maximum(np.abs(inner[:, 0]) - hx, 0.0), np.maximum(np.abs(inner[:, 1]) - hy, 0.0))
+    tank = p.tank
+    tank_top = p.deck_top_m + tank.height_m + tank.lid_m
+    tank_dist = np.linalg.norm(inner[:, :2] - np.asarray(tank.center_xy_m, float), axis=1)
+    outside_tank = np.maximum(tank_dist - tank.radius_m, 0.0)
+    support = np.maximum.reduce([
+        np.full(len(inner), p.floor_z_m),
+        p.deck_top_m - HOSE_DRAPE_SLOPE * np.maximum(outside_deck - HOSE_EDGE_ROUND_M, 0.0),
+        tank_top - HOSE_DRAPE_SLOPE * np.maximum(outside_tank - HOSE_EDGE_ROUND_M, 0.0),
+    ])
+    inner[:, 2] = np.maximum(inner[:, 2], support + r)
+    points[1:-1] = inner
+    return points
+
+
+def segment_matrix(a, b) -> np.ndarray:
+    """a → b 를 잇는 '높이 1, z 축, 가운데 원점' 원기둥의 자세 4x4 (z 열에 길이 배율이 들어간다)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    axis = b - a
+    length = float(np.linalg.norm(axis))
+    z = axis / length if length > 1e-9 else np.array([0.0, 0.0, 1.0])
+    helper = np.array([1.0, 0.0, 0.0]) if abs(z[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    x = np.cross(helper, z)
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    m = np.eye(4)
+    m[:3, :3] = np.column_stack([x, y, z * max(length, 1e-6)])
+    m[:3, 3] = (a + b) / 2
+    return m
+
+
+def tank_level_m(collected_m3: float, tank: TankGeometry) -> float:
+    """빨아들인 부피 → 통 안 액체 높이 (처음 고인 높이 포함, 통 안쪽 높이를 넘지 않음)."""
+    level = tank.initial_level_m + max(collected_m3, 0.0) / tank.inner_area_m2()
+    return min(level, tank.inner_height_m())
+
+
+def held_tool_pose(model: ArmModel, plan: Plan, q, attached: bool) -> np.ndarray:
+    """지금 도구 자세 (base_link): 잡고 있으면 손을 따라가고, 아니면 슬롯 보관 자세."""
+    return tool_pose(model, plan, q) if attached else plan.tool_rest
+
+
+def hose_report(model: ArmModel, plan: Plan, p: CleanParams, samples: int = 600) -> dict:
+    """
+    경로 전체에서 수거통 흡입구 ↔ 흡입기 연결구 거리를 재서 호스가 모자라지 않은지 본다.
+
+    잡고 있는 구간(tool_attached)뿐 아니라 '잡기'·'놓기' 같은 경계도 포함하려고 두 경우를 다 잰다.
+    반환: {'max_distance_m', 'where', 'tautness'} (tautness = 최대 거리 / 호스 길이, 1 미만이어야 한다)
+    """
+    inlet, _ = tank_inlet(p)
+    _, port_end, _ = hose_port_in_tool(p.tool)
+    worst, where = 0.0, ''
+    for t in np.linspace(0.0, plan.duration_sec, samples):
+        q, seg = plan.sample(t)
+        for attached in {seg.tool_attached, seg.name in ('잡기', '놓기')}:
+            port = (held_tool_pose(model, plan, q, attached) @ np.append(port_end, 1.0))[:3]
+            dist = float(np.linalg.norm(port - inlet))
+            if dist > worst:
+                worst, where = dist, seg.name
+    return {'max_distance_m': worst, 'where': where, 'tautness': worst / p.hose_length_m}
+
+
+def tank_clearance(model: ArmModel, plan: Plan, p: CleanParams, samples: int = 600) -> dict:
+    """팔 링크·도구 표면 점이 수거통(원기둥, 흡입구 포함)에 가장 가까이 가는 거리 (음수면 겹침)."""
+    t_geo = p.tank
+    center = np.asarray(t_geo.center_xy_m, float)
+    top = tank_inlet(p)[0][2]
+    worst, where = 1e9, ''
+    for t in np.linspace(0.0, plan.duration_sec, samples):
+        q, seg = plan.sample(t)
+        pts = [f[:3, 3] for f in model.link_frames(q)[2:]]
+        pts += tool_sample_points(held_tool_pose(model, plan, q, seg.tool_attached), p.tool)
+        for pt in pts:
+            radial = float(np.linalg.norm(pt[:2] - center)) - t_geo.radius_m
+            above = pt[2] - top
+            gap = max(radial, above) if radial < 0 or above < 0 else math.hypot(radial, above)
+            if gap < worst:
+                worst, where = gap, seg.name
+    return {'tank_clearance_m': worst, 'tank_where': where}

@@ -13,6 +13,13 @@ M0609 액체 흡입기 바닥 청소 데모 (Isaac Sim 5.x Script Editor 에서 
   - 잡는 순간 link_6 과 흡입기 사이에 고정 관절을 만들고, 놓을 때 끈다 (그 뒤엔 중력으로 컵에 앉는다)
   - 손(손바닥·손가락)과 흡입기 사이 충돌은 끈다: 손가락이 손잡이를 파고들어 서로 튕기는 것을 막는다
 
+수거통·호스:
+  - 몸체 위 수거통(슬롯 왼쪽 뒤)과 흡입기 연결구(손잡이 아래 막대)를 호스로 늘 이어 둔다 (보관·이동·청소 내내)
+  - 호스는 수거통 안 릴에서 필요한 만큼 풀려 나온 길이의 처진 곡선으로 매 프레임 다시 그린다
+    (몸체 윗면·바닥·수거통을 뚫지 않게 얹힌 모양으로 맞춘다)
+  - 빨아들인 웅덩이 부피만큼 수거통 수위가 오른다 (투명 통 + 옆 수위계)
+  - 수거통·호스는 보이기만 하는 모양이다 (충돌·질량 없음 → 흡입기 잡기·꽂기 물리에 영향 없음)
+
 손 (Allegro Hand, NVIDIA 에셋):
   - 손의 강체·관절은 이름이 아니라 'link_6 에 관절로 이어진 것'으로 찾는다. 손바닥 링크 이름만 HAND_PALM_LINK 로 준다
   - TCP(손잡이를 쥐는 점)는 스테이지의 link_6 → 손바닥 고정 관절 값 + PALM_* 설정으로 계산한다
@@ -35,6 +42,8 @@ M0609 액체 흡입기 바닥 청소 데모 (Isaac Sim 5.x Script Editor 에서 
   - 팔은 계산한 관절 목표값을 보내는 개루프 제어 (실제 위치를 다시 읽어 고치지 않는다)
   - 베이스는 움직이지 않는다. 청소 범위는 로봇 앞 0.88~1.12 m, 좌우 ±0.2 m
   - 흡입 효과(웅덩이 줄어듦)는 계획한 헤드 위치로 계산한다
+  - 호스는 계획한 도구 자세를 따라 그린다 (물리 호스가 아니라 당기는 힘이 없다)
+  - ⚠ 수거통 위치는 로봇 에셋의 홀더 배치를 확인하지 못하고 정했다. 겹치면 CleanParams.tank.center_xy_m 을 옮긴다
 """
 import os
 import sys
@@ -73,16 +82,21 @@ DEMO_ROOT = '/World/CleanDemo'
 PHYSICS_TOOL = True                       # False: 물리 없이 손에 붙어 다니는 모양만 (문제 생길 때 비교용)
 # 손 (Allegro Hand). 축·거리는 손바닥 링크 프레임 기준
 HAND_SEARCH_ROOT = ROBOT_ROOT             # 손 관절을 찾을 범위 (손을 로봇 밖 prim 으로 붙였으면 그 경로 또는 '/')
-HAND_PALM_LINK = 'palm_link'              # ⚠ 손바닥 강체 이름. 못 찾으면 찾은 강체 이름들을 출력한다
+HAND_PALM_LINK = 'palm_link'              # ⚠ 손바닥 강체 이름. 못 찾으면 찾은 강체 이름을 출력하고 RG2 TCP 로 동작
+LEGACY_TCP_OFFSET_M = 0.15                # 손바닥을 못 찾을 때 (RG2 에셋) link_6 에서 손가락 사이까지
 PALM_NORMAL_AXIS = '-x'                   # ⚠ 손바닥이 바라보는 방향 (Allegro URDF: 엄지가 -x 쪽, 손가락은 +z 로 뻗음)
 PALM_WIDTH_AXIS = '+y'                    # ⚠ 검지(+y) ↔ 약지 방향. 손잡이를 이 방향으로 쥔다
 GRASP_POINT_IN_PALM_M = (-0.045, 0.0, 0.03)  # ⚠ 쥐었을 때 손잡이 중심 (손바닥 앞 4.5 cm, 손가락 첫마디 높이) 추정값
 # 관절 목표 각도 [(이름 정규식, deg)], 위에서부터 처음 맞는 값. 관절 한계로 자르므로 이름이 달라도 안전하다
 # ⚠ 이름은 Isaac Lab Allegro 이름(index/middle/ring/thumb_joint_0~3) 기준. 다르면 시작 때 출력되는 이름에 맞춘다
 HAND_OPEN_RULES = [('thumb_joint_0', 60.0), ('.*', 0.0)]   # 엄지는 처음부터 손바닥 맞은편으로 돌려 둔다
-HAND_CLOSED_RULES = [('thumb_joint_0', 80.0), ('thumb_joint_.*', 40.0),
+HAND_CLOSED_RULES = [('finger_joint', 30.0),                  # RG2 에셋으로 돌릴 때
+                     ('thumb_joint_0', 80.0), ('thumb_joint_.*', 40.0),
                      ('.*_joint_0', 0.0),                       # 손가락 벌림 관절은 그대로
                      ('.*', 55.0)]                              # 나머지 굽힘 관절
+HOSE_SEGMENTS = 28                        # 호스를 그리는 원기둥 수 (많을수록 매끈, 매 프레임 갱신)
+HOSE_MIN_SLACK = 0.9                      # 경로 최대 거리 / 호스 길이 가 이보다 크면 호스를 늘린다
+TANK_SHELL_OPACITY = 0.35                 # 수거통 벽 불투명도 (렌더러가 투명을 안 보여 줘도 옆 수위계로 보인다)
 PUDDLE_CENTER_M = (1.0, 0.0)              # base_link 기준 웅덩이 중심 (청소 범위 안)
 PUDDLE_RADIUS_M = (0.11, 0.17)            # x, y 반지름
 PUDDLE_CELL_M = 0.03
@@ -91,7 +105,8 @@ SUCTION_RATE_MPS = 0.004                  # 헤드 밑에서 초당 줄어드는
 SPILL_RADIUS_M = 0.10                     # 팀원 spill 에 넘기는 흡입 반경 (헤드 폭 0.24 를 원으로 근사)
 LEAK_COLOR = (0.30, 0.18, 0.07)
 COLORS = {'body': (0.12, 0.45, 0.85), 'dark': (0.08, 0.08, 0.09), 'metal': (0.78, 0.80, 0.83),
-          'grip': (0.15, 0.15, 0.17), 'peg': (0.35, 0.36, 0.38)}
+          'grip': (0.15, 0.15, 0.17), 'peg': (0.35, 0.36, 0.38), 'hose': (0.10, 0.11, 0.13),
+          'tank': (0.80, 0.86, 0.90)}
 
 
 class CleanFloorDemo:
@@ -122,9 +137,13 @@ class CleanFloorDemo:
         self.plan = plan_lib.plan_cleaning(self.model, self.params)
         print(f'[청소 데모] 경로 {len(self.plan.segments)}구간, {self.plan.duration_sec:.0f}초, '
               f'IK 최대 오차 {self.plan.worst_ik_error_m * 1000:.1f} mm')
+        self._check_hose_and_tank()
         self.base_world = usd.world_transform(self.stage, self.base_path)
+        self.collected_m3 = 0.0
         self._make_tool()
         self._make_puddle()
+        self._make_tank()
+        self._make_hose()
         self.t, self.segment_name, self.cleaning_on = 0.0, None, False
         self.loop = sim_loop.UpdateLoop(self._on_update, name='clean_floor_demo')
         self.attached = False
@@ -158,21 +177,6 @@ class CleanFloorDemo:
                 if body0 and body1:
                     joints.append((prim, body0, body1))
         hand_bodies = plan_lib.connected_bodies([(b0, b1) for _, b0, b1 in joints], self.link6_path, arm_bodies)
-        palms = [b for b in hand_bodies if b.rsplit('/', 1)[-1] == HAND_PALM_LINK]
-        if not palms:
-            names = sorted(b.rsplit('/', 1)[-1] for b in hand_bodies)
-            raise RuntimeError(f'link_6 에 이어진 강체 중 {HAND_PALM_LINK} 가 없습니다. 찾은 강체: {names}. '
-                               'HAND_PALM_LINK 를 고치거나 손이 link_6 에 관절로 붙어 있는지 확인하세요')
-        fixed_edges = []
-        for prim, body0, body1 in joints:
-            if prim.IsA(UsdPhysics.FixedJoint) and body0 in hand_bodies and body1 in hand_bodies:
-                f = arts.joint_frames(prim)
-                fixed_edges.append((body0, body1, plan_lib.make_pose(f['pos0'], f['rot0_wxyz'])
-                                    @ np.linalg.inv(plan_lib.make_pose(f['pos1'], f['rot1_wxyz']))))
-        link6_to_palm = plan_lib.chain_transform(fixed_edges, self.link6_path, palms[0])
-        if link6_to_palm is None:
-            raise RuntimeError(f'link_6 → {HAND_PALM_LINK} 가 고정 관절로만 이어져 있지 않아 TCP 를 계산할 수 없습니다')
-
         self.hand_joints, limits = {}, {}
         for prim, body0, body1 in joints:
             if not (prim.IsA(UsdPhysics.RevoluteJoint) and body0 in hand_bodies and body1 in hand_bodies):
@@ -191,13 +195,33 @@ class CleanFloorDemo:
         self.hand_link_paths = [b for b in hand_bodies
                                 if self.stage.GetPrimAtPath(b).HasAPI(UsdPhysics.RigidBodyAPI)]
 
-        tcp = link6_to_palm @ plan_lib.hand_tcp_in_palm(PALM_NORMAL_AXIS, PALM_WIDTH_AXIS, GRASP_POINT_IN_PALM_M)
+        tcp = self._hand_tcp(joints, hand_bodies)
         print(f'[청소 데모] 손: 강체 {len(hand_bodies)}개, 관절 {len(self.hand_joints)}개 '
               f'{sorted(self.hand_joints)}')
         print(f'[청소 데모] 쥘 때 손 관절(deg): {self.hand_closed}')
         print(f'[청소 데모] TCP (link_6 기준) 위치 {np.round(tcp[:3, 3], 3)} m, '
               f'다가가는 방향 {np.round(tcp[:3, 2], 3)}')
         return tcp
+
+    def _hand_tcp(self, joints: list, hand_bodies: set) -> np.ndarray:
+        """link_6 → TCP. 손바닥(HAND_PALM_LINK)이 있으면 손바닥 기준으로, 없으면 RG2 처럼 link_6 z 로 앞."""
+        from pxr import UsdPhysics
+        palms = [b for b in hand_bodies if b.rsplit('/', 1)[-1] == HAND_PALM_LINK]
+        if not palms:
+            names = sorted(b.rsplit('/', 1)[-1] for b in hand_bodies)
+            print(f'[청소 데모] ⚠ link_6 에 이어진 강체 중 {HAND_PALM_LINK} 가 없어 RG2 TCP '
+                  f'(link_6 z {LEGACY_TCP_OFFSET_M} m) 로 동작합니다. 찾은 강체: {names}')
+            return plan_lib.make_pose((0.0, 0.0, LEGACY_TCP_OFFSET_M))
+        fixed_edges = []
+        for prim, body0, body1 in joints:
+            if prim.IsA(UsdPhysics.FixedJoint) and body0 in hand_bodies and body1 in hand_bodies:
+                f = arts.joint_frames(prim)
+                fixed_edges.append((body0, body1, plan_lib.make_pose(f['pos0'], f['rot0_wxyz'])
+                                    @ np.linalg.inv(plan_lib.make_pose(f['pos1'], f['rot1_wxyz']))))
+        link6_to_palm = plan_lib.chain_transform(fixed_edges, self.link6_path, palms[0])
+        if link6_to_palm is None:
+            raise RuntimeError(f'link_6 → {HAND_PALM_LINK} 가 고정 관절로만 이어져 있지 않아 TCP 를 계산할 수 없습니다')
+        return link6_to_palm @ plan_lib.hand_tcp_in_palm(PALM_NORMAL_AXIS, PALM_WIDTH_AXIS, GRASP_POINT_IN_PALM_M)
 
     def _part(self, path, shape, size, center, color, collide=True, rot_x_deg=0.0):
         """흡입기 부품 하나 (cube: size=(x,y,z), cylinder: size=(반지름, 높이), sphere: size=(반지름,))."""
@@ -235,8 +259,14 @@ class CleanFloorDemo:
         self._part(f'{path}/Wand', 'cylinder', (wr, w1 - w0), (0, 0, (w0 + w1) / 2), c['metal'])
         hr, h0, h1 = g.handle_m
         self._part(f'{path}/Handle', 'cylinder', (hr, h1 - h0), (0, 0, (h0 + h1) / 2), c['grip'])
-        self._part(f'{path}/HoseCuff', 'cylinder', (hr * 0.8, 0.06), (0, 0.035, h1 - 0.03), c['body'],
-                   collide=False, rot_x_deg=60.0)
+        # 호스 연결구: 막대에서 비스듬히 나온 관 (호스가 끝에 끼워진다). 축 z 를 바깥 방향으로 돌린다
+        root, end, direction = plan_lib.hose_port_in_tool(g)
+        cuff_r, cuff_len = g.hose_cuff_m
+        tilt_x_deg = float(np.degrees(np.arctan2(-direction[1], direction[2])))
+        self._part(f'{path}/HoseCuff', 'cylinder', (cuff_r, cuff_len), tuple((root + end) / 2), c['body'],
+                   collide=False, rot_x_deg=tilt_x_deg)
+        self._part(f'{path}/HoseCuffRing', 'cylinder', (cuff_r * 1.15, 0.012), tuple(end - direction * 0.006),
+                   c['dark'], collide=False, rot_x_deg=tilt_x_deg)
         pr, p0, p1 = g.peg_m
         self._part(f'{path}/DockPeg', 'cylinder', (pr, p1 - p0 - 0.01), (0, 0, (p0 + p1 - 0.01) / 2), c['peg'])
         self._part(f'{path}/DockPegTip', 'cylinder', (pr * 0.8, 0.01), (0, 0, p1 - 0.005), c['peg'])
@@ -274,6 +304,112 @@ class CleanFloorDemo:
                 xy.append((x, y))
         self.cell_xy = np.array(xy)
         print(f'[청소 데모] 바닥 웅덩이 셀 {len(self.cells)}개 (base_link 기준 중심 {PUDDLE_CENTER_M} m)')
+
+    # ── 수거통·호스 ──
+    def _check_hose_and_tank(self):
+        """경로 전체에서 호스가 모자라지 않은지, 팔·도구가 수거통과 겹치지 않는지 확인한다."""
+        p = self.params
+        hose = plan_lib.hose_report(self.model, self.plan, p)
+        if hose['tautness'] > HOSE_MIN_SLACK:
+            # 호스가 팽팽해지면 끊긴 것처럼 보이므로 경로에 맞춰 늘린다
+            p.hose_length_m = hose['max_distance_m'] / HOSE_MIN_SLACK
+            print(f"[청소 데모] ⚠ 호스가 모자라 {p.hose_length_m:.2f} m 로 늘렸습니다 "
+                  f"(최대 거리 {hose['max_distance_m']:.2f} m, {hose['where']})")
+        else:
+            print(f"[청소 데모] 호스 {p.hose_length_m:.2f} m, 경로 최대 거리 {hose['max_distance_m']:.2f} m "
+                  f"({hose['where']})")
+        gap = plan_lib.tank_clearance(self.model, self.plan, p)
+        if gap['tank_clearance_m'] < 0.03:
+            print(f"[청소 데모] ⚠ 팔·흡입기가 수거통에 {gap['tank_clearance_m'] * 1000:.0f} mm 까지 붙습니다 "
+                  f"({gap['tank_where']}). CleanParams.tank.center_xy_m 을 옮기세요")
+
+    def _make_tank(self):
+        """몸체 위 수거통: 바닥판 + 투명 벽 + 액체 + 뚜껑 + 흡입구 관 + 옆 수위계. 보이기만 한다."""
+        from pxr import UsdGeom
+        p, t, c = self.params, self.params.tank, COLORS
+        root = f'{DEMO_ROOT}/RecoveryTank'
+        usd.remove_prim_if_exists(self.stage, root)
+        UsdGeom.Xform.Define(self.stage, root)
+        z0 = p.deck_top_m
+
+        def place(name, shape, size, center, color):
+            world = self.base_world @ np.array([*center, 1.0])
+            return usd.define_shape(self.stage, f'{root}/{name}', shape, size, tuple(world[:3]), color)
+
+        cx, cy = t.center_xy_m
+        place('Base', 'cylinder', (t.radius_m, t.wall_m), (cx, cy, z0 + t.wall_m / 2), c['dark'])
+        shell = place('Shell', 'cylinder', (t.radius_m, t.height_m), (cx, cy, z0 + t.height_m / 2), c['tank'])
+        usd.bind_material(shell.GetPrim(), usd.make_preview_material(
+            self.stage, f'{root}/ShellMaterial', c['tank'], roughness=0.1, opacity=TANK_SHELL_OPACITY))
+        lid_z = z0 + t.height_m + t.lid_m / 2
+        place('Lid', 'cylinder', (t.radius_m * 1.04, t.lid_m), (cx, cy, lid_z), c['body'])
+        inlet_r, inlet_h = t.inlet_m
+        place('Inlet', 'cylinder', (inlet_r, inlet_h), (cx, cy, lid_z + t.lid_m / 2 + inlet_h / 2), c['dark'])
+        # 수위계: 통 옆 세로 관 (통 벽이 투명하게 안 보여도 수위를 볼 수 있게)
+        gauge_xy = np.array([cx, cy]) + self._gauge_direction() * (t.radius_m + 0.012)
+        place('GaugeTube', 'cylinder', (0.009, t.height_m * 0.9), (*gauge_xy, z0 + t.height_m * 0.45), c['tank'])
+        # 액체 두 개(통 안, 수위계 안)는 높이 1 원기둥을 수위만큼 늘여 쓴다
+        self.tank_liquid = [
+            (usd.define_shape(self.stage, f'{root}/Liquid', 'cylinder', (t.radius_m - t.wall_m, 1.0),
+                              color_rgb=LEAK_COLOR), (cx, cy)),
+            (usd.define_shape(self.stage, f'{root}/GaugeLiquid', 'cylinder', (0.0065, 1.0),
+                              color_rgb=LEAK_COLOR), tuple(gauge_xy)),
+        ]
+        self.tank_liquid = [(usd.set_matrix_pose(geom.GetPrim(), np.eye(4)), xy) for geom, xy in self.tank_liquid]
+        self.shown_level = None
+        self._update_tank_level()
+
+    def _gauge_direction(self) -> np.ndarray:
+        """수위계를 붙일 방향: 통에서 로봇 바깥쪽 (몸체 가장자리 쪽, 팔에서 먼 쪽)."""
+        outward = np.asarray(self.params.tank.center_xy_m, float) - self.model.mount[:2, 3]
+        return outward / (np.linalg.norm(outward) or 1.0)
+
+    def _update_tank_level(self):
+        """모은 부피 → 수위. 0.5 mm 이상 바뀔 때만 다시 쓴다."""
+        t = self.params.tank
+        level = plan_lib.tank_level_m(self.collected_m3, t)
+        if self.shown_level is not None and abs(level - self.shown_level) < 0.0005:
+            return
+        self.shown_level = level
+        bottom = self.params.deck_top_m + t.wall_m
+        for op, (x, y) in self.tank_liquid:
+            local = np.diag([1.0, 1.0, max(level, 1e-4), 1.0])
+            local[:3, 3] = (x, y, bottom + level / 2)
+            op.Set(usd.numpy_to_gf_matrix(self.base_world @ local))
+
+    def _make_hose(self):
+        """호스: 원기둥 HOSE_SEGMENTS 개 + 이음새 구. 위치는 매 프레임 _update_hose 가 정한다."""
+        from pxr import UsdGeom
+        root = f'{DEMO_ROOT}/Hose'
+        usd.remove_prim_if_exists(self.stage, root)
+        UsdGeom.Xform.Define(self.stage, root)
+        r = self.params.hose_radius_m
+        self.hose_segments, self.hose_joints, self.hose_warned = [], [], False
+        for i in range(HOSE_SEGMENTS):
+            geom = usd.define_shape(self.stage, f'{root}/s_{i:02d}', 'cylinder', (r, 1.0), color_rgb=COLORS['hose'])
+            self.hose_segments.append(usd.set_matrix_pose(geom.GetPrim(), np.eye(4)))
+        for i in range(HOSE_SEGMENTS - 1):
+            geom = usd.define_shape(self.stage, f'{root}/j_{i:02d}', 'sphere', (r,), color_rgb=COLORS['hose'])
+            self.hose_joints.append(usd.set_matrix_pose(geom.GetPrim(), np.eye(4)))
+        self._update_hose(self.plan.tool_rest)
+
+    def _update_hose(self, tool_in_base: np.ndarray):
+        """수거통 흡입구 → 흡입기 연결구 끝까지 호스를 다시 그린다 (base_link 에서 계산해 월드로)."""
+        p = self.params
+        inlet, inlet_dir = plan_lib.tank_inlet(p)
+        _, port_end, port_dir = plan_lib.hose_port_in_tool(p.tool)
+        port = (tool_in_base @ np.append(port_end, 1.0))[:3]
+        port_dir = tool_in_base[:3, :3] @ port_dir
+        points, _ = plan_lib.hose_points(inlet, inlet_dir, port, port_dir, plan_lib.hose_paid_out_m(inlet, port, p),
+                                         HOSE_SEGMENTS, p)
+        tautness = float(np.linalg.norm(port - inlet)) / p.hose_length_m
+        if tautness > 1.0 and not self.hose_warned:
+            self.hose_warned = True
+            print(f'[청소 데모] ⚠ 호스가 팽팽합니다 (거리/길이 {tautness:.2f}). 호스 길이나 수거통 위치를 확인하세요')
+        for op, a, b in zip(self.hose_segments, points[:-1], points[1:]):
+            op.Set(usd.numpy_to_gf_matrix(self.base_world @ plan_lib.segment_matrix(a, b)))
+        for op, point in zip(self.hose_joints, points[1:-1]):
+            op.Set(usd.numpy_to_gf_matrix(self.base_world @ plan_lib.make_pose(point)))
 
     # ── 잡기·놓기 (고정 관절) ──
     def _attach(self, q):
@@ -322,13 +458,15 @@ class CleanFloorDemo:
         if not PHYSICS_TOOL:
             tool = plan_lib.tool_pose(self.model, self.plan, q) if self.attached else self.plan.tool_rest
             self.tool_op.Set(usd.numpy_to_gf_matrix(self.base_world @ tool))
+        self._update_hose(plan_lib.held_tool_pose(self.model, self.plan, q, self.attached))
         tool_planned = plan_lib.tool_pose(self.model, self.plan, q)
         self._cleaning(seg.cleaning, tool_planned[:3, 3])
         if seg.cleaning:
             self._suck(tool_planned, dt)
         if self.t >= self.plan.duration_sec:
             left = sum(1 for c in self.cells if c['depth'] > 0)
-            print(f'[청소 데모] 끝. 남은 웅덩이 셀 {left}/{len(self.cells)}')
+            print(f'[청소 데모] 끝. 남은 웅덩이 셀 {left}/{len(self.cells)}, '
+                  f'수거통에 모은 액체 {self.collected_m3 * 1e3:.3f} L')
             self.stop()
 
     def _send_joints(self, q, closed: bool):
@@ -344,9 +482,12 @@ class CleanFloorDemo:
         for idx in np.nonzero(under)[0]:
             cell = self.cells[idx]
             if cell['depth'] > 0:
-                cell['depth'] -= SUCTION_RATE_MPS * dt
+                removed = min(cell['depth'], SUCTION_RATE_MPS * dt)
+                cell['depth'] -= removed
+                self.collected_m3 += removed * PUDDLE_CELL_M ** 2
                 if cell['depth'] <= 0:
                     cell['prim'].MakeInvisible()
+        self._update_tank_level()
 
     def _cleaning(self, on: bool, nozzle_base):
         """팀원 오염 에셋(spill_live)이 있으면 같은 흡입 위치를 넘긴다."""

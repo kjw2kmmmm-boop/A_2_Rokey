@@ -75,3 +75,53 @@ def test_arm_model_tcp_pose_option():
     custom = plan_lib.make_pose((0.01, 0.02, 0.2))
     model = plan_lib.ArmModel(mount, joints, tcp_pose=custom)
     assert np.allclose(model.fk(q), model.link_frames(q)[6] @ custom)
+
+
+# ── 수거통·호스 ──
+def test_hose_port_direction_and_length():
+    geom = plan_lib.ToolGeometry()
+    root, end, direction = plan_lib.hose_port_in_tool(geom)
+    assert np.isclose(np.linalg.norm(direction), 1.0)
+    assert np.isclose(np.linalg.norm(end - root), geom.hose_cuff_m[1])
+    assert direction[1] > 0 and direction[2] < 0                 # +y 바깥, 헤드 쪽으로 기움
+    assert end[2] < geom.handle_m[1]                             # 손이 쥐는 손잡이보다 아래
+
+
+@pytest.mark.parametrize('end', [(-0.30, 0.16, 1.0), (1.0, 0.0, 0.40), (0.6, -0.3, 1.2)])
+def test_hose_points_connect_both_ends_and_stay_out_of_body(end):
+    p = plan_lib.CleanParams()
+    inlet, inlet_dir = plan_lib.tank_inlet(p)
+    pts, tautness = plan_lib.hose_points(inlet, inlet_dir, end, (0, 0.5, -0.5), p.hose_length_m, 28, p)
+    assert np.allclose(pts[0], inlet) and np.allclose(pts[-1], end)
+    assert tautness < 1.0
+    hx, hy = p.deck_half_m
+    on_deck = (np.abs(pts[:, 0]) < hx) & (np.abs(pts[:, 1]) < hy)
+    assert np.all(pts[on_deck, 2] >= p.deck_top_m + p.hose_radius_m - 1e-9)
+    assert np.all(pts[:, 2] >= p.floor_z_m + p.hose_radius_m - 1e-9)
+    tank_top = p.deck_top_m + p.tank.height_m + p.tank.lid_m
+    radial = np.linalg.norm(pts[:, :2] - np.asarray(p.tank.center_xy_m), axis=1)
+    assert np.all((radial >= p.tank.radius_m + p.hose_radius_m - 1e-9) | (pts[:, 2] >= tank_top))
+    assert plan_lib._polyline_length(pts) <= p.hose_length_m * 1.02   # 늘어나지 않음
+
+
+def test_segment_matrix_maps_unit_cylinder_to_points():
+    a, b = np.array([0.1, -0.2, 0.3]), np.array([0.4, 0.5, 0.1])
+    m = plan_lib.segment_matrix(a, b)
+    assert np.allclose((m @ [0, 0, -0.5, 1])[:3], a)
+    assert np.allclose((m @ [0, 0, 0.5, 1])[:3], b)
+    assert np.isclose(np.linalg.norm(m[:3, 0]), 1.0)              # 반지름 방향은 늘지 않음
+
+
+def test_tank_level():
+    tank = plan_lib.TankGeometry()
+    assert np.isclose(plan_lib.tank_level_m(0.0, tank), tank.initial_level_m)
+    one_cm = tank.inner_area_m2() * 0.01
+    assert np.isclose(plan_lib.tank_level_m(one_cm, tank), tank.initial_level_m + 0.01)
+    assert plan_lib.tank_level_m(1.0, tank) == tank.inner_height_m()   # 넘치지 않음
+
+
+def test_hose_reel_pays_out_only_what_is_needed():
+    p = plan_lib.CleanParams()
+    near = plan_lib.hose_paid_out_m((0, 0, 0), (0.2, 0, 0), p)
+    assert np.isclose(near, 0.2 * p.hose_slack_ratio + p.hose_slack_extra_m)
+    assert plan_lib.hose_paid_out_m((0, 0, 0), (5.0, 0, 0), p) == p.hose_length_m   # 전체 길이를 넘지 않음
