@@ -42,6 +42,7 @@ class SpillModel:
         self.emitter = (0., 0., floor.z)
         self.grid_min = np.array([-32, -32])
         self.leaking = False
+        self.cleaning = None
         self.tick = 0
         self.emitted = self.landed = 0
         self.born = []
@@ -127,6 +128,24 @@ class SpillModel:
                 flux = supported*gradient*(ca+cb)*.5*np.clip(np.maximum(a,b)/.001,.18,1.4)
                 a -= flux
                 b += flux
+
+        if self.cleaning and self.landed:
+            x, y, radius, rate = self.cleaning
+            self._clean_step(x, y, radius, rate * STEP)
+
+    def _clean_step(self, x, y, radius, depth):
+        origin_x, origin_y = self.grid_min * CELL
+        rows, cols = self.h.shape
+        i0 = max(0, math.floor((x-radius-origin_x)/CELL))
+        j0 = max(0, math.floor((y-radius-origin_y)/CELL))
+        i1 = min(cols, math.ceil((x+radius-origin_x)/CELL)+1)
+        j1 = min(rows, math.ceil((y+radius-origin_y)/CELL)+1)
+        if i0 >= i1 or j0 >= j1:
+            return
+        patch = np.s_[j0:j1, i0:i1]
+        mask = (self.x[patch]-x)**2 + (self.y[patch]-y)**2 <= radius**2
+        selected = self.h[patch]
+        selected[mask] = np.maximum(0, selected[mask] - depth)
 
     def droplets(self):
         now = self.tick * STEP
@@ -228,6 +247,17 @@ class SpillController:
         self.model = SpillModel(self.floor)
         self.accumulator = 0.
         self.draw()
+
+    def begin_cleaning(self, x, y, radius, depth_rate):
+        """Set nozzle world XY and radius (m), and removal depth per second (m/s)."""
+        if (not all(math.isfinite(v) for v in (x, y, radius, depth_rate))
+                or radius <= 0 or depth_rate <= 0):
+            raise ValueError("Use finite coordinates, radius > 0, and depth_rate > 0.")
+        self.model.cleaning = (x, y, radius, depth_rate)
+
+    def end_cleaning(self):
+        """Stop removing liquid at the nozzle's last location."""
+        self.model.cleaning = None
 
     def draw(self):
         points, indices = self.model.mesh()
