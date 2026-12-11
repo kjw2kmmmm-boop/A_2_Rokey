@@ -11,7 +11,6 @@ CELL = 0.006
 DROP_R = 0.0035
 EMITTER_Z, IMPACT_Z = 0.35, 0.004
 VOLUME = 4 * math.pi * DROP_R**3 / 3
-FALL_TIME = math.sqrt(2 * (EMITTER_Z - IMPACT_Z) / 9.81)
 THRESHOLD = 0.000055
 GREEN = Gf.Vec3f(0.008, 0.034, 0.014)
 
@@ -19,6 +18,7 @@ GREEN = Gf.Vec3f(0.008, 0.034, 0.014)
 class SpillModel:
     def __init__(self):
         self.rate = 5
+        self.emitter_height = EMITTER_Z
         self.leaking = False
         self.tick = 0
         self.emitted = self.landed = 0
@@ -41,15 +41,20 @@ class SpillModel:
             if self._amount >= 100:
                 self._amount -= 100
                 x, y = self.rng.normal(0, .013, 2)
-                self.born.append((now, x, y))
+                self.born.append((now, x, y, self.emitter_height))
                 self.emitted += 1
         else:
             self._amount = 0
-        while self.born and now - self.born[0][0] >= FALL_TIME:
-            _, x, y = self.born.pop(0)
+        # A lower emission can land before an older drop from a higher elevation.
+        airborne = []
+        for born, x, y, height in self.born:
+            if height - 4.905 * (now - born)**2 > IMPACT_Z:
+                airborne.append((born, x, y, height))
+                continue
             i, j = np.rint(np.asarray((x, y)) / CELL).astype(int) + self.h.shape[0] // 2
             self.h[j, i] += VOLUME / (CELL * CELL)
             self.landed += 1
+        self.born = airborne
         if self.tick % 2 == 0 and self.landed:
             h = self.h
             if max(h[1].max(), h[-2].max(), h[:,1].max(), h[:,-2].max()) > THRESHOLD/5:
@@ -68,10 +73,11 @@ class SpillModel:
     def droplets(self):
         now = self.tick * STEP
         result = []
-        for born, x, y in self.born:
+        for born, x, y, height in self.born:
             age = now - born
-            progress = min(age / FALL_TIME, 1)
-            result.append((x * progress, y * progress, EMITTER_Z - 4.905*age*age))
+            fall_time = math.sqrt(2 * (height - IMPACT_Z) / 9.81)
+            progress = min(age / fall_time, 1) if fall_time else 1
+            result.append((x * progress, y * progress, height - 4.905*age*age))
         return np.asarray(result,dtype=np.float32).reshape(-1,3)
 
     def mesh(self):
@@ -138,6 +144,9 @@ class SpillController:
         self.root = stage.GetPrimAtPath(path)
         if not self.root or not self.root.GetChild("Puddle"):
             raise ValueError(f"Place the spill asset at {path} first.")
+        self.emitter = UsdGeom.Xformable(self.root.GetChild("Emitter"))
+        if not self.emitter:
+            raise ValueError(f"Spill asset at {path} must contain an Emitter Xform.")
         self.mesh = UsdGeom.Mesh(self.root.GetChild("Puddle"))
         self.drops = UsdGeom.PointInstancer(self.root.GetChild("Droplets"))
         self.model = SpillModel()
@@ -183,6 +192,9 @@ class SpillController:
     def advance(self, dt):
         self.model.leaking = bool(self.root.GetAttribute("spill:leaking").Get())
         self.model.rate = RATES.get(self.root.GetAttribute("spill:severity").Get(),5)
+        if self.model.leaking:
+            local_height = self.emitter.GetLocalTransformation().ExtractTranslation()[2]
+            self.model.emitter_height = max(IMPACT_Z, local_height)
         if not (self.model.leaking or self.model.born or self.model.landed):
             return
         self.accumulator += dt
