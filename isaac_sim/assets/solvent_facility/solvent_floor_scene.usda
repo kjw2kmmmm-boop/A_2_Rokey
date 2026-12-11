@@ -287,34 +287,44 @@ def Xform "World"
             prepend references = @./assets/manual_valve.usda@
         )
         {
+            float xformOp:rotateX = 180
+            float xformOp:rotateY = 90
             float xformOp:rotateZ = 90
+            float3 xformOp:scale = (1, 1, 1)
             double3 xformOp:translate = (11.8, 5.92, 1.5)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:rotateX", "xformOp:rotateZ", "xformOp:scale"]
         }
 
         def Xform "South_01" (
             prepend references = @./assets/manual_valve.usda@
         )
         {
+            quatf xformOp:orient = (6.123234e-17, -4.3297803e-17, -0.70710677, -0.70710677)
+            float3 xformOp:scale = (1, 1, 1)
             double3 xformOp:translate = (10.21, 0.2, 1.5)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
         }
 
         def Xform "South_02" (
             prepend references = @./assets/manual_valve.usda@
         )
         {
+            float xformOp:rotateX = 0
+            float xformOp:rotateY = -90
             float xformOp:rotateZ = 90
+            float3 xformOp:scale = (1, 1, 1)
             double3 xformOp:translate = (11.8, 1.08, 1.5)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:rotateX", "xformOp:rotateZ", "xformOp:scale"]
         }
 
         def Xform "North_02" (
             prepend references = @./assets/manual_valve.usda@
         )
         {
+            quatf xformOp:orient = (0.70710677, 0.70710677, 0, 0)
+            float3 xformOp:scale = (1, 1, 1)
             double3 xformOp:translate = (10.21, 6.8, 1.5)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
         }
     }
 
@@ -446,6 +456,256 @@ def Xform "World"
             float xformOp:rotateZ = 90
             double3 xformOp:translate = (11.925, 4.15, 1.3)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+    }
+
+    def Xform "Lighting"
+    {
+        def Xform "CeilingLight_01"
+        {
+            double3 xformOp:translate = (2, 1.8, 4.41)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "Fixture"
+            {
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (1.15, 0.33, 0.06)
+                double3 xformOp:translate = (0, 0, 0.04)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def RectLight "Light"
+            {
+                float inputs:height = 0.28
+                float inputs:intensity = 1200
+                bool inputs:normalize = 1
+                float inputs:width = 1.1
+            }
+        }
+
+        def Xform "CeilingLight_02"
+        {
+            double3 xformOp:translate = (6, 1.8, 4.41)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "Fixture"
+            {
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (1.15, 0.33, 0.06)
+                double3 xformOp:translate = (0, 0, 0.04)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def RectLight "Light"
+            {
+                float inputs:height = 0.28
+                float inputs:intensity = 1200
+                bool inputs:normalize = 1
+                float inputs:width = 1.1
+            }
+        }
+
+        def Xform "CeilingLight_03"
+        {
+            double3 xformOp:translate = (10, 1.8, 4.41)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "Fixture"
+            {
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (1.15, 0.33, 0.06)
+                double3 xformOp:translate = (0, 0, 0.04)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def RectLight "Light"
+            {
+                float inputs:height = 0.28
+                float inputs:intensity = 1200
+                bool inputs:normalize = 1
+                float inputs:width = 1.1
+            }
+        }
+
+        def Xform "CeilingLight_04"
+        {
+            double3 xformOp:translate = (2, 5.2, 4.41)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "Fixture"
+            {
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (1.15, 0.33, 0.06)
+                double3 xformOp:translate = (0, 0, 0.04)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def RectLight "Light"
+            {
+                float inputs:height = 0.28
+                float inputs:intensity = 1200
+                bool inputs:normalize = 1
+                float inputs:width = 1.1
+            }
+        }
+
+        def Xform "CeilingLight_05"
+        {
+            double3 xformOp:translate = (6, 5.2, 4.41)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "Fixture"
+            {
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (1.15, 0.33, 0.06)
+                double3 xformOp:translate = (0, 0, 0.04)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def RectLight "Light"
+            {
+                float inputs:height = 0.28
+                float inputs:intensity = 1200
+                bool inputs:normalize = 1
+                float inputs:width = 1.1
+            }
+        }
+
+        def Xform "CeilingLight_06"
+        {
+            double3 xformOp:translate = (10, 5.2, 4.41)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "Fixture"
+            {
+                float[] primvars:displayOpacity = [0]
+                double size = 1
+                token visibility = "invisible"
+                float3 xformOp:scale = (1.15, 0.33, 0.06)
+                double3 xformOp:translate = (0, 0, 0.04)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def RectLight "Light"
+            {
+                float inputs:height = 0.28
+                float inputs:intensity = 1200
+                bool inputs:normalize = 1
+                float inputs:width = 1.1
+            }
+        }
+    }
+
+    def Xform "CCTV"
+    {
+        def Xform "CCTV_SW"
+        {
+            quatd xformOp:orient = (0.8226474043886, 0.33634618901386976, -0.17347740031198497, -0.42429716092561903)
+            double3 xformOp:translate = (0.28, 0.28, 3.9)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.05, 25)
+                float focalLength = 18
+                float horizontalAperture = 36
+                float verticalAperture = 20.25
+                double3 xformOp:translate = (0, 0, -0.075)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cube "Housing"
+            {
+                color3f[] primvars:displayColor = [(0.22, 0.25, 0.28)]
+                double size = 1
+                float3 xformOp:scale = (0.13, 0.09, 0.145)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "CCTV_SE"
+        {
+            quatd xformOp:orient = (0.8226474043886, 0.3363461890138698, 0.17347740031198505, 0.42429716092561903)
+            double3 xformOp:translate = (11.72, 0.28, 3.9)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.05, 25)
+                float focalLength = 18
+                float horizontalAperture = 36
+                float verticalAperture = 20.25
+                double3 xformOp:translate = (0, 0, -0.075)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cube "Housing"
+            {
+                color3f[] primvars:displayColor = [(0.22, 0.25, 0.28)]
+                double size = 1
+                float3 xformOp:scale = (0.13, 0.09, 0.145)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "CCTV_NW"
+        {
+            quatd xformOp:orient = (-0.42429716092561903, -0.17347740031198497, 0.33634618901386976, 0.8226474043886)
+            double3 xformOp:translate = (0.28, 6.72, 3.9)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.05, 25)
+                float focalLength = 18
+                float horizontalAperture = 36
+                float verticalAperture = 20.25
+                double3 xformOp:translate = (0, 0, -0.075)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cube "Housing"
+            {
+                color3f[] primvars:displayColor = [(0.22, 0.25, 0.28)]
+                double size = 1
+                float3 xformOp:scale = (0.13, 0.09, 0.145)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
+        }
+
+        def Xform "CCTV_NE"
+        {
+            quatd xformOp:orient = (0.42429716092561903, 0.17347740031198505, 0.3363461890138698, 0.8226474043886)
+            double3 xformOp:translate = (11.72, 6.72, 3.9)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+            def Camera "Camera"
+            {
+                float2 clippingRange = (0.05, 25)
+                float focalLength = 18
+                float horizontalAperture = 36
+                float verticalAperture = 20.25
+                double3 xformOp:translate = (0, 0, -0.075)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cube "Housing"
+            {
+                color3f[] primvars:displayColor = [(0.22, 0.25, 0.28)]
+                double size = 1
+                float3 xformOp:scale = (0.13, 0.09, 0.145)
+                uniform token[] xformOpOrder = ["xformOp:scale"]
+            }
         }
     }
 }
