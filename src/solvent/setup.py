@@ -31,6 +31,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'leak_detector = solvent.vision.leak_detector_node:main',
         ],
     },
 )

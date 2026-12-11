@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>유류창고 관제 대시보드</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- rosbridge 클라이언트. 버전 고정 -->
+  <script src="https://cdn.jsdelivr.net/npm/roslib@1.4.1/build/roslib.min.js"></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">S</span>
+        <div><strong>SOLVENT</strong><small>유류창고 관제</small></div>
+      </div>
+      <nav>
+        <button type="button" data-tab="site">
+          <svg viewBox="0 0 24 24"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg>현장
+        </button>
+        <button type="button" data-tab="cameras">
+          <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>카메라
+        </button>
+        <button type="button" data-tab="control">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/></svg>작업 제어
+        </button>
+        <button type="button" data-tab="history">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16 M4 12h16 M4 19h10"/></svg>이력
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="conn-status" class="conn conn-bad">연결 중</span>
+        <small id="conn-detail" class="muted"></small>
+      </div>
+    </aside>
+
+    <div class="content">
+      <header class="topbar">
+        <h1 id="page-title">현장</h1>
+        <span id="mock-badge" class="pill pill-warn hidden">MOCK · 가짜 데이터</span>
+        <div class="topbar-right">
+          <span id="clock" class="mono muted"></span>
+          <!-- 비상정지는 어느 화면에서든 바로 누를 수 있게 항상 위에 둔다 (확인 창 없음) -->
+          <button type="button" id="estop" class="btn-estop">비상정지</button>
+        </div>
+      </header>
+      <div id="conn-banner" class="banner hidden"></div>
+
+      <main>
+        <section id="site" class="page"></section>
+        <section id="cameras" class="page"></section>
+        <section id="control" class="page"></section>
+        <section id="history" class="page"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- 누출 알림: 어느 화면에서든 위에 뜬다 -->
+  <div id="leak-alert" class="leak-alert hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

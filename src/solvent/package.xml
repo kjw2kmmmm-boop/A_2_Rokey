@@ -25,6 +25,8 @@
   <depend>launch</depend>
   <depend>launch_ros</depend>
   <depend>solvent_interfaces</depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

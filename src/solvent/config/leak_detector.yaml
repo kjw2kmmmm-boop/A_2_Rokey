@@ -1,0 +1,106 @@
+# CV 누출 감지 노드 설정 (leak_detector_node.py)
+# CCTV 토픽은 Isaac 씬이 실제로 발행하는 이름(/cctv/nw|ne|sw|se/image_raw)에 맞췄다.
+leak_detector:
+  ros__parameters:
+    # 지금 씬에는 로봇이 없어서 CCTV 4대만 본다. 로봇이 들어오면 'arm', 'lift_cam' 을 다시 넣는다
+    camera_ids: ['cctv1', 'cctv2', 'cctv3', 'cctv4']
+    process_rate_hz: 2.0          # 카메라마다 1초에 몇 장 분석할지
+    stale_sec: 3.0                # 이 시간 넘게 영상이 안 오면 '감시 불가' 로그
+    status_log_period_sec: 1.0    # 이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
+    publish_ui_topics: false      # false = 로그만 남김. true 로 바꾸면 프론트엔드용 토픽(/leak_event 등)도 보냄
+    snapshot_jpeg_quality: 70     # (publish_ui_topics 일 때) 되감기용 JPEG 화질
+    snapshot_width_px: 640
+
+    # 감지 기준 (640 px 폭 기준). 폐유 에셋 색이 정해지면 여기서 맞춘다
+    detector:
+      working_width_px: 640
+      tank_saturation_max: 45     # 흰 탱크: 채도 이하 (HSV 0~255)
+      tank_value_min: 165         # 흰 탱크: 밝기 이상
+      tank_value_margin: 30       # 흰 탱크: 화면 밝기 중앙값(바닥)보다 이만큼 더 밝아야 함 (바닥이 연한 회색이라서)
+      tank_min_area_px: 600
+      ring_px: 45                 # 탱크 둘레 몇 px 까지를 '주변'으로 볼지
+      color_diff_threshold: 28.0  # 고정 카메라: 배경과의 색 차이(Lab) 기준
+      saturation_min: 80          # 로봇 카메라: 이 채도 이상이면 '다른 색'
+      exclude_hue_ranges: [15, 35]  # 무시할 색상 구간 [lo, hi, lo, hi, ...] (H 0~180). 기본: 바닥선 노랑
+      exclude_value_min: 150      # 위 색상이라도 이보다 밝을 때만 무시 (노란 선은 무시, 어두운 갈색 액체는 잡음)
+      min_region_px: 120          # 이보다 작은 후보는 잡음
+      confirm_sec: 3.0            # 같은 자리에 이 시간 이상 있으면 누출 확정
+      forget_sec: 2.0
+      confirmed_clear_sec: 5.0    # 확정된 누출이 이 시간(초) 계속 안 보이면 0 으로. 0 = 한 번 1 이면 노드 재시작까지 유지
+      max_shift_ratio: 0.05       # 처음 자리에서 이만큼(화면 폭 대비) 벗어나면 움직이는 물체로 본다
+      warmup_frames: 5            # 고정 카메라: 시작 후 이 프레임 수의 화면을 '정상(기준)'으로 기억
+      background_learning_rate: 0.02
+
+    # 고정 카메라(CCTV)는 이 탱크 자리들의 둘레 바닥만 본다 (map 프레임 m). 씬 isaac_sim/scenes/solvent_warehouse.usda 기준
+    # 보관 북1~3·남1~3, 빈 칸 북4·남4, 충전 북·남 (x, y 순서로 펼쳐 적음)
+    # 고정 카메라 감시 범위. 지금 씬에는 IBC 탱크가 없어서 화면 전체를 본다
+    # 탱크가 씬에 들어오면 'tank_areas' 로 바꾼다 (탱크 둘레 바닥만 봐서 오탐이 줄어든다)
+    watch_area: 'full_frame'
+
+    tank_areas:
+      centers_m: [3.1, 6.0, 4.8, 6.0, 6.5, 6.0, 8.2, 6.0, 10.9, 6.0,
+                  3.1, 1.0, 4.8, 1.0, 6.5, 1.0, 8.2, 1.0, 10.9, 1.0]
+      size_m: [1.2, 1.0]          # IBC + 팔레트 바닥 크기 (x, y)
+      height_m: 1.27              # 탱크 높이 (몸통 뒤 바닥은 안 보이므로 뺀다)
+      ring_m: 1.2                 # 자리 둘레 몇 m 바닥까지 볼지
+
+    # 로봇 가리기: 로봇 위치를 화면에 투영해서 그 자리는 보지 않는다 (CCTV 처럼 위치·화각을 아는 카메라만)
+    # 지게차가 탱크 옆에 서서 싣고 내릴 때 누출로 잡히지 않게 한다. ⚠ 토픽 이름은 임시
+    robot_mask:
+      enabled: false              # 지금 씬에는 로봇이 없다. 로봇이 들어오면 true
+      robot_ids: ['master', 'lift']
+      stale_sec: 1.0              # 위치가 이 시간 넘게 안 오면 그 로봇은 가리지 않는다 (누출을 놓치지 않는 쪽)
+      master:
+        topic: '/master/robot_pose'
+        radius_m: 0.6
+        height_m: 1.8             # AMR + 팔
+      lift:
+        topic: '/lift/robot_pose'
+        radius_m: 0.9
+        height_m: 2.2             # 지게차 + 들고 있는 탱크
+
+    cameras:
+      cctv1:
+        name: 'CCTV 1 북서'
+        topic: '/cctv/nw/image_raw'
+        mode: 'static'
+        # 씬 /World/CCTV/CCTV_NW/Camera 의 월드 위치(m)·회전(w,x,y,z). 화면 → 바닥 위치 추정에 쓴다
+        position_m: [0.3228, 6.6895, 3.8465]
+        orientation_wxyz: [-0.424297, -0.173477, 0.336346, 0.822647]
+        focal_length_mm: 18.0
+        horizontal_aperture_mm: 36.0
+      cctv2:
+        name: 'CCTV 2 북동'
+        topic: '/cctv/ne/image_raw'
+        mode: 'static'
+        # 씬 /World/CCTV/CCTV_NE/Camera 의 월드 위치(m)·회전(w,x,y,z). 화면 → 바닥 위치 추정에 쓴다
+        position_m: [11.6772, 6.6895, 3.8465]
+        orientation_wxyz: [0.424297, 0.173477, 0.336346, 0.822647]
+        focal_length_mm: 18.0
+        horizontal_aperture_mm: 36.0
+      cctv3:
+        name: 'CCTV 3 남서'
+        topic: '/cctv/sw/image_raw'
+        mode: 'static'
+        # 씬 /World/CCTV/CCTV_SW/Camera 의 월드 위치(m)·회전(w,x,y,z). 화면 → 바닥 위치 추정에 쓴다
+        position_m: [0.3228, 0.3105, 3.8465]
+        orientation_wxyz: [0.822647, 0.336346, -0.173477, -0.424297]
+        focal_length_mm: 18.0
+        horizontal_aperture_mm: 36.0
+      cctv4:
+        name: 'CCTV 4 남동'
+        topic: '/cctv/se/image_raw'
+        mode: 'static'
+        # 씬 /World/CCTV/CCTV_SE/Camera 의 월드 위치(m)·회전(w,x,y,z). 화면 → 바닥 위치 추정에 쓴다
+        position_m: [11.6772, 0.3105, 3.8465]
+        orientation_wxyz: [0.822647, 0.336346, 0.173477, 0.424297]
+        focal_length_mm: 18.0
+        horizontal_aperture_mm: 36.0
+      arm:
+        name: 'AMR 손목 카메라'
+        topic: '/rgb'
+        mode: 'moving'
+      lift_cam:
+        name: '지게차 전방 카메라'
+        topic: '/lift/camera/image_raw'
+        mode: 'moving'
