@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from solvent.vision.leak_color_detector import (
-    floor_point_from_pixel, LeakColorDetector, LeakDetectorParams, project_points,
-    robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK, STATE_OK, STATE_WARMING, tank_area_mask,
+    floor_point_from_pixel, LeakColorDetector, LeakDetectorParams, mask_bounding_box,
+    project_points, Region, region_in_frame, robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK,
+    STATE_OK, STATE_WARMING, tank_area_mask, tank_surface_labels,
 )
 
 W, H = 640, 360
@@ -219,3 +220,78 @@ def test_confirmed_leak_clears_after_gone_when_enabled():
     assert state == STATE_LEAK
     state, regions = run(det, [scene()] * 6, t0=7.0)
     assert state == STATE_OK and regions == []
+
+
+def _pixel(x, y, z, width=640, height=360):
+    u, v = project_points(np.array([[x, y, z]]), width, height, **CCTV3_CALIBRATION)[0]
+    return int(u), int(v)
+
+
+def test_tank_surface_labels_mark_each_tank_body():
+    areas = [(3.1, 2.0, 1.2, 1.0), (5.5, 2.0, 1.2, 1.0)]
+    labels = tank_surface_labels(640, 360, areas, CCTV3_CALIBRATION, 1.27)
+    u, v = _pixel(3.1, 2.0, 1.27)
+    assert labels[v, u] == 1
+    u, v = _pixel(5.5, 2.0, 0.6)
+    assert labels[v, u] == 2
+    u, v = _pixel(3.1, 0.5, 0.0)       # 탱크 앞 바닥
+    assert labels[v, u] == 0
+
+
+def test_tank_surface_labels_nearer_tank_wins_when_overlapping():
+    # 카메라(0.28, 0.28)에서 같은 방향으로 겹쳐 보이는 두 탱크: 가까운 쪽(1번)이 앞
+    areas = [(2.0, 2.0, 1.2, 1.0), (3.5, 3.5, 1.2, 1.0)]
+    labels = tank_surface_labels(640, 360, areas, CCTV3_CALIBRATION, 1.27)
+    u, v = _pixel(2.0, 2.0, 1.0)
+    assert labels[v, u] == 1
+
+
+def test_mask_bounding_box_pads_and_clips():
+    mask = np.zeros((100, 200), np.uint8)
+    assert mask_bounding_box(mask) is None
+    mask[10:20, 5:30] = 1
+    assert mask_bounding_box(mask) == (5, 10, 30, 20)
+    assert mask_bounding_box(mask, pad_px=8) == (0, 2, 38, 28)
+
+
+def test_region_in_frame_converts_crop_ratio_to_frame_ratio():
+    region = Region(region_id=3, bbox=(0.5, 0.5, 0.25, 0.5), contour=[(0.5, 0.5), (1.0, 1.0)],
+                    area_ratio=0.1, first_seen_sec=1.0, last_seen_sec=2.0, confirmed=True,
+                    anchor=(0.5, 0.5))
+    out = region_in_frame(region, (100, 50, 300, 150), 400, 200)   # 200x100 px 잘라냄
+    assert out.bbox == pytest.approx((0.5, 0.5, 0.125, 0.25))
+    assert out.contour == [pytest.approx((0.5, 0.5)), pytest.approx((0.75, 0.75))]
+    assert out.area_ratio == pytest.approx(0.1 * 200 * 100 / (400 * 200))
+    assert out.anchor == pytest.approx((0.5, 0.5))
+    assert (out.region_id, out.confirmed, out.first_seen_sec) == (3, True, 1.0)
+
+
+def test_thin_streak_on_tank_wall_found_in_high_res_crop():
+    """1920 화면의 탱크 벽에 폭 4 px 갈색 줄(크랙 누출) → 잘라서 원본 해상도로 보면 확정된다."""
+    width, height = 1920, 1080
+    areas = [(3.1, 2.0, 1.2, 1.0)]
+    labels = tank_surface_labels(width, height, areas, CCTV3_CALIBRATION, 1.27)
+    x0, y0, x1, y1 = mask_bounding_box(labels > 0, 12)
+    frame = np.full((height, width, 3), FLOOR_BGR, np.uint8)
+    frame[labels > 0] = TANK_BGR
+    leaking = frame.copy()
+    top, bottom = _pixel(3.1, 1.5, 1.0, width, height), _pixel(3.1, 1.5, 0.3, width, height)
+    cv2.line(leaking, top, bottom, LEAK_BGR, 4)
+
+    params = LeakDetectorParams(mode='static', warmup_frames=4, confirm_sec=2.0,
+                                min_region_px=30, color_diff_threshold=25.0,
+                                working_width_px=min(x1 - x0, 1920))
+    det = LeakColorDetector(params)
+    det.set_watch_area(((labels[y0:y1, x0:x1] > 0) * 255).astype(np.uint8))
+    crop = (slice(y0, y1), slice(x0, x1))
+    run(det, [frame[crop]] * 4)
+    state, regions = run(det, [leaking[crop]] * 8, t0=2.0)
+    assert state == STATE_LEAK
+    full = region_in_frame(regions[0], (x0, y0, x1, y1), width, height)
+    u, v = full.floor_center()
+    assert labels[int(v * height), int(u * width)] == 1
+
+    # 같은 줄을 640 폭 화면 전체로 줄여 보면 너무 가늘어서 못 잡는다 (바닥 감지기 기본 설정)
+    small = LeakColorDetector(LeakDetectorParams(mode='static', warmup_frames=4, confirm_sec=2.0))
+    run(small, [frame] * 4)
+    assert run(small, [leaking] * 8, t0=2.0)[0] != STATE_LEAK

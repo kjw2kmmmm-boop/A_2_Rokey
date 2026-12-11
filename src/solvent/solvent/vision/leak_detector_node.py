@@ -23,7 +23,11 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     detector.* (LeakDetectorParams 와 같은 이름)
     robot_mask.{enabled, robot_ids, stale_sec}, robot_mask.<id>.{topic, radius_m, height_m}
     watch_area  고정 카메라 감시 범위: 'tank_areas'(탱크 자리 둘레, 기본) | 'full_frame'(화면 전체)
-    tank_areas.{centers_m, size_m, height_m, ring_m}  고정 카메라에서 볼 '탱크 자리 둘레 바닥'
+    tank_areas.{centers_m, size_m, height_m, ring_m, names}  고정 카메라에서 볼 '탱크 자리 둘레 바닥'
+    tank_surface.{enabled, body_size_m, body_z_m, exclude_names, max_width_px, pad_px,
+                  min_region_px, confirm_sec, color_diff_threshold}
+        탱크 몸통(벽·배출구)을 원본 해상도로 잘라 따로 감시 (크랙·밸브 누출을 빨리 잡기 위해).
+        watch_area 가 'tank_areas' 일 때만 쓴다. 나머지 감지 기준은 detector.* 를 따른다.
 
 안전
     이 노드는 로봇·밸브를 움직이지 않는다. 판단만 하고 알린다.
@@ -47,14 +51,19 @@ from solvent.common.constants import (
     LEAK_DETECTIONS_TOPIC, LEAK_EVENT_TOPIC, LEAK_SNAPSHOT_TOPIC_FORMAT,
 )
 from solvent.vision.leak_color_detector import (
-    floor_point_from_pixel, LeakColorDetector, LeakDetectorParams, robot_ignore_mask,
-    STATE_CANDIDATE, STATE_LEAK, STATE_OK, STATE_WARMING, tank_area_mask,
+    floor_point_from_pixel, LeakColorDetector, LeakDetectorParams, mask_bounding_box,
+    region_in_frame, robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK, STATE_OK, STATE_WARMING,
+    tank_area_mask, tank_surface_labels,
 )
 from std_msgs.msg import String
 
 STATE_STALE = 'stale'  # 영상이 안 옴 = 감시 불가
 WATCH_TANK_AREAS = 'tank_areas'
 WATCH_FULL_FRAME = 'full_frame'
+ZONE_FLOOR = 'floor'        # 탱크 둘레 바닥 (화면을 working_width_px 로 줄여서 본다)
+ZONE_SURFACE = 'surface'    # 탱크 몸통 표면 (잘라서 원본 해상도로 본다)
+# 카메라 상태를 합칠 때의 우선순위: 더 위험하거나 덜 확실한 쪽을 보여준다
+STATE_RANK = {STATE_OK: 0, STATE_WARMING: 1, STATE_CANDIDATE: 2, STATE_LEAK: 3}
 
 
 class CameraChannel:
@@ -78,6 +87,10 @@ class CameraChannel:
         self.candidate_regions: set = set()  # 후보 로그를 이미 남긴 region id
         self.snapshot_pub = None
         self.watch_size = None               # 감시 영역을 만든 영상 크기 (바뀌면 다시 만든다)
+        self.surface_detector: Optional[LeakColorDetector] = None
+        self.surface_box = None              # 탱크 표면을 잘라낼 사각형 (x0, y0, x1, y1) px
+        self.surface_labels = None           # 화면 픽셀별 탱크 번호 (0 = 탱크 아님)
+        self.surface_size = None             # 위 두 값을 만든 영상 크기
 
 
 class LeakDetectorNode(Node):
@@ -105,6 +118,7 @@ class LeakDetectorNode(Node):
 
         self._setup_robot_mask()
         self._setup_tank_areas()
+        self._setup_tank_surface()
         base = self._detector_params()
         self.channels: dict = {}
         for camera_id in self.get_parameter('camera_ids').value:
@@ -162,11 +176,54 @@ class LeakDetectorNode(Node):
         if len(flat) >= 2 and len(flat) % 2 == 0 and len(size) == 2:
             self.tank_areas = [(flat[i], flat[i + 1], size[0], size[1])
                                for i in range(0, len(flat), 2)]
+        names = [str(n) for n in self.declare_parameter('tank_areas.names', ['']).value]
+        if len(names) != len(self.tank_areas):
+            names = [f'#{i + 1}' for i in range(len(self.tank_areas))]
+        self.tank_names = names
         if self.watch_area != WATCH_TANK_AREAS:
             return
         self.get_logger().info(
             f'탱크 자리 {len(self.tank_areas)}곳, 둘레 {self.tank_ring} m 를 고정 카메라에서 감시'
             if self.tank_areas else '탱크 자리 설정 없음 → 흰색 탱크 둘레로 감시')
+
+    def _setup_tank_surface(self) -> None:
+        p = 'tank_surface'
+        self.surface_enabled = bool(self.declare_parameter(f'{p}.enabled', False).value)
+        self.surface_max_width = int(self.declare_parameter(f'{p}.max_width_px', 1920).value)
+        self.surface_pad = int(self.declare_parameter(f'{p}.pad_px', 12).value)
+        body_size = [float(v) for v in
+                     self.declare_parameter(f'{p}.body_size_m', [1.08, 0.78]).value]
+        body_z = [float(v) for v in self.declare_parameter(f'{p}.body_z_m', [0.17, 1.0]).value]
+        excluded = {str(n) for n in self.declare_parameter(f'{p}.exclude_names', ['']).value}
+        self.surface_overrides = {
+            'min_region_px': int(self.declare_parameter(f'{p}.min_region_px', 30).value),
+            'confirm_sec': float(self.declare_parameter(f'{p}.confirm_sec', 2.0).value),
+            'color_diff_threshold': float(
+                self.declare_parameter(f'{p}.color_diff_threshold', 25.0).value),
+        }
+        if not self.surface_enabled:
+            return
+        if self.surface_max_width < 160:
+            raise RuntimeError('tank_surface.max_width_px 는 160 이상이어야 합니다')
+        if (len(body_size) != 2 or min(body_size) <= 0 or len(body_z) != 2
+                or not 0 <= body_z[0] < body_z[1]):
+            raise RuntimeError('tank_surface.body_size_m 는 [x, y] > 0, '
+                               'body_z_m 는 [아래, 위] (0 <= 아래 < 위) 여야 합니다')
+        self.surface_body_z = (body_z[0], body_z[1])
+        # 빈 자리는 표면 감시에서 뺀다 (빈 공간에 로봇이 서면 '탱크 표면 변화'로 잡힌다)
+        self.surface_tank_index = [i for i, name in enumerate(self.tank_names)
+                                   if name not in excluded]
+        self.surface_areas = [(self.tank_areas[i][0], self.tank_areas[i][1], *body_size)
+                              for i in self.surface_tank_index]
+        if self.watch_area != WATCH_TANK_AREAS or not self.surface_areas:
+            # full_frame 은 이미 탱크 표면까지 보고 있어서 따로 볼 필요가 없다
+            self.get_logger().info('탱크 표면 감시 꺼짐 (watch_area 가 tank_areas 일 때만 씀)')
+            self.surface_enabled = False
+            return
+        self.get_logger().info(
+            f'탱크 표면 감시 켬: 최대 {self.surface_max_width} px 로 잘라 봄, '
+            f'후보 최소 {self.surface_overrides["min_region_px"]} px, '
+            f'확정 {self.surface_overrides["confirm_sec"]:.1f}초')
 
     def _on_robot_pose(self, robot_id: str, msg: PoseStamped) -> None:
         r = self.robots[robot_id]
@@ -277,10 +334,55 @@ class LeakDetectorNode(Node):
             ignore = None
             if boxes and c.calibration:
                 ignore = robot_ignore_mask(bgr.shape[1], bgr.shape[0], boxes, c.calibration)
-            state, regions = c.detector.update(bgr, t, ignore_mask=ignore)
+            state, floor_regions = c.detector.update(bgr, t, ignore_mask=ignore)
+            regions = [(ZONE_FLOOR, r) for r in floor_regions]
+            surface_state, surface_regions = self._update_surface(c, bgr, t, ignore)
+            if surface_state is not None:
+                state = max(state, surface_state, key=STATE_RANK.get)
+                regions += [(ZONE_SURFACE, r) for r in surface_regions]
             self._set_state(c, state)
             self._log_regions(c, regions, t, bgr.shape)
             self._publish_detection(c, t, regions, bgr)
+
+    def _update_surface(self, c: CameraChannel, bgr: np.ndarray, t: float,
+                        ignore: Optional[np.ndarray]) -> tuple:
+        """탱크 표면 감지. (state, 전체 화면 좌표 regions), 이 카메라에서 안 쓰면 (None, [])."""
+        if not (self.surface_enabled and c.calibration and c.detector.params.mode == 'static'):
+            return None, []
+        h, w = bgr.shape[:2]
+        if c.surface_size != (h, w):
+            c.surface_size = (h, w)
+            self._setup_surface_detector(c, w, h)
+        if c.surface_detector is None:
+            return None, []
+        x0, y0, x1, y1 = c.surface_box
+        crop_ignore = ignore[y0:y1, x0:x1] if ignore is not None else None
+        state, regions = c.surface_detector.update(bgr[y0:y1, x0:x1], t, ignore_mask=crop_ignore)
+        return state, [region_in_frame(r, c.surface_box, w, h) for r in regions]
+
+    def _setup_surface_detector(self, c: CameraChannel, w: int, h: int) -> None:
+        labels = tank_surface_labels(w, h, self.surface_areas, c.calibration,
+                                     self.surface_body_z[1], self.surface_body_z[0])
+        box = mask_bounding_box(labels > 0, self.surface_pad)
+        c.surface_detector, c.surface_box, c.surface_labels = None, None, None
+        if box is None:
+            self.get_logger().info(f'[cam={c.camera_id}] 화면에 탱크 표면 없음 → 표면 감시 안 함')
+            return
+        x0, y0, x1, y1 = box
+        working = max(160, min(x1 - x0, self.surface_max_width))
+        params = LeakDetectorParams(**{**c.detector.params.__dict__, **self.surface_overrides,
+                                       'working_width_px': working})
+        try:
+            detector = LeakColorDetector(params)
+        except ValueError as e:
+            raise RuntimeError(f'[cam={c.camera_id}] 탱크 표면 감지 파라미터 오류: {e}') from e
+        detector.set_watch_area(((labels[y0:y1, x0:x1] > 0) * 255).astype(np.uint8))
+        c.surface_detector, c.surface_box, c.surface_labels = detector, box, labels
+        visible = sorted({int(v) for v in np.unique(labels) if v})
+        self.get_logger().info(
+            f'[cam={c.camera_id}] 탱크 표면 감시: 탱크 {len(visible)}개 '
+            f'({", ".join(self._surface_tank_name(v) for v in visible)}), '
+            f'영역 {x1 - x0}x{y1 - y0} px → 폭 {working} px 로 분석')
 
     def _log_status(self) -> None:
         """
@@ -335,24 +437,46 @@ class LeakDetectorNode(Node):
         c.state = state
 
     def _log_regions(self, c: CameraChannel, regions: list, t: float, shape: tuple) -> None:
-        for r in regions:
-            where = self._floor_position(c, r, shape)
-            where_text = f'바닥 위치 추정 x={where[0]:.2f} y={where[1]:.2f} m' if where else '위치 추정 없음'
-            if not r.confirmed and r.region_id not in c.candidate_regions:
-                c.candidate_regions.add(r.region_id)
+        """후보·확정 로그를 처음 한 번씩 남긴다. regions = [(zone, Region), ...] (전체 화면 비율)."""
+        for zone, r in regions:
+            key = (zone, r.region_id)
+            where, where_text = self._describe_place(c, zone, r, shape)
+            if not r.confirmed and key not in c.candidate_regions:
+                c.candidate_regions.add(key)
                 self.get_logger().warn(
-                    f'[cam={c.camera_id}][region={r.region_id}] 누출 후보: '
+                    f'[cam={c.camera_id}][region={zone}-{r.region_id}] 누출 후보: '
                     f'면적 {r.area_ratio * 100:.2f}%, {where_text}')
-            if r.confirmed and r.region_id not in c.reported_regions:
-                c.reported_regions.add(r.region_id)
+            if r.confirmed and key not in c.reported_regions:
+                c.reported_regions.add(key)
                 if r.first_seen_sec > 1e9:   # 실제 시계 시각
                     first = time.strftime('%H:%M:%S', time.localtime(r.first_seen_sec))
                 else:                        # 시뮬레이션 시각 (시작 후 초)
                     first = f'{r.first_seen_sec:.1f}s'
                 self.get_logger().error(
-                    f'[cam={c.camera_id}][region={r.region_id}] 누출 확정: 처음 보인 시각 {first} '
-                    f'({t - r.first_seen_sec:.1f}초 전), 면적 {r.area_ratio * 100:.2f}%, {where_text}')
-                self._publish_event(c, r, where)
+                    f'[cam={c.camera_id}][region={zone}-{r.region_id}] 누출 확정: '
+                    f'처음 보인 시각 {first} ({t - r.first_seen_sec:.1f}초 전), '
+                    f'면적 {r.area_ratio * 100:.2f}%, {where_text}')
+                self._publish_event(c, zone, r, where)
+
+    def _surface_tank_name(self, label: int) -> str:
+        """표면 라벨 번호(1부터) → 탱크 이름."""
+        return self.tank_names[self.surface_tank_index[label - 1]]
+
+    def _describe_place(self, c: CameraChannel, zone: str, r, shape: tuple) -> tuple:
+        """((x, y) map 좌표 또는 None, 로그 문구)."""
+        if zone == ZONE_SURFACE and c.surface_labels is not None:
+            u, v = r.floor_center()
+            h, w = shape[:2]
+            label = int(c.surface_labels[min(int(v * h), h - 1), min(int(u * w), w - 1)])
+            if label:
+                cx, cy = self.surface_areas[label - 1][:2]
+                name = self._surface_tank_name(label)
+                return (cx, cy), f'탱크 {name} 표면 (탱크 위치 x={cx:.2f} y={cy:.2f} m)'
+            return None, '탱크 표면 (어느 탱크인지 모름)'
+        where = self._floor_position(c, r, shape)
+        if where:
+            return where, f'바닥 위치 추정 x={where[0]:.2f} y={where[1]:.2f} m'
+        return None, '위치 추정 없음'
 
     def _floor_position(self, c: CameraChannel, r, shape: tuple) -> Optional[tuple]:
         if not c.calibration:
@@ -361,12 +485,12 @@ class LeakDetectorNode(Node):
         return floor_point_from_pixel(u, v, shape[1], shape[0], **c.calibration)
 
     # ── 프론트엔드 토픽 (publish_ui_topics 일 때만) ─────────
-    def _publish_event(self, c: CameraChannel, r, where: Optional[tuple]) -> None:
+    def _publish_event(self, c: CameraChannel, zone: str, r, where: Optional[tuple]) -> None:
         if not self.event_pub:
             return
         data = {
-            'event_id': f'cv-{c.camera_id}-{r.region_id}-{int(r.first_seen_sec)}',
-            'stage': 'detected', 'source': 'cv', 'camera_id': c.camera_id, 'zone': '',
+            'event_id': f'cv-{c.camera_id}-{zone}-{r.region_id}-{int(r.first_seen_sec)}',
+            'stage': 'detected', 'source': 'cv', 'camera_id': c.camera_id, 'zone': zone,
             'x': where[0] if where else None, 'y': where[1] if where else None,
             'first_seen': r.first_seen_sec, 'bbox': list(r.bbox),
         }
@@ -377,7 +501,7 @@ class LeakDetectorNode(Node):
         if not self.publish_ui:
             return
         data = {'camera_id': c.camera_id, 'stamp': t, 'state': c.state,
-                'regions': [r.to_dict() for r in regions]}
+                'regions': [{**r.to_dict(), 'zone': zone} for zone, r in regions]}
         self.detections_pub.publish(String(data=json.dumps(data)))
         if bgr is None or c.snapshot_pub is None or c.latest is None:
             return

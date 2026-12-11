@@ -14,7 +14,7 @@
 
 이미지는 BGR(uint8, OpenCV 기본)이다. 반환하는 좌표는 이미지 크기에 대한 비율(0~1)이다.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from typing import Optional
 import warnings
@@ -397,21 +397,82 @@ def tank_area_mask(width_px: int, height_px: int, areas: list, calibration: dict
     """
     mask = np.zeros((height_px, width_px), np.uint8)
     body = np.zeros_like(mask)
-
-    def fill(target, corners):
-        px = project_points(np.array(corners), width_px, height_px, **calibration)
-        px = px[~np.isnan(px).any(axis=1)]
-        if len(px) >= 3:
-            limit = 10 * width_px
-            hull = cv2.convexHull(np.clip(px, -limit, limit).astype(np.int32))
-            cv2.fillConvexPoly(target, hull, 255)
     for cx, cy, sx, sy in areas:
         hx, hy = sx / 2 + ring_m, sy / 2 + ring_m
-        fill(mask, [[cx + dx, cy + dy, 0.0] for dx in (-hx, hx) for dy in (-hy, hy)])
-        fill(body, [[cx + dx, cy + dy, z]
-                    for dx in (-sx / 2, sx / 2) for dy in (-sy / 2, sy / 2)
-                    for z in (0.0, tank_height_m)])
+        _fill_projected(mask, [[cx + dx, cy + dy, 0.0] for dx in (-hx, hx) for dy in (-hy, hy)],
+                        255, calibration)
+        _fill_projected(body, _box_corners(cx, cy, sx, sy, tank_height_m), 255, calibration)
     return cv2.bitwise_and(mask, cv2.bitwise_not(body))
+
+
+def _box_corners(cx: float, cy: float, sx: float, sy: float, height_m: float,
+                 bottom_m: float = 0.0) -> list:
+    """높이 bottom_m ~ height_m 에 있는 상자의 꼭짓점 8개 (map 프레임 m)."""
+    return [[cx + dx, cy + dy, z] for dx in (-sx / 2, sx / 2) for dy in (-sy / 2, sy / 2)
+            for z in (bottom_m, height_m)]
+
+
+def _fill_projected(target: np.ndarray, corners: list, value: int, calibration: dict) -> None:
+    """3D 점들을 화면에 투영해 볼록 껍질을 value 로 칠한다 (카메라 뒤의 점은 뺀다)."""
+    height_px, width_px = target.shape[:2]
+    px = project_points(np.array(corners), width_px, height_px, **calibration)
+    px = px[~np.isnan(px).any(axis=1)]
+    if len(px) >= 3:
+        limit = 10 * width_px
+        hull = cv2.convexHull(np.clip(px, -limit, limit).astype(np.int32))
+        cv2.fillConvexPoly(target, hull, int(value))
+
+
+def tank_surface_labels(width_px: int, height_px: int, areas: list, calibration: dict,
+                        tank_height_m: float, bottom_m: float = 0.0) -> np.ndarray:
+    """
+    화면에서 탱크 몸통(벽·배출구)이 차지하는 곳에 탱크 번호를 칠한 라벨 이미지.
+
+    areas: tank_area_mask 와 같은 형식이지만 (cx, cy, sx, sy) 는 속이 안 비치는 몸통(내부 용기) 크기를
+    쓴다. 격자 철망까지 넣으면 철망 사이로 보이는 뒤쪽 바닥이 '탱크 표면'으로 잡힌다.
+    bottom_m ~ tank_height_m: 몸통의 높이 범위 (m, 팔레트 위부터).
+    반환: uint16, 0 = 탱크 아님, k = areas[k-1].
+    탱크끼리 겹쳐 보이면 카메라에 가까운 탱크가 앞에 오도록 먼 것부터 칠한다.
+    """
+    labels = np.zeros((height_px, width_px), np.uint16)
+    cam_x, cam_y = calibration['position_m'][0], calibration['position_m'][1]
+    order = sorted(range(len(areas)),
+                   key=lambda i: -math.hypot(areas[i][0] - cam_x, areas[i][1] - cam_y))
+    for i in order:
+        cx, cy, sx, sy = areas[i]
+        _fill_projected(labels, _box_corners(cx, cy, sx, sy, tank_height_m, bottom_m), i + 1,
+                        calibration)
+    return labels
+
+
+def mask_bounding_box(mask: np.ndarray, pad_px: int = 0) -> Optional[tuple]:
+    """0 이 아닌 곳을 감싸는 사각형 (x0, y0, x1, y1), 이미지 안으로 자른다. 없으면 None."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return None
+    h, w = mask.shape[:2]
+    return (max(int(xs.min()) - pad_px, 0), max(int(ys.min()) - pad_px, 0),
+            min(int(xs.max()) + 1 + pad_px, w), min(int(ys.max()) + 1 + pad_px, h))
+
+
+def region_in_frame(region: Region, box: tuple, width_px: int, height_px: int) -> Region:
+    """
+    잘라낸 영역(box = x0, y0, x1, y1 px) 기준 Region 을 전체 화면 비율 좌표로 바꾼 사본.
+
+    region_id·시각·확정 여부는 그대로 둔다.
+    """
+    x0, y0, x1, y1 = box
+    cw, ch = x1 - x0, y1 - y0
+
+    def point(x: float, y: float) -> tuple:
+        return ((x0 + x * cw) / width_px, (y0 + y * ch) / height_px)
+    bx, by = point(region.bbox[0], region.bbox[1])
+    return replace(
+        region,
+        bbox=(bx, by, region.bbox[2] * cw / width_px, region.bbox[3] * ch / height_px),
+        contour=[point(x, y) for x, y in region.contour],
+        area_ratio=region.area_ratio * cw * ch / (width_px * height_px),
+        anchor=point(*region.anchor))
 
 
 def floor_point_from_pixel(u_ratio: float, v_ratio: float, width_px: int, height_px: int,
