@@ -1,0 +1,106 @@
+#usda 1.0
+(
+    defaultPrim = "RobotWaiting"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "RobotWaiting"
+{
+    def "Border"
+    {
+        def Cube "West"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.085, 1.88, 0.003)
+            double3 xformOp:translate = (-0.9, 0, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "East"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.085, 1.88, 0.003)
+            double3 xformOp:translate = (0.9, 0, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "North"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (1.8, 0.085, 0.003)
+            double3 xformOp:translate = (0, 0.9, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "South"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (1.8, 0.085, 0.003)
+            double3 xformOp:translate = (0, -0.9, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def "RobotSymbol"
+    {
+        def Cube "Chassis"
+        {
+            color3f[] primvars:displayColor = [(0.18, 0.36, 0.5)]
+            double size = 1
+            float3 xformOp:scale = (0.54, 0.43, 0.003)
+            double3 xformOp:translate = (0, 0.02, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "Front"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.28, 0.07, 0.003)
+            double3 xformOp:translate = (0, 0.265, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "LeftFront"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.08, 0.14, 0.003)
+            double3 xformOp:translate = (-0.31, 0.145, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "LeftRear"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.08, 0.14, 0.003)
+            double3 xformOp:translate = (-0.31, -0.125, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "RightFront"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.08, 0.14, 0.003)
+            double3 xformOp:translate = (0.31, 0.145, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cube "RightRear"
+        {
+            color3f[] primvars:displayColor = [(0.1, 0.44, 0.7)]
+            double size = 1
+            float3 xformOp:scale = (0.08, 0.14, 0.003)
+            double3 xformOp:translate = (0.31, -0.125, 0.007)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+}
+

@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    customLayerData = {
+        string description = "Simplified joint between two perpendicular pipe sections."
+    }
+    defaultPrim = "PipeJoint"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "PipeJoint"
+{
+    def Sphere "Body" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        float3[] extent = [(-0.102, -0.102, -0.102), (0.102, 0.102, 0.102)]
+        color3f[] primvars:displayColor = [(0.51, 0.54, 0.58)]
+        double radius = 0.102
+    }
+}
+

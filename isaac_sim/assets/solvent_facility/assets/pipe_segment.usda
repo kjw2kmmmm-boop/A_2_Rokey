@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    customLayerData = {
+        string description = "Unit length on local X. Scene instances provide length and direction."
+    }
+    defaultPrim = "PipeSegment"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "PipeSegment"
+{
+    def Cylinder "Tube" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "X"
+        float3[] extent = [(-0.5, -0.1, -0.1), (0.5, 0.1, 0.1)]
+        double height = 1
+        color3f[] primvars:displayColor = [(0.51, 0.54, 0.58)]
+        double radius = 0.1
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
