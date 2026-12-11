@@ -1,0 +1,149 @@
+#usda 1.0
+(
+    defaultPrim = "StorageSafetyBoard"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "StorageSafetyBoard"
+{
+    uniform token[] xformOpOrder = []
+
+    def Cube "HazmatSign" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </StorageSafetyBoard/Looks/SignWhite>
+        color3f[] primvars:displayColor = [(0.95, 0.95, 0.95)]
+        double size = 1
+        float3 xformOp:scale = (0.6, 0.01, 0.3)
+        double3 xformOp:translate = (0, 0, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "HazmatSign_Text" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </StorageSafetyBoard/Looks/LineBlack>
+        color3f[] primvars:displayColor = [(0.03, 0.03, 0.03)]
+        double size = 1
+        float3 xformOp:scale = (0.5, 0.004, 0.05)
+        double3 xformOp:translate = (0, 0.006, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "NoFireBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </StorageSafetyBoard/Looks/SafetyRed>
+        color3f[] primvars:displayColor = [(0.8, 0.05, 0.05)]
+        double size = 1
+        float3 xformOp:scale = (0.6, 0.01, 0.3)
+        double3 xformOp:translate = (0, 0, 0.05)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "NoFireBoard_Text" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </StorageSafetyBoard/Looks/SignWhite>
+        color3f[] primvars:displayColor = [(0.95, 0.95, 0.95)]
+        double size = 1
+        float3 xformOp:scale = (0.4, 0.004, 0.06)
+        double3 xformOp:translate = (0, 0.006, 0.05)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "WasteBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </StorageSafetyBoard/Looks/SignYellow>
+        color3f[] primvars:displayColor = [(0.98, 0.78, 0)]
+        double size = 1
+        float3 xformOp:scale = (0.6, 0.01, 0.4)
+        double3 xformOp:translate = (0, 0, -0.45)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "WasteBoard_Text" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel material:binding = </StorageSafetyBoard/Looks/LineBlack>
+        color3f[] primvars:displayColor = [(0.03, 0.03, 0.03)]
+        double size = 1
+        float3 xformOp:scale = (0.5, 0.004, 0.25)
+        double3 xformOp:translate = (0, 0.006, -0.45)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "SignWhite"
+        {
+            token outputs:surface.connect = </StorageSafetyBoard/Looks/SignWhite/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.95, 0.95)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+
+        def Material "LineBlack"
+        {
+            token outputs:surface.connect = </StorageSafetyBoard/Looks/LineBlack/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.03, 0.03, 0.03)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+        }
+
+        def Material "SafetyRed"
+        {
+            token outputs:surface.connect = </StorageSafetyBoard/Looks/SafetyRed/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.05, 0.05)
+                float inputs:metallic = 0.1
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+
+        def Material "SignYellow"
+        {
+            token outputs:surface.connect = </StorageSafetyBoard/Looks/SignYellow/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.98, 0.78, 0)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+    }
+}
+

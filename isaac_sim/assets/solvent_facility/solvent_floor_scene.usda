@@ -1,0 +1,452 @@
+#usda 1.0
+(
+    customLayerData = {
+        string description = "Separate referenced assets. CAD origin shifted to southwest floor corner."
+    }
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+    def Xform "Floor" (
+        prepend references = @./assets/floor.usda@
+    )
+    {
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "FloorMarkings" (
+        prepend references = @./assets/floor_markings.usda@
+    )
+    {
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "Walls"
+    {
+        def Xform "South" (
+            prepend references = @./assets/wall_panel.usda@
+        )
+        {
+            float3 xformOp:scale = (12, 0.15, 4.5)
+            double3 xformOp:translate = (6, -0.075, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "North" (
+            prepend references = @./assets/wall_panel.usda@
+        )
+        {
+            float3 xformOp:scale = (12, 0.15, 4.5)
+            double3 xformOp:translate = (6, 7.075, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Xform "East" (
+            prepend references = @./assets/wall_panel.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            float3 xformOp:scale = (7.3, 0.15, 4.5)
+            double3 xformOp:translate = (12.075, 3.5, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+        }
+
+        def Xform "WestSouth" (
+            prepend references = @./assets/wall_panel.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            float3 xformOp:scale = (2.4, 0.15, 4.5)
+            double3 xformOp:translate = (-0.075, 1.05, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+        }
+
+        def Xform "WestNorth" (
+            prepend references = @./assets/wall_panel.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            float3 xformOp:scale = (2.4, 0.15, 4.5)
+            double3 xformOp:translate = (-0.075, 5.95, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+        }
+
+        def Xform "WestDoorHeader" (
+            prepend references = @./assets/wall_panel.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            float3 xformOp:scale = (2.5, 0.15, 2)
+            double3 xformOp:translate = (-0.075, 3.5, 2.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+        }
+    }
+
+    def "Doors"
+    {
+        def Xform "WestSteelDoor" (
+            prepend references = @./assets/steel_door.usda@
+        )
+        {
+            double3 xformOp:translate = (-0.075, 3.5, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "Ceiling" (
+        prepend references = @./assets/ceiling.usda@
+    )
+    {
+        double3 xformOp:translate = (0, 0, 4.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "Pipes"
+    {
+        def "North"
+        {
+            def Xform "VerticalDrop" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateY = -90
+                float3 xformOp:scale = (0.85, 1, 1)
+                double3 xformOp:translate = (10, 7, 2.075)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+            }
+
+            def Xform "VerticalElbow" (
+                prepend references = @./assets/pipe_vertical_elbow.usda@
+            )
+            {
+                float xformOp:rotateZ = -90
+                double3 xformOp:translate = (10, 7, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "Segment_01" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateZ = -90
+                float3 xformOp:scale = (0.05, 1, 1)
+                double3 xformOp:translate = (10, 6.824999999999999, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Xform "Joint_01" (
+                prepend references = @./assets/pipe_joint.usda@
+            )
+            {
+                double3 xformOp:translate = (10, 6.8, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "Joint_02" (
+                prepend references = @./assets/pipe_joint.usda@
+            )
+            {
+                double3 xformOp:translate = (11.8, 6.8, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "Segment_02_In" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float3 xformOp:scale = (0.06, 1, 1)
+                double3 xformOp:translate = (10.030000000000001, 6.8, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def Xform "Segment_02_Out" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float3 xformOp:scale = (1.44, 1, 1)
+                double3 xformOp:translate = (11.08, 6.8, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def Xform "Segment_03_In" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateZ = -90
+                float3 xformOp:scale = (0.73, 1, 1)
+                double3 xformOp:translate = (11.8, 6.435, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Xform "Segment_03_Out" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateZ = -90
+                float3 xformOp:scale = (0.02, 1, 1)
+                double3 xformOp:translate = (11.8, 5.76, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+        }
+
+        def "South"
+        {
+            def Xform "VerticalDrop" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateY = -90
+                float3 xformOp:scale = (0.85, 1, 1)
+                double3 xformOp:translate = (10, 0, 2.075)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+            }
+
+            def Xform "VerticalElbow" (
+                prepend references = @./assets/pipe_vertical_elbow.usda@
+            )
+            {
+                float xformOp:rotateZ = 90
+                double3 xformOp:translate = (10, 0, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "Segment_01" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateZ = 90
+                float3 xformOp:scale = (0.05, 1, 1)
+                double3 xformOp:translate = (10, 0.175, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Xform "Joint_01" (
+                prepend references = @./assets/pipe_joint.usda@
+            )
+            {
+                double3 xformOp:translate = (10, 0.2, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "Joint_02" (
+                prepend references = @./assets/pipe_joint.usda@
+            )
+            {
+                double3 xformOp:translate = (11.8, 0.2, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "Segment_02_In" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float3 xformOp:scale = (0.06, 1, 1)
+                double3 xformOp:translate = (10.030000000000001, 0.2, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def Xform "Segment_02_Out" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float3 xformOp:scale = (1.44, 1, 1)
+                double3 xformOp:translate = (11.08, 0.2, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+
+            def Xform "Segment_03_In" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateZ = 90
+                float3 xformOp:scale = (0.73, 1, 1)
+                double3 xformOp:translate = (11.8, 0.565, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Xform "Segment_03_Out" (
+                prepend references = @./assets/pipe_segment.usda@
+            )
+            {
+                float xformOp:rotateZ = 90
+                float3 xformOp:scale = (0.02, 1, 1)
+                double3 xformOp:translate = (11.8, 1.24, 1.5)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+        }
+    }
+
+    def "Valves"
+    {
+        def Xform "North_01" (
+            prepend references = @./assets/manual_valve.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            double3 xformOp:translate = (11.8, 5.92, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "South_01" (
+            prepend references = @./assets/manual_valve.usda@
+        )
+        {
+            double3 xformOp:translate = (10.21, 0.2, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "South_02" (
+            prepend references = @./assets/manual_valve.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            double3 xformOp:translate = (11.8, 1.08, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "North_02" (
+            prepend references = @./assets/manual_valve.usda@
+        )
+        {
+            double3 xformOp:translate = (10.21, 6.8, 1.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "RobotWaitingZone" (
+        displayName = "Robot Waiting Zone"
+        prepend references = @./assets/robot_waiting_markings.usda@
+    )
+    {
+        double3 xformOp:translate = (1, 6, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "SafetyEquipment"
+    {
+        def Xform "Extinguisher_WestSouth" (
+            prepend references = @./assets/FireExtinguisher.usda@
+        )
+        {
+            double3 xformOp:translate = (0.24, 1.85, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Extinguisher_WestNorth" (
+            prepend references = @./assets/FireExtinguisher.usda@
+        )
+        {
+            double3 xformOp:translate = (0.24, 4.875, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Extinguisher_East" (
+            prepend references = @./assets/FireExtinguisher.usda@
+        )
+        {
+            double3 xformOp:translate = (11.76, 3.1, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Extinguisher_North" (
+            prepend references = @./assets/FireExtinguisher.usda@
+        )
+        {
+            double3 xformOp:translate = (7.15, 6.79, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "Hydrant_South" (
+            prepend references = @./assets/FireHydrantCabinet.usda@
+        )
+        {
+            double3 xformOp:translate = (1.45, 0.11, 1.1)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "EStop_West" (
+            prepend references = @./assets/EmergencyStop.usda@
+        )
+        {
+            double3 xformOp:translate = (0.06, 4.94, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "EStop_East" (
+            prepend references = @./assets/EmergencyStop.usda@
+        )
+        {
+            float xformOp:rotateZ = 180
+            double3 xformOp:translate = (11.94, 3.7, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "EStop_North" (
+            prepend references = @./assets/EmergencyStop.usda@
+        )
+        {
+            float xformOp:rotateZ = -90
+            double3 xformOp:translate = (7.7, 6.94, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "EStop_South" (
+            prepend references = @./assets/EmergencyStop.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            double3 xformOp:translate = (2.03, 0.06, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "SpillKit_WasteZone" (
+            prepend references = @./assets/SpillKit.usda@
+        )
+        {
+            double3 xformOp:translate = (0.54, 0.54, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "SafetyBoard_West" (
+            prepend references = @./assets/StorageSafetyBoard.usda@
+        )
+        {
+            float xformOp:rotateZ = -90
+            double3 xformOp:translate = (0.015, 1.2, 2.24)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "SafetyBoard_East" (
+            prepend references = @./assets/StorageSafetyBoard.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            double3 xformOp:translate = (11.985, 3.7, 2.24)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "MSDS_West" (
+            prepend references = @./assets/MSDSBox.usda@
+        )
+        {
+            float xformOp:rotateZ = -90
+            double3 xformOp:translate = (0.075, 1.05, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+
+        def Xform "MSDS_East" (
+            prepend references = @./assets/MSDSBox.usda@
+        )
+        {
+            float xformOp:rotateZ = 90
+            double3 xformOp:translate = (11.925, 4.15, 1.3)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        }
+    }
+}
+

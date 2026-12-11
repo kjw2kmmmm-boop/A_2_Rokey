@@ -1,0 +1,39 @@
+#usda 1.0
+(
+    customLayerData = {
+        string description = "Separate ceiling closure. Hide this asset to inspect the interior from above."
+    }
+    defaultPrim = "Ceiling"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Ceiling"
+{
+    def Cube "Panel" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </Ceiling/TransparentMaterial>
+        color3f[] primvars:displayColor = [(0.7, 0.73, 0.75)]
+        float[] primvars:displayOpacity = [0.12]
+        double size = 1
+        float3 xformOp:scale = (12.3, 7.3, 0.12)
+        double3 xformOp:translate = (6, 3.5, 0.06)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Material "TransparentMaterial"
+    {
+        token outputs:surface.connect = </Ceiling/TransparentMaterial/PreviewSurface.outputs:surface>
+
+        def Shader "PreviewSurface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.7, 0.73, 0.75)
+            float inputs:opacity = 0.12
+            token outputs:surface
+        }
+    }
+}
+
