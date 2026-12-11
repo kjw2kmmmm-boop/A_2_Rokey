@@ -31,6 +31,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'cctv_viewer = solvent.vision.cctv_viewer_node:main',
         ],
     },
 )

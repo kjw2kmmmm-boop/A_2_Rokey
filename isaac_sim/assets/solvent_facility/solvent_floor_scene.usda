@@ -479,7 +479,7 @@ def Xform "World"
             def RectLight "Light"
             {
                 float inputs:height = 0.28
-                float inputs:intensity = 1200
+                float inputs:intensity = 6000
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -503,7 +503,7 @@ def Xform "World"
             def RectLight "Light"
             {
                 float inputs:height = 0.28
-                float inputs:intensity = 1200
+                float inputs:intensity = 6000
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -527,7 +527,7 @@ def Xform "World"
             def RectLight "Light"
             {
                 float inputs:height = 0.28
-                float inputs:intensity = 1200
+                float inputs:intensity = 6000
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -551,7 +551,7 @@ def Xform "World"
             def RectLight "Light"
             {
                 float inputs:height = 0.28
-                float inputs:intensity = 1200
+                float inputs:intensity = 6000
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -575,7 +575,7 @@ def Xform "World"
             def RectLight "Light"
             {
                 float inputs:height = 0.28
-                float inputs:intensity = 1200
+                float inputs:intensity = 6000
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -599,7 +599,7 @@ def Xform "World"
             def RectLight "Light"
             {
                 float inputs:height = 0.28
-                float inputs:intensity = 1200
+                float inputs:intensity = 6000
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
