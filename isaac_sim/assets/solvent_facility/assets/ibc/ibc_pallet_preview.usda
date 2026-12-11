@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "Items"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Items"
+{
+    def Xform "ibc_tank" (
+        prepend references = @./assets/ibc_tank.usda@
+    )
+    {
+        double3 xformOp:translate = (0, 0, 0.15)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "ibc_pallet" (
+        prepend references = @./assets/ibc_pallet.usda@
+    )
+    {
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
