@@ -11,6 +11,8 @@ def Xform "World"
         prepend references = @./Viscous_Spill.usda@
     )
     {
+        double3 xformOp:translate = (0, 0, 0.35)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
     def Cube "Floor"

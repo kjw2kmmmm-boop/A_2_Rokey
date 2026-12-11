@@ -9,16 +9,38 @@ RATES = {"Weak": 1, "Medium": 5, "Strong": 50}
 STEP = 0.01
 CELL = 0.006
 DROP_R = 0.0035
-EMITTER_Z, IMPACT_Z = 0.35, 0.004
+PREVIEW_HEIGHT, IMPACT_OFFSET = 0.35, DROP_R
 VOLUME = 4 * math.pi * DROP_R**3 / 3
 THRESHOLD = 0.000055
 GREEN = Gf.Vec3f(0.008, 0.034, 0.014)
 
 
+class FloorSurface:
+    """Top face of the designated horizontal USD Cube."""
+    def __init__(self, prim):
+        if not prim or not prim.IsA(UsdGeom.Cube):
+            raise ValueError("Select a horizontal floor Cube (for example /World/Floor/Slab).")
+        self.to_world = UsdGeom.XformCache().GetLocalToWorldTransform(prim)
+        x, y, z = (self.to_world.TransformDir(axis) for axis in
+                   (Gf.Vec3d.XAxis(), Gf.Vec3d.YAxis(), Gf.Vec3d.ZAxis()))
+        if (abs(x[2]) > 1e-8 or abs(y[2]) > 1e-8 or
+                math.hypot(z[0], z[1]) > 1e-8 or z[2] <= 0 or self.to_world.GetDeterminant() == 0):
+            raise ValueError("The designated floor Cube must be horizontal and Z-up.")
+        self.to_local = self.to_world.GetInverse()
+        self.half = UsdGeom.Cube(prim).GetSizeAttr().Get() / 2
+        self.z = self.to_world.Transform(Gf.Vec3d(0, 0, self.half))[2]
+
+    def contains(self, x, y):
+        p = self.to_local.Transform(Gf.Vec3d(x, y, self.z))
+        return abs(p[0]) <= self.half and abs(p[1]) <= self.half
+
+
 class SpillModel:
-    def __init__(self):
+    def __init__(self, floor):
         self.rate = 5
-        self.emitter_height = EMITTER_Z
+        self.floor = floor
+        self.emitter = (0., 0., floor.z)
+        self.grid_min = np.array([-32, -32])
         self.leaking = False
         self.tick = 0
         self.emitted = self.landed = 0
@@ -29,9 +51,43 @@ class SpillModel:
         self._grid()
 
     def _grid(self):
-        xy = (np.arange(self.h.shape[0]) - self.h.shape[0] // 2) * CELL
-        self.x, self.y = np.meshgrid(xy, xy)
+        rows, cols = self.h.shape
+        self.x, self.y = np.meshgrid(
+            (np.arange(cols) + self.grid_min[0]) * CELL,
+            (np.arange(rows) + self.grid_min[1]) * CELL)
+        inverse = np.asarray(self.floor.to_local)
+        local_x = self.x*inverse[0,0] + self.y*inverse[1,0] + self.floor.z*inverse[2,0] + inverse[3,0]
+        local_y = self.x*inverse[0,1] + self.y*inverse[1,1] + self.floor.z*inverse[2,1] + inverse[3,1]
+        self.wettable = (np.abs(local_x) <= self.floor.half) & (np.abs(local_y) <= self.floor.half)
         self.mobility = 0.067 + 0.022*np.sin(self.x*41+self.y*27) + 0.015*np.cos(self.y*63-self.x*22)
+
+    def _deposit(self, x, y):
+        if not self.floor.contains(x, y):
+            return
+        cell = np.rint(np.array([x, y]) / CELL).astype(int)
+        if not self.landed:
+            self.grid_min = cell - 32
+            self._grid()
+        i, j = cell - self.grid_min
+        rows, cols = self.h.shape
+        left, bottom = max(0, 16-i), max(0, 16-j)
+        right, top = max(0, i+17-cols), max(0, j+17-rows)
+        if left or right or bottom or top:
+            self.h = np.pad(self.h, ((bottom, top), (left, right)))
+            self.grid_min -= (left, bottom)
+            self._grid()
+        # At the edge a rounded sample can fall outside the floor; use the nearest supported cell.
+        i, j = cell - self.grid_min
+        if not self.wettable[j, i]:
+            candidates = [(dx, dy) for dx in (-1,0,1) for dy in (-1,0,1)
+                          if self.wettable[j+dy, i+dx]]
+            if not candidates:
+                return
+            dx, dy = min(candidates, key=lambda pair:
+                         math.hypot((cell[0]+pair[0])*CELL-x,(cell[1]+pair[1])*CELL-y))
+            i, j = i+dx, j+dy
+        self.h[j, i] += VOLUME / (CELL * CELL)
+        self.landed += 1
 
     def step(self):
         self.tick += 1
@@ -40,53 +96,55 @@ class SpillModel:
             self._amount += self.rate
             if self._amount >= 100:
                 self._amount -= 100
-                x, y = self.rng.normal(0, .013, 2)
-                self.born.append((now, x, y, self.emitter_height))
-                self.emitted += 1
+                x, y, z = self.emitter
+                if z > self.floor.z:
+                    dx, dy = self.rng.normal(0, .013, 2)
+                    self.born.append((now, x, y, z, dx, dy))
+                    self.emitted += 1
         else:
             self._amount = 0
         # A lower emission can land before an older drop from a higher elevation.
         airborne = []
-        for born, x, y, height in self.born:
-            if height - 4.905 * (now - born)**2 > IMPACT_Z:
-                airborne.append((born, x, y, height))
+        for drop in self.born:
+            born, x, y, z, dx, dy = drop
+            if z - 4.905 * (now - born)**2 > self.floor.z + IMPACT_OFFSET:
+                airborne.append(drop)
                 continue
-            i, j = np.rint(np.asarray((x, y)) / CELL).astype(int) + self.h.shape[0] // 2
-            self.h[j, i] += VOLUME / (CELL * CELL)
-            self.landed += 1
+            self._deposit(x + dx, y + dy)
         self.born = airborne
         if self.tick % 2 == 0 and self.landed:
             h = self.h
             if max(h[1].max(), h[-2].max(), h[:,1].max(), h[:,-2].max()) > THRESHOLD/5:
                 self.h = h = np.pad(h, 16)
+                self.grid_min -= 16
                 self._grid()
-            links = ((h[:-1], h[1:], self.mobility[:-1], self.mobility[1:]),
-                     (h[:,:-1], h[:,1:], self.mobility[:,:-1], self.mobility[:,1:]))
-            for a,b,ca,cb in links:
+            links = ((h[:-1], h[1:], self.mobility[:-1], self.mobility[1:], self.wettable[:-1] & self.wettable[1:]),
+                     (h[:,:-1], h[:,1:], self.mobility[:,:-1], self.mobility[:,1:], self.wettable[:,:-1] & self.wettable[:,1:]))
+            for a,b,ca,cb,supported in links:
                 delta = a-b
                 # Resist flow across tiny height differences so residual puddles can settle.
                 gradient = np.sign(delta)*np.maximum(np.abs(delta)-.000012,0)
-                flux = gradient*(ca+cb)*.5*np.clip(np.maximum(a,b)/.001,.18,1.4)
+                flux = supported*gradient*(ca+cb)*.5*np.clip(np.maximum(a,b)/.001,.18,1.4)
                 a -= flux
                 b += flux
 
     def droplets(self):
         now = self.tick * STEP
         result = []
-        for born, x, y, height in self.born:
+        for born, x, y, z, dx, dy in self.born:
             age = now - born
-            fall_time = math.sqrt(2 * (height - IMPACT_Z) / 9.81)
+            fall_time = math.sqrt(max(0, 2 * (z - self.floor.z - IMPACT_OFFSET) / 9.81))
             progress = min(age / fall_time, 1) if fall_time else 1
-            result.append((x * progress, y * progress, height - 4.905*age*age))
+            result.append((x + dx*progress, y + dy*progress, z - 4.905*age*age))
         return np.asarray(result,dtype=np.float32).reshape(-1,3)
 
     def mesh(self):
-        h, n = self.h, self.h.shape[0]
+        h, n = self.h, self.h.shape[1]
         y, x = np.nonzero(np.maximum.reduce((h[:-1,:-1],h[:-1,1:],h[1:,1:],h[1:,:-1])) >= THRESHOLD)
         corners = np.stack((y*n+x,y*n+x+1,(y+1)*n+x+1,(y+1)*n+x),axis=1)
         unique, ix = np.unique(corners,return_inverse=True)
         p = np.column_stack((self.x.ravel()[unique],self.y.ravel()[unique],
-                             .00015 + np.maximum(h.ravel()[unique]-THRESHOLD,0)))
+                             self.floor.z + .00015 + np.maximum(h.ravel()[unique]-THRESHOLD,0)))
         quads = ix.reshape(-1,4)
         edges = np.stack((quads,np.roll(quads,-1,axis=1)),axis=-1).reshape(-1,2)
         edges, counts = np.unique(np.sort(edges,axis=1),axis=0,return_counts=True)
@@ -104,8 +162,6 @@ def define(stage, path="/Spill"):
     root = UsdGeom.Xform.Define(stage,path).GetPrim()
     root.CreateAttribute("spill:leaking",Sdf.ValueTypeNames.Bool,custom=True).Set(False)
     root.CreateAttribute("spill:severity",Sdf.ValueTypeNames.Token,custom=True).Set("Medium")
-    emitter = UsdGeom.Xform.Define(stage,path+"/Emitter")
-    emitter.AddTranslateOp().Set(Gf.Vec3d(0,0,EMITTER_Z))
     material = UsdShade.Material.Define(stage,path+"/LiquidMaterial")
     shader = UsdShade.Shader.Define(stage,path+"/LiquidMaterial/Surface")
     shader.CreateIdAttr("UsdPreviewSurface")
@@ -139,17 +195,18 @@ def _extent(points):
 
 
 class SpillController:
-    def __init__(self, stage, path="/World/Spill"):
+    def __init__(self, stage, path="/World/Spill", floor_path=None):
         self.stage, self.path = stage, path
         self.root = stage.GetPrimAtPath(path)
         if not self.root or not self.root.GetChild("Puddle"):
             raise ValueError(f"Place the spill asset at {path} first.")
-        self.emitter = UsdGeom.Xformable(self.root.GetChild("Emitter"))
-        if not self.emitter:
-            raise ValueError(f"Spill asset at {path} must contain an Emitter Xform.")
+        if floor_path is None:
+            slab = stage.GetPrimAtPath("/World/Floor/Slab")
+            floor_path = "/World/Floor/Slab" if slab else "/World/Floor"
+        self.floor = FloorSurface(stage.GetPrimAtPath(floor_path))
         self.mesh = UsdGeom.Mesh(self.root.GetChild("Puddle"))
         self.drops = UsdGeom.PointInstancer(self.root.GetChild("Droplets"))
-        self.model = SpillModel()
+        self.model = SpillModel(self.floor)
         self.accumulator = 0.
         self.subscription = None
         self.draw()
@@ -168,13 +225,23 @@ class SpillController:
 
     def reset(self):
         self.resolve()
-        self.model = SpillModel()
+        self.model = SpillModel(self.floor)
         self.accumulator = 0.
         self.draw()
 
     def draw(self):
         points, indices = self.model.mesh()
         drops = self.model.droplets()
+        # The referenced geometry is under the movable source, so store its world
+        # positions in each child prim's current local coordinates.
+        cache = UsdGeom.XformCache()
+        for geom, values in ((self.mesh, points), (self.drops, drops)):
+            inverse = np.asarray(cache.GetLocalToWorldTransform(geom.GetPrim()).GetInverse())
+            local = (values @ inverse[:3,:3] + inverse[3,:3]).astype(np.float32)
+            if geom == self.mesh:
+                points = local
+            else:
+                drops = local
         # Author transient preview geometry in the session layer.
         with Usd.EditContext(self.stage,self.stage.GetSessionLayer()):
             self.mesh.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(points))
@@ -193,8 +260,7 @@ class SpillController:
         self.model.leaking = bool(self.root.GetAttribute("spill:leaking").Get())
         self.model.rate = RATES.get(self.root.GetAttribute("spill:severity").Get(),5)
         if self.model.leaking:
-            local_height = self.emitter.GetLocalTransformation().ExtractTranslation()[2]
-            self.model.emitter_height = max(IMPACT_Z, local_height)
+            self.model.emitter = UsdGeom.XformCache().GetLocalToWorldTransform(self.root).ExtractTranslation()
         if not (self.model.leaking or self.model.born or self.model.landed):
             return
         self.accumulator += dt
@@ -222,12 +288,12 @@ class SpillController:
         self.subscription = None
 
 
-def install(path="/World/Spill"):
+def install(path="/World/Spill", floor_path=None):
     import omni.usd
     stage = omni.usd.get_context().get_stage()
     if stage is None:
         raise RuntimeError("Open a USD stage first.")
-    return SpillController(stage,path).attach()
+    return SpillController(stage,path,floor_path).attach()
 
 
 def write_example(directory):
@@ -243,6 +309,7 @@ def write_example(directory):
     review.SetDefaultPrim(world)
     child = UsdGeom.Xform.Define(review,"/World/Spill").GetPrim()
     child.GetReferences().AddReference("./Viscous_Spill.usda")
+    UsdGeom.Xformable(child).AddTranslateOp().Set(Gf.Vec3d(0,0,PREVIEW_HEIGHT))
     floor = UsdGeom.Cube.Define(review,"/World/Floor")
     floor.CreateSizeAttr(1)
     floor.AddTranslateOp().Set(Gf.Vec3d(0,0,-.03))
