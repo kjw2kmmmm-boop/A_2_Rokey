@@ -21,6 +21,7 @@ import warnings
 
 import cv2
 import numpy as np
+from solvent.common.geometry import quaternion_wxyz_to_matrix
 
 STATE_WARMING = 'warming'      # 배경 학습 중 (고정 카메라)
 STATE_OK = 'ok'                # 이상 없음
@@ -336,15 +337,6 @@ class LeakColorDetector:
             <= (keep_confirmed_sec if r.confirmed else self.params.forget_sec)]
 
 
-def _rotation(orientation_wxyz: tuple) -> np.ndarray:
-    w, x, y, z = orientation_wxyz
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ])
-
-
 def project_points(points_m: np.ndarray, width_px: int, height_px: int,
                    position_m: tuple, orientation_wxyz: tuple,
                    focal_length_mm: float, horizontal_aperture_mm: float) -> np.ndarray:
@@ -355,7 +347,7 @@ def project_points(points_m: np.ndarray, width_px: int, height_px: int,
     """
     fx = width_px * focal_length_mm / horizontal_aperture_mm
     rel = np.asarray(points_m, dtype=float) - np.asarray(position_m, dtype=float)
-    cam = rel @ _rotation(orientation_wxyz)   # 월드 → 카메라 (회전 행렬의 전치)
+    cam = rel @ quaternion_wxyz_to_matrix(orientation_wxyz)   # 월드 → 카메라 (회전 행렬의 전치)
     depth = -cam[:, 2]
     out = np.full((len(cam), 2), np.nan)
     front = depth > 1e-3
@@ -488,7 +480,7 @@ def floor_point_from_pixel(u_ratio: float, v_ratio: float, width_px: int, height
     fx = width_px * focal_length_mm / horizontal_aperture_mm
     x_cam = (u_ratio * width_px - width_px / 2) / fx
     y_cam = -(v_ratio * height_px - height_px / 2) / fx
-    ray = _rotation(orientation_wxyz) @ np.array([x_cam, y_cam, -1.0])
+    ray = quaternion_wxyz_to_matrix(orientation_wxyz) @ np.array([x_cam, y_cam, -1.0])
     origin = np.array(position_m, dtype=float)
     if ray[2] >= -1e-6:
         return None

@@ -1,5 +1,5 @@
 // 이력 조회: 필터(기간 · 저장 칸 · 이벤트) → db_node 서비스 호출 → 표.
-import { el } from '../dom.js';
+import { el } from '../common/dom.js';
 import { toHistoryRows } from '../adapters.js';
 import { FACILITY_LAYOUT } from '../facility_layout.js';
 

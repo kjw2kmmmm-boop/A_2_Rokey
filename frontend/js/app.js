@@ -8,6 +8,7 @@ import { createControlView } from './views/control.js';
 import { createHistoryView } from './views/history.js';
 import { createLeakAlert } from './views/leak.js';
 import { createCameraView } from './views/camview.js';
+import { formatClock } from './common/format.js';
 
 const TOAST_MS = 4000;
 
@@ -81,7 +82,7 @@ setConnected(false, `${CONFIG.rosbridgeUrl} 연결 중`);
 client.addEventListener('status', (e) => setConnected(e.detail.connected, e.detail.text));
 
 // 시계
-const clock = () => ($('clock').textContent = new Date().toLocaleTimeString());
+const clock = () => ($('clock').textContent = formatClock());
 setInterval(clock, 1000);
 clock();
 

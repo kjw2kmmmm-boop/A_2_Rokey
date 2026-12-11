@@ -1,66 +1,26 @@
 """
 M0609 바닥 청소 데모용 계산 (Isaac 없이 numpy 만 사용).
 
-main_robot.usd (Ridgeback + M0609 + RG2) 의 관절 값으로
+main_robot.usd (Ridgeback + M0609 + 손) 의 관절 값으로. 손은 Allegro Hand (NVIDIA 에셋) 기준이고,
+손의 관절·링크는 이름이 아니라 link_6 에 이어진 관절로 찾는다 (RG2 등 다른 손도 같은 방식으로 동작).
   ① 팔 정기구학(FK) · 수치 역기구학(IK)
   ② '슬롯에서 액체 흡입기 꺼내기 → 앞 바닥 지그재그 청소 → 다시 꽂기' 경로
 를 계산한다. 좌표는 모두 로봇 base_link 프레임 (x 앞, y 왼쪽, z 위, m).
+흡입기는 도킹 핀을 슬롯 컵에 꽂아 거꾸로(헤드가 위) 보관하고, 몸체 앞에서 손목을 돌려 헤드를 아래로 한다.
 Isaac 실행은 clean_floor_demo.py 가 이 모듈을 불러 쓴다.
 """
 import math
+import re
+from collections import deque
 from dataclasses import dataclass, field
+from typing import Iterable, Optional
 
 import numpy as np
 
-
-# ── 기본 변환 ──────────────────────────────────────────────
-def quat_wxyz_to_rot(q) -> np.ndarray:
-    """(w, x, y, z) 쿼터니언 → 3x3 회전 행렬."""
-    w, x, y, z = (float(v) for v in q)
-    n = math.sqrt(w * w + x * x + y * y + z * z) or 1.0
-    w, x, y, z = w / n, x / n, y / n, z / n
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
-
-
-def rot_to_quat_wxyz(r: np.ndarray) -> tuple:
-    """3x3 회전 행렬 → (w, x, y, z)."""
-    t = np.trace(r)
-    if t > 0:
-        s = math.sqrt(t + 1.0) * 2
-        return (0.25 * s, (r[2, 1] - r[1, 2]) / s, (r[0, 2] - r[2, 0]) / s, (r[1, 0] - r[0, 1]) / s)
-    i = int(np.argmax(np.diag(r)))
-    if i == 0:
-        s = math.sqrt(1.0 + r[0, 0] - r[1, 1] - r[2, 2]) * 2
-        return ((r[2, 1] - r[1, 2]) / s, 0.25 * s, (r[0, 1] + r[1, 0]) / s, (r[0, 2] + r[2, 0]) / s)
-    if i == 1:
-        s = math.sqrt(1.0 + r[1, 1] - r[0, 0] - r[2, 2]) * 2
-        return ((r[0, 2] - r[2, 0]) / s, (r[0, 1] + r[1, 0]) / s, 0.25 * s, (r[1, 2] + r[2, 1]) / s)
-    s = math.sqrt(1.0 + r[2, 2] - r[0, 0] - r[1, 1]) * 2
-    return ((r[1, 0] - r[0, 1]) / s, (r[0, 2] + r[2, 0]) / s, (r[1, 2] + r[2, 1]) / s, 0.25 * s)
-
-
-def make_pose(pos, quat_wxyz=(1.0, 0.0, 0.0, 0.0)) -> np.ndarray:
-    """위치 + 쿼터니언 → 4x4."""
-    t = np.eye(4)
-    t[:3, :3] = quat_wxyz_to_rot(quat_wxyz)
-    t[:3, 3] = [float(v) for v in pos]
-    return t
-
-
-def axis_rotation(axis: str, angle_rad: float) -> np.ndarray:
-    """관절 축('X'|'Y'|'Z') 기준 회전 4x4."""
-    c, s = math.cos(angle_rad), math.sin(angle_rad)
-    t = np.eye(4)
-    if axis == 'X':
-        t[1:3, 1:3] = [[c, -s], [s, c]]
-    elif axis == 'Y':
-        t[0, 0], t[0, 2], t[2, 0], t[2, 2] = c, s, -s, c
-    else:
-        t[:2, :2] = [[c, -s], [s, c]]
-    return t
+# 같은 이름으로 다시 내보낸다: plan_lib.make_pose 처럼 부르던 코드가 그대로 동작하게
+from isaac_common.transform_utils import (  # noqa: F401
+    axis_rotation, make_pose, quat_wxyz_to_rot, relative_pose, rot_to_quat_wxyz, rotation_vector,
+)
 
 
 @dataclass
@@ -84,14 +44,19 @@ class JointFrame:
 
 # ── 팔 모델 ────────────────────────────────────────────────
 class ArmModel:
-    """base_link 에 고정된 6축 팔. TCP = link_6 프레임에서 z 로 tcp_offset_m 앞 (손가락 사이)."""
+    """
+    base_link 에 고정된 6축 팔.
 
-    def __init__(self, mount: np.ndarray, joints: list, tcp_offset_m: float = 0.15):
+    TCP: tcp_pose(link_6 → TCP 4x4)를 주면 그것을 쓰고, 안 주면 link_6 프레임에서 z 로 tcp_offset_m 앞 (RG2 손가락 사이).
+    """
+
+    def __init__(self, mount: np.ndarray, joints: list, tcp_offset_m: float = 0.15,
+                 tcp_pose: Optional[np.ndarray] = None):
         if len(joints) != 6:
             raise ValueError(f'관절 6개가 필요합니다 (받은 수: {len(joints)})')
         self.mount = mount                 # base_link → 팔 base_link
         self.joints = joints
-        self.tcp = make_pose((0.0, 0.0, tcp_offset_m))
+        self.tcp = np.array(tcp_pose, float) if tcp_pose is not None else make_pose((0.0, 0.0, tcp_offset_m))
         self.lower = np.radians([j.lower_deg for j in joints])
         self.upper = np.radians([j.upper_deg for j in joints])
 
@@ -142,46 +107,142 @@ class ArmModel:
         return np.concatenate([dp, rotation_vector(target[:3, :3] @ cur[:3, :3].T)])
 
 
-def rotation_vector(r: np.ndarray) -> np.ndarray:
-    """회전 행렬 → 회전 벡터 (축 × 각도 rad). 외적 합 방식은 180° 뒤집힘을 오차 0 으로 보므로 쓰지 않는다."""
-    cos_a = min(max((np.trace(r) - 1) / 2, -1.0), 1.0)
-    angle = math.acos(cos_a)
-    if angle < 1e-9:
-        return np.zeros(3)
-    if angle > math.pi - 1e-4:
-        # 180° 근처: 대각 성분에서 축을 구한다
-        axis = np.sqrt(np.maximum((np.diag(r) + 1) / 2, 0.0))
-        i = int(np.argmax(axis))
-        for j in range(3):
-            if j != i and r[i, j] + r[j, i] < 0:
-                axis[j] = -axis[j]
-        return axis / np.linalg.norm(axis) * angle
-    axis = np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]]) / (2 * math.sin(angle))
-    return axis * angle
+# ── 손 (Allegro Hand 등 link_6 에 달린 손) ─────────────────
+def axis_vector(name: str) -> np.ndarray:
+    """'+x', '-z' 같은 축 이름 → 단위 벡터."""
+    key = name.strip().lower()
+    if len(key) != 2 or key[0] not in '+-' or key[1] not in 'xyz':
+        raise ValueError(f"축 이름은 '+x', '-z' 처럼 씁니다 (받은 값: {name!r})")
+    vec = np.zeros(3)
+    vec['xyz'.index(key[1])] = 1.0 if key[0] == '+' else -1.0
+    return vec
+
+
+def hand_tcp_in_palm(palm_normal_axis: str, palm_width_axis: str, grasp_point_m) -> np.ndarray:
+    """
+    손바닥 링크 프레임에서 본 TCP (4x4). 플래너의 TCP 규칙에 맞춘다: z = 다가가는 방향, y = 쥔 손잡이 축.
+
+    palm_normal_axis: 손바닥이 바라보는 방향 (손가락이 굽는 쪽, 물체 쪽)
+    palm_width_axis: 손바닥 폭 방향 (검지 ↔ 약지). 세운 손잡이를 이 방향으로 감싸 쥔다
+    grasp_point_m: 쥐었을 때 손잡이 중심이 오는 점 (손바닥 링크 프레임, m)
+    """
+    z = axis_vector(palm_normal_axis)
+    y = axis_vector(palm_width_axis)
+    if abs(float(z @ y)) > 1e-9:
+        raise ValueError(f'손바닥 방향({palm_normal_axis})과 폭 방향({palm_width_axis})은 서로 수직이어야 합니다')
+    pose = np.eye(4)
+    pose[:3, :3] = np.column_stack([np.cross(y, z), y, z])
+    pose[:3, 3] = np.asarray(grasp_point_m, float)
+    return pose
+
+
+def connected_bodies(body_pairs: Iterable[tuple], start: str, blocked: Iterable[str] = ()) -> set:
+    """
+    관절로 이어진 강체들을 start 에서부터 모은다 (start 포함, blocked 로는 넘어가지 않는다).
+
+    body_pairs: [(body0, body1)], 방향은 보지 않는다. 손 찾기: start = link_6, blocked = 팔 강체들.
+    """
+    blocked = set(blocked)
+    neighbors = {}
+    for body0, body1 in body_pairs:
+        neighbors.setdefault(body0, set()).add(body1)
+        neighbors.setdefault(body1, set()).add(body0)
+    found, queue = {start}, deque([start])
+    while queue:
+        for nxt in neighbors.get(queue.popleft(), ()):
+            if nxt not in found and nxt not in blocked:
+                found.add(nxt)
+                queue.append(nxt)
+    return found
+
+
+def chain_transform(edges: Iterable[tuple], start: str, goal: str) -> Optional[np.ndarray]:
+    """
+    고정 관절들을 따라 start 강체 프레임에서 본 goal 강체 자세 (4x4). 이어지지 않으면 None.
+
+    edges: [(body0, body1, body0 → body1 4x4)], 관절 방향과 반대로도 따라간다.
+    """
+    neighbors = {}
+    for body0, body1, pose in edges:
+        neighbors.setdefault(body0, []).append((body1, np.asarray(pose, float)))
+        neighbors.setdefault(body1, []).append((body0, np.linalg.inv(pose)))
+    found, queue = {start: np.eye(4)}, deque([start])
+    while queue:
+        body = queue.popleft()
+        if body == goal:
+            return found[body]
+        for nxt, pose in neighbors.get(body, ()):
+            if nxt not in found:
+                found[nxt] = found[body] @ pose
+                queue.append(nxt)
+    return None
+
+
+def hand_joint_targets(limits_deg: dict, rules: Iterable[tuple]) -> dict:
+    """
+    손 관절 목표 각도 {이름: deg}.
+
+    limits_deg: {관절 이름: (하한, 상한)} deg. rules: [(정규식, deg)] 위에서부터 이름에 처음 맞는 값을 쓰고,
+    맞는 규칙이 없으면 0°. 관절 한계 밖이면 한계로 자른다 (관절 이름·한계가 에셋마다 달라도 안전하게).
+    """
+    rules = [(re.compile(pattern), float(angle)) for pattern, angle in rules]
+    targets = {}
+    for name, (lower, upper) in limits_deg.items():
+        angle = next((a for pattern, a in rules if pattern.fullmatch(name)), 0.0)
+        targets[name] = min(max(angle, float(lower)), float(upper))
+    return targets
 
 
 # ── 청소 계획 ──────────────────────────────────────────────
 @dataclass
+class ToolGeometry:
+    """액체 흡입기 모양 (도구 프레임: 원점 = 바닥 헤드 밑면 가운데, z = 막대 방향, x = 헤드 폭 방향, m)."""
+
+    head_size_m: tuple = (0.24, 0.07, 0.035)          # 바닥 헤드 폭(x)·앞뒤(y)·높이(z)
+    neck_m: tuple = (0.022, 0.035, 0.085)            # 목 반지름, 시작·끝 높이
+    wand_m: tuple = (0.016, 0.085, 0.50)             # 막대
+    handle_m: tuple = (0.022, 0.50, 0.60)            # 손잡이 (그리퍼가 잡는 곳)
+    peg_m: tuple = (0.036, 0.60, 0.70)               # 도킹 핀 (슬롯 컵 안쪽 반지름 0.045 에 꽂힘)
+    mass_kg: float = 1.2
+
+    @property
+    def length_m(self) -> float:
+        return self.peg_m[2]
+
+    @property
+    def grasp_m(self) -> float:
+        """손잡이 가운데 (도구 원점에서)."""
+        return (self.handle_m[1] + self.handle_m[2]) / 2
+
+
+@dataclass
 class CleanParams:
     """청소 데모 설정. 좌표는 base_link 프레임 m (main_robot.usd 값 기준)."""
 
-    slot_bottom_m: tuple = (-0.26, 0.11, 0.731)     # 액체 흡입기 슬롯 바닥 (dual_tool_holder + slot)
-    tool_length_m: float = 0.62                      # 흡입기 전체 길이 (아래 흡입구 ~ 위 손잡이 끝)
-    grasp_from_bottom_m: float = 0.57                # 손잡이 잡는 높이
-    nozzle_radius_m: float = 0.05
-    lift_m: float = 0.20                             # 슬롯에서 뽑을 때 올리는 높이 (슬롯 깊이 0.147 + 여유)
+    slot_bottom_m: tuple = (-0.26, 0.11, 0.731)     # 액체 흡입기 슬롯 컵 바닥 (holder 0.716 + 0.015)
+    slot_depth_m: float = 0.11                       # 컵 안쪽 깊이 (0.015 ~ 0.125)
+    tool: ToolGeometry = field(default_factory=ToolGeometry)
+    lift_m: float = 0.16                             # 핀을 컵에서 뽑는 높이 (핀 0.10 + 여유)
     approach_back_m: float = 0.12                    # 손잡이 잡기 전에 떨어져 있는 거리
+    # 보관 자세에서 손잡이가 낮아(팔 바닥 위 0.17 m) 팔 쪽에서 곧장 다가가면 손목이 팔 몸에 붙는다.
+    # 팔→슬롯 방향에서 45° 옆으로 틀어 다가간다 (그리퍼가 바깥쪽 +y 에 있어 옆 슬롯과도 멀다)
+    storage_approach_deg: float = 45.0
     floor_z_m: float = -0.10                         # base_link 기준 바닥 높이 (/ridgeback 이 0.1 m 위)
-    nozzle_gap_m: float = 0.01                       # 청소 중 흡입구와 바닥 사이
-    deck_top_m: float = 0.716                        # 로봇 몸체 윗면 (그 위로만 도구가 지나가게)
+    nozzle_gap_m: float = 0.005                      # 청소 중 헤드 밑면과 바닥 사이
+    deck_top_m: float = 0.716                        # 로봇 몸체 윗면
     deck_half_m: tuple = (0.466, 0.395)              # 몸체 반폭 x, y
-    area_x_m: tuple = (0.88, 1.12)                   # 청소 범위 (로봇 앞)
+    carry_tcp_z_m: float = 1.06                      # 거꾸로 든 채 몸체 위를 지날 때 TCP 높이
+    area_x_m: tuple = (0.88, 1.12)                   # 청소 범위 (헤드 가운데가 지나가는 범위)
     area_y_m: tuple = (-0.20, 0.20)
-    sweep_step_m: float = 0.07                       # 지그재그 줄 간격 (흡입구 지름보다 조금 작게)
+    sweep_step_m: float = 0.12                       # 지그재그 줄 간격 (헤드 폭 0.24 의 절반 → 겹쳐 지나감)
     cart_speed_mps: float = 0.10
     joint_speed_rad_s: float = 0.6
     grip_dwell_sec: float = 1.5
-    grip_up_sign: float = 1.0                        # 잡을 때 그리퍼 y 축이 위(+1)/아래(-1)
+    grip_up_sign: float = 1.0                        # 헤드가 아래일 때 그리퍼 y 축이 위(+1)/아래(-1)
+
+    @property
+    def grasp_from_bottom_m(self) -> float:
+        return self.tool.grasp_m
 
 
 @dataclass
@@ -201,12 +262,13 @@ class Plan:
     """전체 경로. sample(t) 로 시각별 명령을 꺼낸다."""
 
     segments: list
-    tool_in_tcp: np.ndarray        # TCP → 도구(흡입구 바닥) 변환
-    tool_rest: np.ndarray          # 슬롯에 꽂힌 도구 자세 (base_link 기준)
+    tool_in_tcp: np.ndarray        # TCP → 도구 원점(헤드 밑면) 변환
+    tool_rest: np.ndarray          # 슬롯에 거꾸로 꽂힌 도구 자세 (base_link 기준)
     worst_ik_error_m: float = 0.0
     starts: list = field(default_factory=list)
 
     def __post_init__(self):
+        """구간마다 시작 시각을 미리 계산한다."""
         t, self.starts = 0.0, []
         for seg in self.segments:
             self.starts.append(t)
@@ -234,7 +296,7 @@ class Plan:
 
 
 def grasp_rotation(approach_xy, up_sign: float) -> np.ndarray:
-    """수평으로 다가가 세워진 손잡이를 잡는 TCP 자세. z = 다가가는 방향, y = 위(또는 아래)."""
+    """수평으로 다가가 세워진 손잡이를 잡는 TCP 자세. z = 다가가는 방향, y = 위(+1)/아래(-1)."""
     z = np.array([approach_xy[0], approach_xy[1], 0.0])
     z /= np.linalg.norm(z)
     y = np.array([0.0, 0.0, up_sign])
@@ -243,7 +305,7 @@ def grasp_rotation(approach_xy, up_sign: float) -> np.ndarray:
 
 
 def tool_in_tcp_frame(p: CleanParams) -> np.ndarray:
-    """TCP → 도구 바닥(흡입구) 변환. 도구 z 축(위) = TCP 의 y·up_sign."""
+    """TCP → 도구 원점 변환. 도구 z = TCP y·up_sign, 도구 x(헤드 폭) = TCP z(다가가는 방향)."""
     t = np.eye(4)
     tool_z = np.array([0.0, p.grip_up_sign, 0.0])
     tool_x = np.array([0.0, 0.0, 1.0])
@@ -253,34 +315,49 @@ def tool_in_tcp_frame(p: CleanParams) -> np.ndarray:
 
 
 class Planner:
-    """IK 를 이어 풀면서 구간을 만든다."""
+    """IK 를 이어 풀면서 구간을 만든다. 경유점은 '도구 원점(헤드 밑면)' 위치로 준다."""
 
     def __init__(self, model: ArmModel, params: CleanParams):
+        """model: 팔 모델, params: 청소 설정."""
         self.m, self.p = model, params
         self.arm_xy = model.mount[:2, 3]
         self.q = np.zeros(6)
         self.worst = 0.0
 
-    def tcp_target(self, nozzle_xyz) -> np.ndarray:
-        """흡입구가 nozzle_xyz 에 오도록 하는 TCP 자세 (도구는 수직, 팔 쪽에서 바깥으로 잡음)."""
+    def tcp_target(self, origin_xyz, upright: bool = True, approach_xy=None, offset_deg: float = 0.0) -> np.ndarray:
+        """
+        도구 원점이 origin_xyz 에 오는 TCP 자세. upright = 헤드가 아래 (청소 자세), False = 거꾸로 (보관 자세).
+
+        approach_xy 를 안 주면 '팔 축 → TCP' 방향을 offset_deg 만큼 돌린 방향으로 다가간다.
+        """
         p = self.p
-        nozzle = np.asarray(nozzle_xyz, float)
-        approach = nozzle[:2] - self.arm_xy
+        tool_z = np.array([0.0, 0.0, 1.0 if upright else -1.0])
+        tcp_pos = np.asarray(origin_xyz, float) + tool_z * p.grasp_from_bottom_m
+        if approach_xy is None:
+            radial = tcp_pos[:2] - self.arm_xy
+            a = math.atan2(radial[1], radial[0]) + math.radians(offset_deg)
+            approach = np.array([math.cos(a), math.sin(a)])
+        else:
+            approach = np.asarray(approach_xy, float)
         t = np.eye(4)
-        t[:3, :3] = grasp_rotation(approach, p.grip_up_sign)
-        t[:3, 3] = nozzle + np.array([0.0, 0.0, p.grasp_from_bottom_m])
+        t[:3, :3] = grasp_rotation(approach, p.grip_up_sign * (1.0 if upright else -1.0))
+        t[:3, 3] = tcp_pos
         return t
 
+    def origin_now(self, upright: bool) -> np.ndarray:
+        """지금 관절값에서 도구 원점 (도구가 수직이라고 보고)."""
+        sign = 1.0 if upright else -1.0
+        return self.m.fk(self.q)[:3, 3] - np.array([0.0, 0.0, sign * self.p.grasp_from_bottom_m])
+
     def solve(self, target: np.ndarray, seed=None, where: str = '') -> np.ndarray:
+        """IK. 이어 풀기가 국소해에 걸리면 주변 여러 시작값으로 다시 풀고 지금 자세와 가장 가까운 해를 고른다."""
         start = self.q if seed is None else np.asarray(seed, float)
         q, pos_err, rot_err = self.m.ik(target, start)
         if pos_err > 2e-3 or rot_err > 0.02:
-            # 이어 풀기가 국소해에 걸리면 주변 여러 시작값으로 다시 풀고, 지금 자세와 가장 가까운 해를 고른다
             rng = np.random.default_rng(0)
             best = None
             for _ in range(40):
-                trial = start + rng.normal(0, 0.6, 6)
-                cand, pe, re = self.m.ik(target, trial, iterations=200)
+                cand, pe, re = self.m.ik(target, start + rng.normal(0, 0.6, 6), iterations=200)
                 if pe < 2e-3 and re < 0.02:
                     dist = np.abs(cand - start).max()
                     if best is None or dist < best[0]:
@@ -295,37 +372,39 @@ class Planner:
         return q
 
     def joint_move(self, name, q_goal, closed, attached) -> Segment:
-        dq = np.abs(np.asarray(q_goal) - self.q).max()
-        # 중간 경유점을 넣어 두면 시각화·충돌 확인이 촘촘해진다 (관절 공간 직선 보간)
+        """관절 공간 직선 보간 (경유점을 촘촘히 넣어 둔다)."""
+        q_goal = np.asarray(q_goal, float)
+        dq = np.abs(q_goal - self.q).max()
         n = max(int(dq / 0.05), 1)
-        qs = np.array([self.q + (np.asarray(q_goal) - self.q) * k / n for k in range(n + 1)])
+        qs = np.array([self.q + (q_goal - self.q) * k / n for k in range(n + 1)])
         total = max(dq / self.p.joint_speed_rad_s, 0.5)
         seg = Segment(name, qs, np.concatenate([[0.0], np.full(n, total / n)]), closed, attached)
-        self.q = np.asarray(q_goal, float)
+        self.q = q_goal.copy()
         return seg
 
-    def line(self, name, nozzle_points, closed, attached, cleaning=False) -> Segment:
-        """흡입구 기준 경유점들을 직선으로 잇는다 (2 cm 간격으로 IK)."""
+    def line(self, name, points, closed, attached, upright=True, cleaning=False, approach_xy=None,
+             offset_deg: float = 0.0) -> Segment:
+        """도구 원점 경유점들을 직선으로 잇는다 (2 cm 간격으로 IK)."""
         qs, dts = [self.q.copy()], [0.0]
-        prev = None
-        for point in nozzle_points:
+        prev = self.origin_now(upright)
+        for point in points:
             point = np.asarray(point, float)
-            if prev is None:   # 지금 TCP 에서 흡입구 기준 점으로
-                prev = self.m.fk(self.q)[:3, 3] - np.array([0.0, 0.0, self.p.grasp_from_bottom_m])
             dist = np.linalg.norm(point - prev)
             steps = max(int(dist / 0.02), 1)
             for k in range(1, steps + 1):
-                qs.append(self.solve(self.tcp_target(prev + (point - prev) * k / steps), where=name))
+                target = self.tcp_target(prev + (point - prev) * k / steps, upright, approach_xy, offset_deg)
+                qs.append(self.solve(target, where=name))
                 dts.append(dist / steps / self.p.cart_speed_mps)
             prev = point
         return Segment(name, np.array(qs), np.array(dts), closed, attached, cleaning)
 
     def dwell(self, name, closed, attached) -> Segment:
+        """제자리에서 기다림 (그리퍼 여닫기)."""
         return Segment(name, np.array([self.q, self.q]), np.array([0.0, self.p.grip_dwell_sec]), closed, attached)
 
 
 def sweep_points(p: CleanParams, z: float) -> list:
-    """청소 범위를 지그재그로 덮는 흡입구 경유점."""
+    """청소 범위를 지그재그로 덮는 도구 원점 경유점."""
     xs = np.arange(p.area_x_m[0], p.area_x_m[1] + 1e-6, p.sweep_step_m)
     points = []
     for i, x in enumerate(xs):
@@ -334,59 +413,81 @@ def sweep_points(p: CleanParams, z: float) -> list:
     return points
 
 
+def rest_pose(p: CleanParams) -> np.ndarray:
+    """슬롯에 거꾸로 꽂힌 도구 자세: 핀 끝이 컵 바닥 2 mm 위, 헤드가 위, 헤드 폭은 팔 쪽을 향함."""
+    slot = np.asarray(p.slot_bottom_m, float)
+    t = np.eye(4)
+    # 헤드 폭 방향 = 그리퍼가 다가가는 방향 (팔→슬롯에서 storage_approach_deg 만큼 튼 방향). 잡을 때 도구가 돌지 않게
+    radial = slot[:2] - default_mount()[:2, 3]
+    ang = math.atan2(radial[1], radial[0]) + math.radians(p.storage_approach_deg)
+    tool_x = np.array([math.cos(ang), math.sin(ang), 0.0])
+    tool_z = np.array([0.0, 0.0, -1.0])
+    t[:3, :3] = np.column_stack([tool_x, np.cross(tool_z, tool_x), tool_z])
+    t[:3, 3] = slot + [0.0, 0.0, p.tool.length_m + 0.002]
+    return t
+
+
 def plan_cleaning(model: ArmModel, p: CleanParams, start_q=None) -> Plan:
-    """슬롯에서 흡입기 꺼내기 → 앞 바닥 청소 → 꽂기 → 처음 자세."""
+    """슬롯에서 흡입기 뽑기 → 앞에서 뒤집기 → 바닥 청소 → 되돌아와 꽂기 → 처음 자세."""
     pl = Planner(model, p)
     pl.q = np.zeros(6) if start_q is None else np.asarray(start_q, float)
     q_start = pl.q.copy()
-    slot = np.asarray(p.slot_bottom_m, float)
-    lifted = slot + [0, 0, p.lift_m]
-    # 손잡이 앞 (팔 쪽으로 approach_back 만큼): 흡입구 기준 점으로 바꿔 쓴다
-    back = slot[:2] - pl.arm_xy
-    back = back / np.linalg.norm(back) * p.approach_back_m
-    pre = slot - np.array([back[0], back[1], 0.0])
-    # 도구가 몸체 위를 지날 때 흡입구 높이 (몸체 윗면 + 여유)
-    travel_z = p.deck_top_m + 0.18
+    rest = rest_pose(p)
+    origin_rest = rest[:3, 3]
+    tcp_rest = origin_rest + [0.0, 0.0, -p.grasp_from_bottom_m]
+    radial = tcp_rest[:2] - pl.arm_xy
+    ang = math.atan2(radial[1], radial[0]) + math.radians(p.storage_approach_deg)
+    approach = np.array([math.cos(ang), math.sin(ang)])
+    back = approach * p.approach_back_m
+    pre = origin_rest - [back[0], back[1], 0.0]
+    lifted = origin_rest + [0.0, 0.0, p.lift_m]
+    carry_origin_z = p.carry_tcp_z_m + p.grasp_from_bottom_m          # 거꾸로일 때 원점은 TCP 위
     front_x = p.area_x_m[0]
     clean_z = p.floor_z_m + p.nozzle_gap_m
-    front_high = np.array([front_x, 0.0, travel_z])
     seed_back = np.array([math.atan2(back[1], back[0]), -0.3, 1.6, 0.0, 1.2, 0.0])
 
     segs = []
-    q_pre = pl.solve(pl.tcp_target(pre), seed=_best_seed(pl, pre, seed_back))
+    q_pre = pl.solve(pl.tcp_target(pre, upright=False, approach_xy=approach),
+                     seed=_best_seed(pl, pl.tcp_target(pre, upright=False, approach_xy=approach), seed_back),
+                     where='잡을 준비')
     pl.q = q_start
     segs.append(pl.joint_move('잡을 준비', q_pre, False, False))
-    segs.append(pl.line('손잡이로 다가가기', [slot], False, False))
+    segs.append(pl.line('손잡이로 다가가기', [origin_rest], False, False, upright=False, approach_xy=approach))
     segs.append(pl.dwell('잡기', True, False))
-    pull = pl.line('슬롯에서 뽑기', [lifted], True, True)
+    pull = pl.line('슬롯에서 뽑기', [lifted, lifted + [0, 0, carry_origin_z - lifted[2]]], True, True,
+                   upright=False, approach_xy=approach)
     segs.append(pull)
-    # 몸체 위 높이를 유지하며 팔 기준으로 원호를 그려 앞으로 돌린다
-    arc = _arc_points(pl.arm_xy, lifted[:2], front_high[:2], travel_z)
-    carry = pl.line('앞으로 옮기기', [lifted + [0, 0, travel_z - lifted[2]]] + arc, True, True)
+    # 몸체 위를 거꾸로 든 채 원호로 돌아 앞쪽 바깥(몸체 밖)으로 간다
+    # 원호를 직선 경로로 이어 풀면 중간에 관절 3 한계(±150°)에 걸려 팔 자세를 바꿔야 한다.
+    # 그래서 앞쪽 자세만 풀고 관절 공간에서 고르게 돌린다 (몸체와의 간격은 clearance_report 로 확인)
+    front_origin = np.array([front_x, 0.0, carry_origin_z])
+    q_front = _closest_solution(pl, pl.tcp_target(front_origin, upright=False, offset_deg=p.storage_approach_deg))
+    carry = pl.joint_move('앞으로 옮기기', q_front, True, True)
     segs.append(carry)
-    # 높은 자세에서 바닥까지 직선으로 내리면 손목 특이점(joint_5 = 0)을 지나 손목이 확 돈다.
-    # 그래서 바닥 위 hover 높이까지는 관절 공간에서 천천히 옮기고, 마지막만 직선으로 내린다
+    # 몸체 밖에서 손목(joint_6)만 180° 돌려 헤드를 아래로 (TCP 는 그대로)
+    q_flip = pl.q.copy()
+    q_flip[5] += -math.pi if q_flip[5] > 0 else math.pi
+    flip = pl.joint_move('흡입기 뒤집기', q_flip, True, True)
+    segs.append(flip)
+    # 바닥 위(hover)까지는 관절 공간으로 (직선으로 내리면 손목 특이점을 지난다), 마지막만 직선
     hover = (front_x, p.area_y_m[0], clean_z + 0.15)
     q_hover = pl.solve(pl.tcp_target(hover), where='바닥 위')
-    pl.q = carry.q[-1].copy()
+    pl.q = q_flip.copy()
     to_hover = pl.joint_move('바닥 위로 옮기기', q_hover, True, True)
     segs.append(to_hover)
     lower = pl.line('바닥으로 내리기', [(front_x, p.area_y_m[0], clean_z)], True, True)
     segs.append(lower)
-    segs.append(pl.line('지그재그 청소', sweep_points(p, clean_z), True, True, cleaning=True))
-    # 돌아올 때는 갈 때 경로를 거꾸로 밟는다 (팔 자세가 중간에 뒤집히지 않게)
+    sweep = sweep_points(p, clean_z)
+    segs.append(pl.line('지그재그 청소', sweep, True, True, cleaning=True))
     segs.append(pl.line('청소 시작점으로', [(front_x, p.area_y_m[0], clean_z)], True, True))
-    segs.append(_reversed(lower, '들어 올리기'))
-    segs.append(_reversed(to_hover, '몸체 위로 옮기기'))
-    segs.append(_reversed(carry, '뒤로 옮기기'))
-    segs.append(_reversed(pull, '슬롯에 꽂기'))
+    # 돌아올 때는 갈 때 경로를 거꾸로 밟는다 (팔 자세가 중간에 뒤집히지 않게)
+    for seg, name in ((lower, '들어 올리기'), (to_hover, '몸체 앞 위로'), (flip, '흡입기 다시 뒤집기'),
+                      (carry, '뒤로 옮기기'), (pull, '슬롯에 꽂기')):
+        segs.append(_reversed(seg, name))
     pl.q = pull.q[0].copy()
     segs.append(pl.dwell('놓기', False, False))
-    segs.append(pl.line('손 빼기', [pre], False, False))
+    segs.append(pl.line('손 빼기', [pre], False, False, upright=False, approach_xy=approach))
     segs.append(pl.joint_move('처음 자세', q_start, False, False))
-
-    rest = np.eye(4)
-    rest[:3, 3] = slot
     return Plan(segs, tool_in_tcp_frame(p), rest, pl.worst)
 
 
@@ -396,17 +497,41 @@ def _reversed(seg: Segment, name: str) -> Segment:
                    seg.gripper_closed, seg.tool_attached, seg.cleaning)
 
 
-def _best_seed(pl: Planner, nozzle, base_seed) -> np.ndarray:
+def _best_seed(pl: Planner, target: np.ndarray, base_seed) -> np.ndarray:
     """여러 시작값으로 풀어 보고 오차가 가장 작은 해를 시작값으로 쓴다."""
     best, best_err = base_seed, 1e9
     for j2 in (-0.6, -0.3, 0.0, 0.3):
         for j3 in (1.0, 1.6, 2.2):
             for j5 in (-1.2, 1.2):
-                seed = base_seed.copy()
+                seed = np.array(base_seed, float)
                 seed[1], seed[2], seed[4] = j2, j3, j5
-                q, pe, re = pl.m.ik(pl.tcp_target(nozzle), seed, iterations=150)
+                q, pe, re = pl.m.ik(target, seed, iterations=150)
                 if pe + re * 0.1 < best_err:
                     best, best_err = q, pe + re * 0.1
+    return best
+
+
+def _closest_solution(pl: Planner, target: np.ndarray) -> np.ndarray:
+    """여러 시작값으로 IK 를 풀어, 지금 자세에서 관절 변화가 가장 작은 해."""
+    best, best_cost = None, 1e9
+    for j1 in np.linspace(-math.pi, math.pi, 8, endpoint=False):
+        for j2 in (-0.6, 0.2, 0.9):
+            for j3 in (0.8, 1.6, 2.3):
+                for j5 in (-1.4, 1.4):
+                    q, pe, re = pl.m.ik(target, [j1, j2, j3, pl.q[3], j5, pl.q[5]], iterations=120)
+                    if pe < 1e-3 and re < 0.01:
+                        # 관절 1·4·6 은 ±2π 같은 자세라 가까운 쪽으로 맞춘다
+                        for i in (0, 3, 5):
+                            while q[i] - pl.q[i] > math.pi and q[i] - 2 * math.pi >= pl.m.lower[i]:
+                                q[i] -= 2 * math.pi
+                            while pl.q[i] - q[i] > math.pi and q[i] + 2 * math.pi <= pl.m.upper[i]:
+                                q[i] += 2 * math.pi
+                        cost = np.abs(q - pl.q).sum()
+                        if cost < best_cost:
+                            best, best_cost = q, cost
+    if best is None:
+        raise RuntimeError(f'IK 실패: 목표 {np.round(target[:3, 3], 3)} 에 닿는 자세가 없습니다')
+    pl.worst = max(pl.worst, pl.m.ik(target, best, iterations=1)[1])
     return best
 
 
@@ -422,9 +547,23 @@ def _arc_points(center_xy, from_xy, to_xy, z, step_rad: float = 0.12) -> list:
              center_xy[1] + (r0 + (r1 - r0) * k / n) * math.sin(a0 + da * k / n), z) for k in range(1, n + 1)]
 
 
+def tool_pose(model: ArmModel, plan: Plan, q) -> np.ndarray:
+    """관절값 q 에서 잡고 있는 도구의 자세 (base_link 기준)."""
+    return model.fk(q) @ plan.tool_in_tcp
+
+
 def nozzle_position(model: ArmModel, plan: Plan, q) -> np.ndarray:
-    """현재 관절값에서 흡입구(도구 바닥) 위치 (base_link 기준)."""
-    return (model.fk(q) @ plan.tool_in_tcp)[:3, 3]
+    """도구 원점(헤드 밑면 가운데) 위치 (base_link 기준)."""
+    return tool_pose(model, plan, q)[:3, 3]
+
+
+def head_covers(tool: np.ndarray, points_xy: np.ndarray, geom: ToolGeometry, margin_m: float = 0.0) -> np.ndarray:
+    """바닥 점들이 헤드 밑면(직사각형) 아래에 있는지. tool: 도구 자세 4x4."""
+    rel = points_xy - tool[:2, 3]
+    ax, ay = tool[:2, 0], tool[:2, 1]
+    nx, ny = np.linalg.norm(ax) or 1.0, np.linalg.norm(ay) or 1.0
+    u, v = rel @ (ax / nx), rel @ (ay / ny)
+    return (np.abs(u) <= geom.head_size_m[0] / 2 + margin_m) & (np.abs(v) <= geom.head_size_m[1] / 2 + margin_m)
 
 
 def default_m0609_joints() -> list:
@@ -444,22 +583,36 @@ def default_mount() -> np.ndarray:
     return make_pose((0.3, 0.0, 0.7158))
 
 
-def clearance_report(model: ArmModel, plan: Plan, p: CleanParams, samples: int = 600) -> dict:
-    """경로를 따라 팔·도구가 로봇 몸체(상자) 안으로 들어가는지 대략 확인 (몸체 위 0.716 m 까지)."""
-    worst_deck, worst_floor, where = 1e9, 1e9, ''
+def tool_sample_points(tool: np.ndarray, geom: ToolGeometry) -> list:
+    """충돌 확인용 도구 표면 점들 (축 위 + 헤드 네 모서리)."""
+    pts = [tool[:3, 3] + tool[:3, 2] * s for s in np.linspace(0, geom.length_m, 10)]
+    hx, hy, hz = geom.head_size_m
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            for sz in (0.0, hz):
+                pts.append((tool @ np.array([sx * hx / 2, sy * hy / 2, sz, 1.0]))[:3])
+    return pts
+
+
+def clearance_report(model: ArmModel, plan: Plan, p: CleanParams, samples: int = 800) -> dict:
+    """경로를 따라 팔·도구가 로봇 몸체(상자) 안이나 바닥 밑으로 들어가는지 대략 확인."""
+    worst_deck, worst_floor, where_deck, where_floor = 1e9, 1e9, '', ''
     hx, hy = p.deck_half_m
+    slot_xy = np.asarray(p.slot_bottom_m[:2])
     for t in np.linspace(0, plan.duration_sec, samples):
         q, seg = plan.sample(t)
         frames = model.link_frames(q)
         pts = [f[:3, 3] for f in frames[2:]]           # link_2 이후 (팔 아래쪽은 몸체 위에 고정)
-        if seg.tool_attached:
-            tool = frames[-1] @ plan.tool_in_tcp
-            pts += [tool[:3, 3] + tool[:3, 2] * s for s in np.linspace(0, p.tool_length_m, 8)]
+        attached = seg.tool_attached or seg.name in ('잡기', '놓기')
+        if attached:
+            pts += tool_sample_points(tool_pose(model, plan, q), p.tool)
         for pt in pts:
-            inside_xy = abs(pt[0]) < hx + 0.03 and abs(pt[1]) < hy + 0.03
-            if inside_xy:
-                gap = pt[2] - p.deck_top_m
+            if abs(pt[0]) < hx + 0.03 and abs(pt[1]) < hy + 0.03:
+                in_slot = np.linalg.norm(pt[:2] - slot_xy) < 0.045 and attached
+                gap = pt[2] - (p.slot_bottom_m[2] if in_slot else p.deck_top_m)
                 if gap < worst_deck:
-                    worst_deck, where = gap, seg.name
-            worst_floor = min(worst_floor, pt[2] - p.floor_z_m)
-    return {'deck_clearance_m': worst_deck, 'deck_where': where, 'floor_clearance_m': worst_floor}
+                    worst_deck, where_deck = gap, seg.name
+            if pt[2] - p.floor_z_m < worst_floor:
+                worst_floor, where_floor = pt[2] - p.floor_z_m, seg.name
+    return {'deck_clearance_m': worst_deck, 'deck_where': where_deck,
+            'floor_clearance_m': worst_floor, 'floor_where': where_floor}

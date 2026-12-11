@@ -35,7 +35,6 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     로봇 위치가 끊기면 그 로봇은 가리지 않는다 (오탐이 나더라도 누출을 놓치지 않는 쪽).
 """
 from dataclasses import fields
-import json
 import time
 from typing import Optional
 
@@ -43,13 +42,15 @@ import cv2
 from cv_bridge import CvBridge, CvBridgeError
 from geometry_msgs.msg import PoseStamped
 import numpy as np
-import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
 from solvent.common.constants import (
-    LEAK_DETECTIONS_TOPIC, LEAK_EVENT_TOPIC, LEAK_SNAPSHOT_TOPIC_FORMAT,
+    LEAK_DETECTIONS_TOPIC, LEAK_EVENT_TOPIC, LEAK_SNAPSHOT_TOPIC_FORMAT, ROBOT_POSE_TOPIC_FORMAT,
 )
+from solvent.common.node_runner import run_node
+from solvent.common.payloads import leak_event, LEAK_STAGE_DETECTED
+from solvent.common.ros_msgs import to_json_string
 from solvent.vision.leak_color_detector import (
     floor_point_from_pixel, LeakColorDetector, LeakDetectorParams, mask_bounding_box,
     region_in_frame, robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK, STATE_OK, STATE_WARMING,
@@ -150,7 +151,8 @@ class LeakDetectorNode(Node):
             return
         for robot_id in self.declare_parameter('robot_mask.robot_ids', ['master', 'lift']).value:
             p = f'robot_mask.{robot_id}'
-            topic = self.declare_parameter(f'{p}.topic', f'/{robot_id}/robot_pose').value
+            default_topic = ROBOT_POSE_TOPIC_FORMAT.format(robot_id=robot_id)
+            topic = self.declare_parameter(f'{p}.topic', default_topic).value
             radius = float(self.declare_parameter(f'{p}.radius_m', 0.6).value)
             height = float(self.declare_parameter(f'{p}.height_m', 1.6).value)
             self.robots[robot_id] = {'radius': radius, 'height': height, 'pose': None,
@@ -488,13 +490,11 @@ class LeakDetectorNode(Node):
     def _publish_event(self, c: CameraChannel, zone: str, r, where: Optional[tuple]) -> None:
         if not self.event_pub:
             return
-        data = {
-            'event_id': f'cv-{c.camera_id}-{zone}-{r.region_id}-{int(r.first_seen_sec)}',
-            'stage': 'detected', 'source': 'cv', 'camera_id': c.camera_id, 'zone': zone,
-            'x': where[0] if where else None, 'y': where[1] if where else None,
-            'first_seen': r.first_seen_sec, 'bbox': list(r.bbox),
-        }
-        self.event_pub.publish(String(data=json.dumps(data)))
+        data = leak_event(
+            f'cv-{c.camera_id}-{zone}-{r.region_id}-{int(r.first_seen_sec)}', zone,
+            LEAK_STAGE_DETECTED, 'cv', where[0] if where else None, where[1] if where else None,
+            camera_id=c.camera_id, first_seen=r.first_seen_sec, bbox=list(r.bbox))
+        self.event_pub.publish(to_json_string(data))
 
     def _publish_detection(self, c: CameraChannel, t: Optional[float], regions: list,
                            bgr=None) -> None:
@@ -502,7 +502,7 @@ class LeakDetectorNode(Node):
             return
         data = {'camera_id': c.camera_id, 'stamp': t, 'state': c.state,
                 'regions': [{**r.to_dict(), 'zone': zone} for zone, r in regions]}
-        self.detections_pub.publish(String(data=json.dumps(data)))
+        self.detections_pub.publish(to_json_string(data))
         if bgr is None or c.snapshot_pub is None or c.latest is None:
             return
         h, w = bgr.shape[:2]
@@ -521,20 +521,5 @@ class LeakDetectorNode(Node):
 
 
 def main(args=None) -> None:
-    rclpy.init(args=args)
-    node = None
-    try:
-        node = LeakDetectorNode()
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    except RuntimeError as e:
-        # 설정 오류: 감시를 시작하지 않는다 (잘못된 값으로 조용히 도는 것보다 안전)
-        if node is None:
-            rclpy.logging.get_logger('leak_detector').fatal(str(e))
-        else:
-            node.get_logger().fatal(str(e))
-    finally:
-        if node is not None:
-            node.destroy_node()
-        rclpy.try_shutdown()
+    # 설정 오류(RuntimeError/ValueError)면 fatal 로그를 남기고 감시를 시작하지 않는다
+    run_node(LeakDetectorNode, args)

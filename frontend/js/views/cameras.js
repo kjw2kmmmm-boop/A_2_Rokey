@@ -1,5 +1,5 @@
 // 카메라 영상 타일 (현장·카메라·누출 알림에서 공용). 영상은 web_video_server(MJPEG)로 받는다.
-import { el } from '../dom.js';
+import { el } from '../common/dom.js';
 import { createMockFeed } from '../mockcam.js';
 
 /** query 를 주면 화질 옵션을 바꾼다 (썸네일은 config.thumbQuery) */

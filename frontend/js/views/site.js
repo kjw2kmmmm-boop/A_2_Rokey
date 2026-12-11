@@ -1,11 +1,11 @@
 // 현장: 2D 지도(로봇 2대 위치·경로, 저장 칸 탱크 상태, 누출) + 로봇 상태 카드 + 탱크·밸브 + 카메라 썸네일.
 // 기존 '모니터링'과 '카메라' 탭을 합친 화면이다.
-import { el } from '../dom.js';
+import { el } from '../common/dom.js';
 import { createSiteMap } from './sitemap.js';
 import { createCameraTile } from './cameras.js';
 import { TANK_STATE_LABELS } from '../adapters.js';
-
-const STALE_CHECK_MS = 500;
+import { STALE_CHECK_MS, isStale, renderLiveBadge } from '../common/freshness.js';
+import { radToDeg } from '../common/geometry.js';
 
 /** onOpenCamera(camId): 카메라 썸네일·지도 CCTV 아이콘을 누르면 불린다 (카메라 탭에서 크게 보기) */
 export function createSiteView(root, config, { mock, onOpenCamera }) {
@@ -91,19 +91,18 @@ export function createSiteView(root, config, { mock, onOpenCamera }) {
       camPanel));
 
   // ── 신호 끊김 표시 ──────────────────────────────────────
-  const isOld = (t, now) => t === 0 || now - t > config.staleSec * 1000;
+  const isOld = (t, now) => isStale(t, now, config.staleSec);
   function renderStale() {
     const now = Date.now();
     for (const r of config.robots) {
       const c = robotCards[r.id];
-      const stale = isOld(c.lastPose, now) || isOld(c.lastState, now);
-      c.badge.className = stale ? 'badge badge-stale' : 'badge badge-live';
-      c.badge.textContent = c.lastPose === 0 && c.lastState === 0 ? '데이터 없음' : stale ? '신호 끊김' : '실시간';
+      renderLiveBadge(c.badge, {
+        hasData: c.lastPose !== 0 || c.lastState !== 0,
+        stale: isOld(c.lastPose, now) || isOld(c.lastState, now),
+      });
       map.setStale(r.id, isOld(c.lastPose, now));
     }
-    const tStale = isOld(lastTanks, now);
-    tankBadge.className = tStale ? 'badge badge-stale' : 'badge badge-live';
-    tankBadge.textContent = lastTanks === 0 ? '데이터 없음' : tStale ? '신호 끊김' : '실시간';
+    renderLiveBadge(tankBadge, { hasData: lastTanks !== 0, stale: isOld(lastTanks, now) });
   }
   setInterval(renderStale, STALE_CHECK_MS);
   renderStale();
@@ -130,7 +129,7 @@ export function createSiteView(root, config, { mock, onOpenCamera }) {
       const c = robotCards[id];
       if (!c) return;
       c.lastPose = Date.now();
-      c.pos.textContent = `x ${p.x.toFixed(2)} · y ${p.y.toFixed(2)} m · ${Math.round((p.yaw * 180) / Math.PI)}°`;
+      c.pos.textContent = `x ${p.x.toFixed(2)} · y ${p.y.toFixed(2)} m · ${Math.round(radToDeg(p.yaw))}°`;
       map.setPose(id, p);
     },
     setRobotState(id, s) {

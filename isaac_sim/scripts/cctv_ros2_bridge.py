@@ -21,17 +21,33 @@ Isaac Sim 씬의 CCTV 4대를 ROS 2 토픽으로 내보낸다 (Isaac Sim 5.x, is
       덮어쓰지 않도록 저장(Ctrl+S)하지 말거나, 다른 이름으로 저장한다.
 """
 
+import os
 import sys
 
-# 노드 이름은 Isaac Sim 4.5~5.x 기준. 6.x 는 확장 이름이 isaacsim.ros2.nodes 로 바뀌었다.
-ROS2_BRIDGE_EXTENSION = 'isaacsim.ros2.bridge'
-NODE_ON_TICK = 'omni.graph.action.OnPlaybackTick'
-NODE_RUN_ONCE = 'isaacsim.core.nodes.OgnIsaacRunOneSimulationFrame'
-NODE_RENDER_PRODUCT = 'isaacsim.core.nodes.IsaacCreateRenderProduct'
-NODE_CAMERA_HELPER = 'isaacsim.ros2.bridge.ROS2CameraHelper'
-NODE_CONTEXT = 'isaacsim.ros2.bridge.ROS2Context'
-NODE_READ_SIM_TIME = 'isaacsim.core.nodes.IsaacReadSimulationTime'
-NODE_PUBLISH_CLOCK = 'isaacsim.ros2.bridge.ROS2PublishClock'
+
+def _add_isaac_scripts_to_path() -> None:
+    """isaac_common 이 있는 isaac_sim/scripts 를 sys.path 에 넣는다 (Script Editor 는 __file__ 이 없을 수 있다)."""
+    candidates = []
+    try:
+        candidates.append(os.path.dirname(os.path.abspath(__file__)))
+    except NameError:
+        pass
+    candidates += [os.environ.get('ISAAC_SCRIPTS_DIR', ''), os.getcwd(),
+                   '~/project3/A_2_Rokey/isaac_sim/scripts', '~/A_2_Rokey/isaac_sim/scripts',
+                   '~/clean_demo_scripts', '~/clean_demo']
+    for folder in (os.path.expanduser(c) for c in candidates if c):
+        if os.path.isfile(os.path.join(folder, 'isaac_common', '__init__.py')):
+            if folder not in sys.path:
+                sys.path.insert(0, folder)
+            return
+    raise RuntimeError('isaac_common 폴더를 찾지 못했습니다. ISAAC_SCRIPTS_DIR 환경변수에 '
+                       'isaac_sim/scripts 경로를 넣거나 sys.path 에 직접 추가하세요')
+
+
+_add_isaac_scripts_to_path()
+
+from isaac_common import ros2_bridge, usd_utils  # noqa: E402,I100
+from isaac_common.camera_utils import find_cameras  # noqa: E402,I100
 
 GRAPH_PATH = '/World/ROS2_CCTV'
 
@@ -60,102 +76,28 @@ def graph_edits(cameras: dict, width_px: int, height_px: int, frame_skip_count: 
     반환: {'create': [(이름, 타입)], 'connect': [(출력, 입력)], 'values': [(입력, 값)]}
           카메라 prim 값은 문자열이며, 적용할 때 Sdf.Path 로 바꾼다.
     """
-    create = [('OnTick', NODE_ON_TICK), ('RunOnce', NODE_RUN_ONCE), ('Context', NODE_CONTEXT)]
-    connect = [('OnTick.outputs:tick', 'RunOnce.inputs:execIn')]
-    values = []
-    for topic_id, camera_path in cameras.items():
-        node_suffix = topic_id.replace('/', '_')   # 그래프 노드 이름에는 '/' 를 못 쓴다
-        frame_id = node_suffix
-        render = f'Render_{node_suffix}'
-        rgb = f'Rgb_{node_suffix}'
-        info = f'Info_{node_suffix}'
-        create += [(render, NODE_RENDER_PRODUCT), (rgb, NODE_CAMERA_HELPER),
-                   (info, NODE_CAMERA_HELPER)]
-        connect += [
-            ('RunOnce.outputs:step', f'{render}.inputs:execIn'),
-            (f'{render}.outputs:execOut', f'{rgb}.inputs:execIn'),
-            (f'{render}.outputs:renderProductPath', f'{rgb}.inputs:renderProductPath'),
-            ('Context.outputs:context', f'{rgb}.inputs:context'),
-            (f'{render}.outputs:execOut', f'{info}.inputs:execIn'),
-            (f'{render}.outputs:renderProductPath', f'{info}.inputs:renderProductPath'),
-            ('Context.outputs:context', f'{info}.inputs:context'),
-        ]
-        values += [
-            (f'{render}.inputs:cameraPrim', camera_path),
-            (f'{render}.inputs:width', width_px),
-            (f'{render}.inputs:height', height_px),
-            (f'{rgb}.inputs:type', 'rgb'),
-            (f'{rgb}.inputs:topicName', f'{topic_id}/image_raw'),
-            (f'{rgb}.inputs:frameId', frame_id),
-            (f'{rgb}.inputs:frameSkipCount', frame_skip_count),
-            (f'{info}.inputs:type', 'camera_info'),
-            (f'{info}.inputs:topicName', f'{topic_id}/camera_info'),
-            (f'{info}.inputs:frameId', frame_id),
-            (f'{info}.inputs:frameSkipCount', frame_skip_count),
-        ]
-    if publish_clock:
-        create += [('ReadSimTime', NODE_READ_SIM_TIME), ('PublishClock', NODE_PUBLISH_CLOCK)]
-        connect += [
-            ('OnTick.outputs:tick', 'PublishClock.inputs:execIn'),
-            ('ReadSimTime.outputs:simulationTime', 'PublishClock.inputs:timeStamp'),
-            ('Context.outputs:context', 'PublishClock.inputs:context'),
-        ]
-    return {'create': create, 'connect': connect, 'values': values}
-
-
-def _find_cameras(stage) -> list:
-    from pxr import UsdGeom
-    return [str(p.GetPath()) for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]
-
-
-def _clock_already_published(stage) -> bool:
-    """씬의 다른 그래프가 이미 /clock 을 보내면 중복으로 만들지 않는다."""
-    for prim in stage.Traverse():
-        if str(prim.GetPath()).startswith(GRAPH_PATH):
-            continue
-        attr = prim.GetAttribute('node:type')
-        if attr and attr.Get() == NODE_PUBLISH_CLOCK:
-            return True
-    return False
+    edits = ros2_bridge.add_camera_publishers(ros2_bridge.base_edits(), cameras, width_px, height_px,
+                                              frame_skip_count)
+    return ros2_bridge.add_clock_publisher(edits) if publish_clock else edits
 
 
 def setup_cctv_ros2_bridge() -> None:
     """씬의 CCTV 4대를 ROS 2 로 내보내는 그래프를 만든다 (이미 있으면 지우고 다시 만든다)."""
-    import omni.graph.core as og
-    import omni.kit.app
-    import omni.usd
-    from pxr import Sdf, UsdGeom
+    from pxr import UsdGeom
 
-    manager = omni.kit.app.get_app().get_extension_manager()
-    if not manager.is_extension_enabled(ROS2_BRIDGE_EXTENSION):
-        manager.set_extension_enabled_immediate(ROS2_BRIDGE_EXTENSION, True)
-
-    stage = omni.usd.get_context().get_stage()
-    if stage is None:
-        raise RuntimeError('열린 씬이 없습니다. solvent_warehouse.usda 를 먼저 여세요')
+    ros2_bridge.enable_extension()
+    stage = usd_utils.get_stage()
 
     missing = [path for path in CCTV_CAMERAS.values()
                if not stage.GetPrimAtPath(path).IsA(UsdGeom.Camera)]
     if missing:
         raise RuntimeError(f'CCTV 카메라를 찾지 못했습니다: {missing}\n'
-                           f'씬에 있는 카메라: {_find_cameras(stage)}\n'
+                           f'씬에 있는 카메라: {find_cameras(stage)}\n'
                            '→ 이 파일의 CCTV_CAMERAS 경로를 고치세요')
 
-    if stage.GetPrimAtPath(GRAPH_PATH):
-        stage.RemovePrim(GRAPH_PATH)  # 다시 실행해도 그래프가 두 개 생기지 않게
-
-    publish_clock = not _clock_already_published(stage)
-    edits = graph_edits(CCTV_CAMERAS, IMAGE_WIDTH_PX, IMAGE_HEIGHT_PX, FRAME_SKIP_COUNT,
-                        publish_clock)
-    values = [(key, [Sdf.Path(value)] if key.endswith('inputs:cameraPrim') else value)
-              for key, value in edits['values']]
-    keys = og.Controller.Keys
-    og.Controller.edit(
-        {'graph_path': GRAPH_PATH, 'evaluator_name': 'execution'},
-        {keys.CREATE_NODES: edits['create'],
-         keys.CONNECT: edits['connect'],
-         keys.SET_VALUES: values},
-    )
+    publish_clock = not ros2_bridge.clock_already_published(stage, skip_path_prefix=GRAPH_PATH)
+    edits = graph_edits(CCTV_CAMERAS, IMAGE_WIDTH_PX, IMAGE_HEIGHT_PX, FRAME_SKIP_COUNT, publish_clock)
+    ros2_bridge.apply_graph_edits(stage, GRAPH_PATH, edits)   # 다시 실행해도 그래프가 두 개 생기지 않게
     for topic_id, camera_path in CCTV_CAMERAS.items():
         print(f'[cctv_ros2_bridge] /{topic_id}/image_raw ← {camera_path}')
     print(f'[cctv_ros2_bridge] /clock: {"발행" if publish_clock else "씬에 이미 있음 → 건너뜀"}')

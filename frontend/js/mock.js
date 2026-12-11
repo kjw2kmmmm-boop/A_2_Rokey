@@ -6,6 +6,7 @@
 //   → 지게차가 가득 찬 통을 빈 보관 칸으로 옮김 → 반복. 45초쯤 보관 중인 통에서 누출 1회.
 // 상단의 '신호 끊기' 버튼으로 토픽을 몇 초 끊어 '신호 끊김' 표시를 확인할 수 있다.
 import { FACILITY_LAYOUT } from './facility_layout.js';
+import { quaternionFromYaw } from './common/geometry.js';
 
 const TICK_MS = 100;
 const SPEED_MPS = 0.9;
@@ -23,10 +24,6 @@ function approach(bayId) {
   const b = bayById[bayId];
   const north = b.y > CORRIDOR_Y;
   return [b.x + b.width / 2, north ? b.y - 0.45 : b.y + b.height + 0.45];
-}
-
-function quatFromYaw(yaw) {
-  return { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) };
 }
 
 export class MockRosClient extends EventTarget {
@@ -201,7 +198,7 @@ export class MockRosClient extends EventTarget {
     for (const robot of this.config.robots) {
       const r = this.robots[robot.id];
       if (!r || this.cutRemaining(robot.id) > 0) continue;
-      this._emit(robot.poseTopic.name, { header: { frame_id: 'map' }, pose: { position: { x: r.x, y: r.y, z: 0 }, orientation: quatFromYaw(r.yaw) } });
+      this._emit(robot.poseTopic.name, { header: { frame_id: 'map' }, pose: { position: { x: r.x, y: r.y, z: 0 }, orientation: quaternionFromYaw(r.yaw) } });
     }
 
     // 상태·탱크는 2Hz

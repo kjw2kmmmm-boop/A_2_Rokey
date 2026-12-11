@@ -1,12 +1,12 @@
 // 카메라: CCTV 4대 + 로봇 카메라 2대.
 // 고른 카메라를 크게 보여 주고, 그 밑에 작은 2D 지도와 카메라 정보를 둔다. 오른쪽은 6대 목록(썸네일).
 // 고르는 방법: 썸네일 클릭 · 숫자키 1~6 · 지도의 CCTV 아이콘이나 로봇 클릭.
-import { el } from '../dom.js';
+import { el } from '../common/dom.js';
 import { createSiteMap } from './sitemap.js';
 import { createCameraTile } from './cameras.js';
 import { TANK_STATE_LABELS } from '../adapters.js';
+import { STALE_CHECK_MS, isStale, renderLiveBadge } from '../common/freshness.js';
 
-const STALE_CHECK_MS = 500;
 const KIND_LABELS = { cctv: 'CCTV', robot: '로봇 카메라' };
 
 export function createCameraView(root, config, { mock, isActive }) {
@@ -81,7 +81,7 @@ export function createCameraView(root, config, { mock, isActive }) {
   }
 
   // ── 정보 칸 ─────────────────────────────────────────────
-  const isOld = (t, now) => t === 0 || now - t > config.staleSec * 1000;
+  const isOld = (t, now) => isStale(t, now, config.staleSec);
   const row = (k, v) => [el('dt', null, k), el('dd', null, v)];
 
   function renderInfo() {
@@ -122,9 +122,10 @@ export function createCameraView(root, config, { mock, isActive }) {
       infoBadge.className = 'hidden';
       return;
     }
-    const stale = isOld(seen.pose, now) || isOld(seen.state, now);
-    infoBadge.className = stale ? 'badge badge-stale' : 'badge badge-live';
-    infoBadge.textContent = seen.pose === 0 && seen.state === 0 ? '데이터 없음' : stale ? '신호 끊김' : '실시간';
+    renderLiveBadge(infoBadge, {
+      hasData: seen.pose !== 0 || seen.state !== 0,
+      stale: isOld(seen.pose, now) || isOld(seen.state, now),
+    });
   }
   setInterval(renderBadge, STALE_CHECK_MS);
 

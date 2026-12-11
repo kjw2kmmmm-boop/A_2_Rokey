@@ -1,6 +1,7 @@
 // 작업 제어: 시작 · 정지(확인 창) · 비상정지(바로 실행) + 실행 결과 기록.
 // 상단 바의 비상정지 버튼도 여기의 run() 을 써서 결과가 같은 기록에 남는다.
-import { el } from '../dom.js';
+import { el } from '../common/dom.js';
+import { formatClock } from '../common/format.js';
 
 const LOG_MAX = 50;
 
@@ -37,7 +38,7 @@ export function createControlView(root, config, client, { onResult } = {}) {
   }
 
   function addLog(kind, text) {
-    const time = new Date().toLocaleTimeString();
+    const time = formatClock();
     log.prepend(el('li', kind, el('span', 'mono muted', time), text));
     while (log.children.length > LOG_MAX) log.lastChild.remove();
   }

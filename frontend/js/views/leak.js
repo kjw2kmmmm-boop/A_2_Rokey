@@ -1,6 +1,6 @@
 // 누출 알림: 어느 화면에서든 팝업 + 경고음 + 해당 구역 CCTV 영상 + 대응 단계 표시.
 // 프론트는 표시만 한다. 밸브 잠금·청소 등 대응은 ROS 쪽이 자동으로 진행한다.
-import { el } from '../dom.js';
+import { el } from '../common/dom.js';
 import { LEAK_STAGES } from '../adapters.js';
 import { createCameraTile } from './cameras.js';
 

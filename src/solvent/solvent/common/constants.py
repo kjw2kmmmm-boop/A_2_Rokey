@@ -13,3 +13,22 @@ LEAK_DETECTIONS_TOPIC = '/leak_detector/detections'          # std_msgs/String (
 LEAK_SNAPSHOT_TOPIC_FORMAT = '/leak_detector/{camera_id}/snapshot'
 
 MAP_FRAME = 'map'
+ODOM_FRAME = 'odom'
+BASE_FRAME = 'base_link'
+
+# 로봇 (namespace 이름 = robot_id). frontend/js/config.js 의 robots[].id 와 같다
+ROBOT_IDS = ('master', 'lift')
+ROBOT_POSE_TOPIC_FORMAT = '/{robot_id}/robot_pose'      # geometry_msgs/PoseStamped (map 기준)
+# std_msgs/String (JSON, common.payloads.robot_state)
+ROBOT_STATE_TOPIC_FORMAT = '/{robot_id}/robot_state'
+
+# 탱크 상태 (std_msgs/String, JSON, common.payloads.tank_status)
+TANK_STATUS_TOPIC = '/tank_status'
+
+# 작업 관리 서비스 (std_srvs/Trigger). 프론트엔드 제어 탭이 부른다
+TASK_START_SERVICE = '/task_manager/start'
+TASK_STOP_SERVICE = '/task_manager/stop'
+TASK_EMERGENCY_STOP_SERVICE = '/task_manager/emergency_stop'
+
+# 이력 조회 (solvent_interfaces/srv/GetHistory). db_node 가 제공한다
+DB_HISTORY_SERVICE = '/db/get_history'

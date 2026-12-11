@@ -1,5 +1,6 @@
 // ROS 메시지 → 화면용 데이터 변환. 메시지 형식이 바뀌면 이 파일만 고친다.
 // 화면 코드(views/)는 ROS 메시지 구조를 직접 보지 않는다.
+import { yawFromQuaternion } from './common/geometry.js';
 
 /** std_msgs/String 의 data(JSON 문자열)를 객체로. 깨진 JSON 이면 null */
 function parseJsonString(msg) {
@@ -15,8 +16,7 @@ function parseJsonString(msg) {
 export function toRobotPose(msg) {
   const p = msg.pose.position;
   const q = msg.pose.orientation;
-  const yaw = Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
-  return { x: p.x, y: p.y, yaw };
+  return { x: p.x, y: p.y, yaw: yawFromQuaternion(q) };
 }
 
 /** 예시 형식: {"state":"MOVING","task":"주입","battery":82} */
