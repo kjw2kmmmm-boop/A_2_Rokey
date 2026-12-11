@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+    subLayers = [@./solvent_warehouse.usda@]
+)
+
+over "World"
+{
+    def Xform "Forklift" (
+        prepend references = @https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/IsaacSim/ForkliftB/forklift_b.usd@
+    )
+    {
+        double3 xformOp:translate = (2.8, 3.5, 0.03)
+        float xformOp:rotateZ = 180
+        double3 xformOp:scale = (0.8, 0.8, 0.8)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+    }
+}

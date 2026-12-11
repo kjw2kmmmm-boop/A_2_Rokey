@@ -74,17 +74,19 @@ def Xform "World" (
         def "Filling"
         {
             def Xform "North_4" (
-                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+                displayName = "Station A (empty)"
             )
             {
+                custom uniform string station:id = "A"
                 double3 xformOp:translate = (10.9, 6, 0)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
             }
 
             def Xform "South_4" (
-                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+                displayName = "Station B (empty)"
             )
             {
+                custom uniform string station:id = "B"
                 float xformOp:rotateZ = 180
                 double3 xformOp:translate = (10.9, 1, 0)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
