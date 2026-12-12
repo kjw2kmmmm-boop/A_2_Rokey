@@ -24,7 +24,7 @@ class CycleForklift(IsaacForklift):
             super()._step(dt)
 
     def _apply(self, speed, steer):
-        super()._apply(float(np.clip(speed, -0.14, 0.14)), steer)
+        super()._apply(3.0 * float(np.clip(speed, -0.14, 0.14)), steer)
 
 
 class Cycle:
