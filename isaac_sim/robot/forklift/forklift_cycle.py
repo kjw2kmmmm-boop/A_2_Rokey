@@ -37,7 +37,7 @@ class Cycle:
         self.body = self.stage.GetPrimAtPath("/World/Forklift/body")
         root = "/World/IBC"
         paths = {
-            "S_1": f"{root}/Storage/South_1",
+            "N_1": f"{root}/Storage/North_1",
             "S_2": f"{root}/Storage/South_2",
             "A": f"{root}/Filling/North_4",
             "B": f"{root}/Filling/South_4",
@@ -47,7 +47,7 @@ class Cycle:
         if missing:
             self.driver.detach()
             raise RuntimeError("배치 프림 누락: " + ", ".join(missing))
-        self.tank = self.slots["S_1"]
+        self.tank = self.slots["N_1"]
         self.art = self.driver.articulation
         self.lift = np.array([self.art.get_dof_index("lift_joint")])
         self.driver.set_obstacle(False)
@@ -233,14 +233,14 @@ class Cycle:
             self.slots[name]).ExtractTranslation())
 
     def _direction(self, name):
-        return np.array([0.0, 1.0 if name == "A" else -1.0])
+        return np.array([0.0, 1.0 if name in ("A", "N_1") else -1.0])
 
     async def run(self):
         """Move two separate pallets and return each to its original storage slot."""
         plan = (
-            ("S_1", "S_1", "A"),
+            ("N_1", "N_1", "A"),
             ("S_2", "S_2", "B"),
-            ("S_1", "A", "S_1"),
+            ("N_1", "A", "N_1"),
             ("S_2", "B", "S_2"),
         )
         positions = {name: self._slot_position(name) for name in self.slots}
