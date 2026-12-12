@@ -1,0 +1,43 @@
+/**/spill_navigation_node:
+  ros__parameters:
+    use_sim_time: true
+    # No automatic motion. Set explicitly for standalone simulation tests only.
+    execute: false
+    operation: approach
+    target_configured: false
+    target_xy: [0.0, 0.0] # map x/y in m; may be an outer cleaning point
+    hazards_configured: false
+    hazard_disks: [0.0, 0.0, 0.0] # map x/y/r triples; this sentinel means none
+    home_configured: false
+    home_pose: [0.0, 0.0, 0.0] # map x/y/yaw in m/m/rad
+    map_frame: map
+    base_frame: base_link
+    scan_topic: scan_corrected # existing packages; set scan_filtered once provided
+    odom_topic: odom
+    costmap_topic: global_costmap/costmap_raw
+    planner_id: GridBased
+    radius_m: 0.85 # trial distance to target; not a verified tool reach
+    max_reach_m: 0.90
+    footprint_radius_m: 0.68 # conservative disk for current Nav2 footprint
+    spill_margin_m: 0.10
+    samples: 72
+    fine_speed_mps: 0.05
+    max_adjustment_m: 0.35
+    max_rotation_rad: 0.785398
+    xy_tolerance_m: 0.04
+    yaw_tolerance_rad: 0.087266
+    fine_tolerance_m: 0.03
+    fine_yaw_tolerance_rad: 0.0349066
+    lateral_tolerance_m: 0.05
+    min_translation_m: 0.01
+    stationary_linear_mps: 0.025
+    stationary_angular_radps: 0.04
+    motion_timeout_sec: 180.0
+    freshness_sec: 1.0
+    grid_freshness_sec: 3.0
+    stop_timeout_sec: 15.0
+    settle_sec: 2.0
+    readiness_timeout_sec: 15.0
+    behavior_timeout_sec: 30
+    spin_timeout_sec: 60
+    max_recoveries: 2
