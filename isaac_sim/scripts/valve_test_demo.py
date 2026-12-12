@@ -320,6 +320,53 @@ def _connected_bodies(pairs: list, start: str, blocked: set) -> set:
     return found
 
 
+def _base_joint_key(name: str, axis: str) -> str:
+    """
+    Pick 'x'|'y'|'yaw' from the dummy joint name (e.g. dummy_base_prismatic_y_joint), else the axis name.
+
+    ridgeback_m0609.usd 의 y 관절은 프레임을 90° 돌려 축 값이 'X' 라서 축만 보면 x 와 겹친다.
+    """
+    lowered = name.lower()
+    for key, words in (('yaw', ('revolute', 'yaw', '_z_joint')), ('y', ('prismatic_y', '_y_joint')),
+                       ('x', ('prismatic_x', '_x_joint'))):
+        if any(word in lowered for word in words):
+            return key
+    return axis.lower()
+
+
+def prepare_base_joints(model, log_tag: str = '밸브테스트') -> dict:
+    """
+    Ridgeback dummy 관절(x·y prismatic, z revolute)을 찾는다 → {'x'|'y'|'yaw': 관절 이름}.
+
+    위치를 잡을 드라이브가 없으면 BASE_DRIVE 로 켠다 (열린 씬에만, 저장하지 않음). 누출 확인 테스트도 같이 쓴다.
+    """
+    from pxr import UsdPhysics
+    joints = {}
+    for name, prim in articulation_utils.find_joints(model).items():
+        if 'dummy' not in name.lower():
+            continue
+        if prim.IsA(UsdPhysics.PrismaticJoint):
+            axis = str(UsdPhysics.PrismaticJoint(prim).GetAxisAttr().Get())
+            key, kind = _base_joint_key(name, axis), 'linear'
+        elif prim.IsA(UsdPhysics.RevoluteJoint):
+            key, kind = 'yaw', 'angular'
+        else:
+            continue
+        if key not in ('x', 'y', 'yaw') or key in joints:
+            continue
+        joints[key] = name
+        drive = UsdPhysics.DriveAPI.Apply(prim, kind)
+        stiffness = drive.GetStiffnessAttr().Get() if drive.GetStiffnessAttr() else None
+        if not stiffness:
+            drive.CreateTypeAttr('force')
+            drive.CreateStiffnessAttr(BASE_DRIVE[kind][0])
+            drive.CreateDampingAttr(BASE_DRIVE[kind][1])
+            print(f'[{log_tag}] 몸체 관절 {name} 드라이브가 없어 위치 고정용으로 켬 (이 씬에만, 저장 안 함)')
+    if not {'x', 'y'} <= set(joints):
+        print(f'[{log_tag}] ⚠ 몸체 dummy x·y 관절을 못 찾음 ({joints}) → 몸체를 통째로 옮기는 방식으로 이동')
+    return joints
+
+
 def _set_linear_target(joint_prim, position_m: float) -> None:
     from pxr import UsdPhysics
     UsdPhysics.DriveAPI(joint_prim, 'linear').GetTargetPositionAttr().Set(float(position_m))
@@ -661,31 +708,7 @@ class ValveTestDemo:
               f'TCP link_6 z {pz + length - TCP_FROM_FINGER_TIP_M:.3f} m')
 
     def _prepare_base_joints(self, model) -> None:
-        """Ridgeback dummy 관절(x·y prismatic, z revolute)을 찾고, 위치를 잡을 드라이브가 약하면 세게 한다."""
-        from pxr import UsdPhysics
-        self.base_joints = {}
-        for name, prim in articulation_utils.find_joints(model).items():
-            if 'dummy' not in name.lower():
-                continue
-            if prim.IsA(UsdPhysics.PrismaticJoint):
-                axis = str(UsdPhysics.PrismaticJoint(prim).GetAxisAttr().Get()).lower()
-                key, kind = axis, 'linear'
-            elif prim.IsA(UsdPhysics.RevoluteJoint):
-                key, kind = 'yaw', 'angular'
-            else:
-                continue
-            if key not in ('x', 'y', 'yaw') or key in self.base_joints:
-                continue
-            self.base_joints[key] = name
-            drive = UsdPhysics.DriveAPI.Apply(prim, kind)
-            stiffness = drive.GetStiffnessAttr().Get() if drive.GetStiffnessAttr() else None
-            if not stiffness:
-                drive.CreateTypeAttr('force')
-                drive.CreateStiffnessAttr(BASE_DRIVE[kind][0])
-                drive.CreateDampingAttr(BASE_DRIVE[kind][1])
-                print(f'[밸브테스트] 몸체 관절 {name} 드라이브가 없어 위치 고정용으로 켬 (이 씬에만, 저장 안 함)')
-        if not {'x', 'y'} <= set(self.base_joints):
-            print(f'[밸브테스트] ⚠ 몸체 dummy x·y 관절을 못 찾음 ({self.base_joints}) → 몸체를 통째로 옮기는 방식으로 이동')
+        self.base_joints = prepare_base_joints(model, '밸브테스트')
 
     def _drive(self):
         """몸체를 정지점까지 똑바로 옮긴다. dummy x·y 관절이 있으면 그 목표를, 없으면 몸체 자세를 직접 바꾼다."""

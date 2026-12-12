@@ -121,7 +121,7 @@ class AmrControlNode(Node):
         self.tcp_offset_m = declare('tcp_offset_m', 0.19).value
         self.arm_mount_xyz_m = list(declare('arm_mount_xyz_m', [0.3, 0.0, 0.7158]).value)
         self.home_joints_rad = list(
-            declare('home_joints_rad', [0.0, 0.0, 1.57, 0.0, 1.57, 0.0]).value)
+            declare('home_joints_rad', [0.0, -0.785, -0.785, 0.0, -1.571, 0.0]).value)
         self.ik_seeds_rad = list(declare('ik_seeds_rad', [0.0, 0.2, 1.2, 0.0, 1.5, 0.0]).value)
         self.max_joint_speed_rad_s = declare('max_joint_speed_rad_s', 0.5).value
         self.command_rate_hz = declare('command_rate_hz', 50.0).value
