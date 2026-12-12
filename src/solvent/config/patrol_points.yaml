@@ -1,0 +1,25 @@
+points:
+- name: North_1
+  x_m: 3.1
+  y_m: 4.5
+  yaw_deg: 90.0
+- name: North_2
+  x_m: 4.8
+  y_m: 4.5
+  yaw_deg: 90.0
+- name: North_3
+  x_m: 6.5
+  y_m: 4.5
+  yaw_deg: 90.0
+- name: South_3
+  x_m: 6.5
+  y_m: 2.5
+  yaw_deg: -90.0
+- name: South_2
+  x_m: 4.8
+  y_m: 2.5
+  yaw_deg: -90.0
+- name: South_1
+  x_m: 3.1
+  y_m: 2.5
+  yaw_deg: -90.0
