@@ -97,20 +97,6 @@ def Xform "IBCTank"
 
     def "Cage"
     {
-        def Cylinder "AcrossWidth_0_0" (
-            prepend apiSchemas = ["MaterialBindingAPI"]
-        )
-        {
-            uniform token axis = "X"
-            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
-            double height = 1.164
-            rel material:binding = </IBCTank/Looks/Galvanized>
-            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
-            double radius = 0.012
-            double3 xformOp:translate = (0, -0.477, 0.055)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-
         def Cylinder "AcrossWidth_0_1" (
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
@@ -150,20 +136,6 @@ def Xform "IBCTank"
             color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
             double radius = 0.012
             double3 xformOp:translate = (0.582, 0, 0.055)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-
-        def Cylinder "AcrossWidth_1_0" (
-            prepend apiSchemas = ["MaterialBindingAPI"]
-        )
-        {
-            uniform token axis = "X"
-            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
-            double height = 1.164
-            rel material:binding = </IBCTank/Looks/Galvanized>
-            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
-            double radius = 0.012
-            double3 xformOp:translate = (0, -0.477, 0.235)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
@@ -494,12 +466,12 @@ def Xform "IBCTank"
         )
         {
             uniform token axis = "Z"
-            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
-            double height = 0.896
+            float3[] extent = [(-0.012, -0.012, -0.264), (0.012, 0.012, 0.264)]
+            double height = 0.528
             rel material:binding = </IBCTank/Looks/Galvanized>
             color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
             double radius = 0.012
-            double3 xformOp:translate = (-0.193, -0.477, 0.495)
+            double3 xformOp:translate = (-0.193, -0.477, 0.679)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
@@ -522,12 +494,12 @@ def Xform "IBCTank"
         )
         {
             uniform token axis = "Z"
-            float3[] extent = [(-0.012, -0.012, -0.36), (0.012, 0.012, 0.36)]
-            double height = 0.72
+            float3[] extent = [(-0.012, -0.012, -0.264), (0.012, 0.012, 0.264)]
+            double height = 0.528
             rel material:binding = </IBCTank/Looks/Galvanized>
             color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
             double radius = 0.012
-            double3 xformOp:translate = (0, -0.477, 0.583)
+            double3 xformOp:translate = (0, -0.477, 0.6789999999999999)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
@@ -550,12 +522,12 @@ def Xform "IBCTank"
         )
         {
             uniform token axis = "Z"
-            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
-            double height = 0.896
+            float3[] extent = [(-0.012, -0.012, -0.264), (0.012, 0.012, 0.264)]
+            double height = 0.528
             rel material:binding = </IBCTank/Looks/Galvanized>
             color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
             double radius = 0.012
-            double3 xformOp:translate = (0.193, -0.477, 0.495)
+            double3 xformOp:translate = (0.193, -0.477, 0.679)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
@@ -807,6 +779,62 @@ def Xform "IBCTank"
             float3 xformOp:scale = (0.34, 0.014, 0.26)
             double3 xformOp:translate = (0.325, -0.49, 0.655)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cylinder "AcrossWidth_0_0_Left" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.4835, -0.477, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_0_0_Right" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.4835, -0.477, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_1_0_Left" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.4835, -0.477, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_1_0_Right" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.4835, -0.477, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
         }
     }
 

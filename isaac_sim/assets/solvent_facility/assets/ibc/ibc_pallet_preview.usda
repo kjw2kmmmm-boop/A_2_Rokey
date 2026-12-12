@@ -5,8 +5,13 @@
     upAxis = "Z"
 )
 
-def Xform "Items"
+def Xform "Items" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
 {
+    float physics:mass = 60
+    bool physics:rigidBodyEnabled = 1
+
     def Xform "ibc_tank" (
         prepend references = @./assets/ibc_tank.usda@
     )
