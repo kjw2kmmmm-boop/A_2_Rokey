@@ -336,13 +336,13 @@ collision_monitor:
 map_server:
   ros__parameters:
     use_sim_time: true
-    yaml_filename: /home/rokey/cobot3_ws/isaacpjt/RidgebackUr/descriptor/maps/solvent_facility_v2.yaml
+    yaml_filename: ""
     topic_name: map
     frame_id: map
 map_saver:
   ros__parameters:
     use_sim_time: true
-    save_map_timeout: 5000
+    save_map_timeout: 30.0
     free_thresh_default: 0.25
     occupied_thresh_default: 0.65
     map_subscribe_transient_local: true
