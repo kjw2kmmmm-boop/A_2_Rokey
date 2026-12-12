@@ -355,14 +355,6 @@ def Xform "World"
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
-        def Xform "Extinguisher_East" (
-            prepend references = @./assets/FireExtinguisher.usda@
-        )
-        {
-            double3 xformOp:translate = (11.76, 3.1, 0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-
         def Xform "Extinguisher_North" (
             prepend references = @./assets/FireExtinguisher.usda@
         )

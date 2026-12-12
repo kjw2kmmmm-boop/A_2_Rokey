@@ -322,83 +322,21 @@ def Xform "FloorMarkings"
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
     }
 
-    def Cube "Stripe_033"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (10.4, 6.5, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_034"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float xformOp:rotateZ = -90
-        float3 xformOp:scale = (1, 0.045, 0.003)
-        double3 xformOp:translate = (11, 6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_035"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float xformOp:rotateZ = 180
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (10.4, 5.5, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_036"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float xformOp:rotateZ = 90
-        float3 xformOp:scale = (1, 0.045, 0.003)
-        double3 xformOp:translate = (9.8, 6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_037"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (10.4, 0.5, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_038"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float xformOp:rotateZ = 90
-        float3 xformOp:scale = (1, 0.045, 0.003)
-        double3 xformOp:translate = (11, 1, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_039"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float xformOp:rotateZ = 180
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (10.4, 1.5, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_040"
-    {
-        color3f[] primvars:displayColor = [(0.72, 0.79, 0.8)]
-        double size = 1
-        float xformOp:rotateZ = -90
-        float3 xformOp:scale = (1, 0.045, 0.003)
-        double3 xformOp:translate = (9.8, 1, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
+
+
+
+
+
+
+
+
 
     def Cube "Stripe_041"
     {
@@ -452,8 +390,8 @@ def Xform "FloorMarkings"
         color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
         double size = 1
         float xformOp:rotateZ = 180
-        float3 xformOp:scale = (1.5, 0.045, 0.003)
-        double3 xformOp:translate = (9.55, 4.1, 0.003)
+        float3 xformOp:scale = (1, 0.045, 0.003)
+        double3 xformOp:translate = (9.3, 4.1, 0.003)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
     }
 
@@ -728,72 +666,19 @@ def Xform "FloorMarkings"
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
     }
 
-    def Cube "Stripe_081"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = 90
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (10.2, 6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_082"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = 90
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (11.6, 6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_083"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float3 xformOp:scale = (1.4, 0.045, 0.003)
-        double3 xformOp:translate = (10.899999999999999, 6.6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_084"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float3 xformOp:scale = (0.1, 0.045, 0.003)
-        double3 xformOp:translate = (10.25, 5.4, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_085"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float3 xformOp:scale = (0.1, 0.045, 0.003)
-        double3 xformOp:translate = (11.55, 5.4, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_086"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = 90
-        float3 xformOp:scale = (1.3, 0.045, 0.003)
-        double3 xformOp:translate = (10.3, 4.75, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_087"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = 90
-        float3 xformOp:scale = (3.8, 0.045, 0.003)
-        double3 xformOp:translate = (11.5, 3.5, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
+
+
+
+
+
+
+
 
     def Cube "Stripe_088"
     {
@@ -847,8 +732,8 @@ def Xform "FloorMarkings"
         color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
         double size = 1
         float xformOp:rotateZ = 180
-        float3 xformOp:scale = (1.5, 0.045, 0.003)
-        double3 xformOp:translate = (9.55, 2.9, 0.003)
+        float3 xformOp:scale = (1, 0.045, 0.003)
+        double3 xformOp:translate = (9.3, 2.9, 0.003)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
     }
 
@@ -1103,62 +988,17 @@ def Xform "FloorMarkings"
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
     }
 
-    def Cube "Stripe_120"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = -90
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (10.2, 1, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_121"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = -90
-        float3 xformOp:scale = (1.2, 0.045, 0.003)
-        double3 xformOp:translate = (11.6, 1, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_122"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float3 xformOp:scale = (1.4, 0.045, 0.003)
-        double3 xformOp:translate = (10.899999999999999, 0.4, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_123"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float3 xformOp:scale = (0.1, 0.045, 0.003)
-        double3 xformOp:translate = (10.25, 1.6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_124"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float3 xformOp:scale = (0.1, 0.045, 0.003)
-        double3 xformOp:translate = (11.55, 1.6, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-    }
 
-    def Cube "Stripe_125"
-    {
-        color3f[] primvars:displayColor = [(0.95, 0.67, 0.06)]
-        double size = 1
-        float xformOp:rotateZ = -90
-        float3 xformOp:scale = (1.3, 0.045, 0.003)
-        double3 xformOp:translate = (10.3, 2.25, 0.003)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-    }
+
+
+
+
+
+
 
     def Cube "WasteHandling_1"
     {
@@ -1399,14 +1239,7 @@ def Xform "FloorMarkings"
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
             }
 
-            def Cube "Dash_025"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float3 xformOp:scale = (0.27468, 0.045, 0.003)
-                double3 xformOp:translate = (10.681999816894532, 3.5, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
-            }
+
         }
 
         def Xform "Route_047"
@@ -1783,95 +1616,31 @@ def Xform "FloorMarkings"
 
         def Xform "Route_057"
         {
-            def Cube "Dash_001"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 5.277777777777778, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
 
-            def Cube "Dash_002"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 4.833333333333334, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
 
-            def Cube "Dash_003"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 4.388888888888889, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
 
-            def Cube "Dash_004"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 3.9444444444444446, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
+
+
+
+
 
             def Cube "Dash_005"
             {
                 color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
                 double size = 1
                 float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 3.5, 0.004)
+                float3 xformOp:scale = (0.14, 0.045, 0.003)
+                double3 xformOp:translate = (10.33, 3.5, 0.004)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
             }
 
-            def Cube "Dash_006"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 3.055555555555556, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
 
-            def Cube "Dash_007"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 2.611111111111111, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
 
-            def Cube "Dash_008"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 2.166666666666667, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
 
-            def Cube "Dash_009"
-            {
-                color3f[] primvars:displayColor = [(0.9, 0.56, 0.035)]
-                double size = 1
-                float xformOp:rotateZ = -90
-                float3 xformOp:scale = (0.28, 0.045, 0.003)
-                double3 xformOp:translate = (10.4, 1.7222222222222223, 0.004)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
-            }
+
+
+
+
         }
     }
 }

@@ -48,13 +48,14 @@ class Cycle:
             self.driver.detach()
             raise RuntimeError("배치 프림 누락: " + ", ".join(missing))
         self.tank = self.slots["N_1"]
+        self.driver.on_error = self._on_control_error
         self.art = self.driver.articulation
         self.lift = np.array([self.art.get_dof_index("lift_joint")])
         self.driver.set_obstacle(False)
         self.task = None
 
     def _log(self, event, **details):
-        record = {"time": round(time.time(), 3), "phase": self.phase,
+        record = {"time": round(time.time(), 3), "sim_time_s": self.timeline.get_current_time(), "phase": self.phase,
                   "event": event, "ibc": str(self.tank.GetPath()), **details}
         with self.log_path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -72,7 +73,12 @@ class Cycle:
             "wheel_rad_s": float(self.art.get_joint_velocities()[self.driver.drive[0]]),
         }
 
+    def _on_control_error(self, error, stack):
+        self._log("physics_callback_failed", error=error, traceback=stack)
+
     def _check(self):
+        if self.driver.failure:
+            raise RuntimeError(self.driver.failure)
         if not self.timeline.is_playing() or omni.usd.get_context().get_stage() != self.stage:
             raise RuntimeError("시험 씬이 재생 중이어야 합니다.")
 
@@ -103,8 +109,34 @@ class Cycle:
         self._log("drive_result", goal_xy_m=goal, result=result, **self._measurements())
         if result != "ok":
             raise RuntimeError(f"경유점 주행 실패: 목표 {goal}, 후진={reverse}")
+        await self._wait_until_still("주행 종료")
+
+    async def _wait_until_still(self, reason):
+        deadline = asyncio.get_running_loop().time() + 5.0
+        previous_axle = None
+        stable_samples = 0
+        while asyncio.get_running_loop().time() < deadline:
+            measured = self._measurements()
+            axle = np.array(measured["axle_xy_m"])
+            stable = (
+                abs(measured["wheel_rad_s"]) <= 0.15
+                and previous_axle is not None
+                and np.linalg.norm(axle - previous_axle) <= 0.003
+            )
+            stable_samples = stable_samples + 1 if stable else 0
+            if stable_samples >= 3:
+                self._log("vehicle_still", reason=reason, **measured)
+                return
+            previous_axle = axle
+            await asyncio.sleep(0.1)
+        self._log("vehicle_still_timeout", reason=reason, **self._measurements())
+        raise RuntimeError(f"{reason}: 차체와 후륜이 안정적으로 정지하지 않았습니다.")
 
     async def _pivot(self, target_deg):
+        await self._turn(target_deg)
+        await self._wait_until_still("회전 종료")
+
+    async def _turn(self, target_deg):
         self._log("turn_start", target_deg=target_deg, **self._measurements())
         self.driver.direct_control = True
         self.driver.hold_angle = None
@@ -126,7 +158,11 @@ class Cycle:
                 axle, forward, _ = self._snapshot()
                 yaw = math.atan2(forward[1], forward[0])
                 error = math.atan2(math.sin(target - yaw), math.cos(target - yaw))
-                if np.linalg.norm(axle - axle_start) > 0.28:
+                shift = float(np.linalg.norm(axle - axle_start))
+                if shift > 0.28:
+                    self._log("turn_displacement_exceeded", target_deg=target_deg,
+                              start_axle_xy_m=axle_start.tolist(), shift_m=shift,
+                              error_deg=math.degrees(error), **self._measurements())
                     raise RuntimeError("회전 중 전륜 기준점 이동이 0.28 m를 초과했습니다.")
                 if abs(error) < math.radians(3):
                     self._log("turn_complete", target_deg=target_deg,
@@ -139,7 +175,9 @@ class Cycle:
                 await asyncio.sleep(0.05)
             raise RuntimeError("방향 전환 시간 초과")
         finally:
-            if self.timeline.is_playing() and omni.usd.get_context().get_stage() == self.stage:
+            if (self.timeline.is_playing()
+                    and omni.usd.get_context().get_stage() == self.stage
+                    and self.art.get_joint_positions() is not None):
                 self.driver._apply(0, 0)
             self.driver.direct_control = False
 
@@ -273,14 +311,12 @@ class Cycle:
                 details["state_error"] = str(state_error)
             self._log("test_failed", **details)
         finally:
-            if self.timeline.is_playing() and omni.usd.get_context().get_stage() == self.stage:
-                self.driver.stop()
+            self.driver.detach()
 
     def stop(self):
         if self.task and not self.task.done():
             self.task.cancel()
-        if self.timeline.is_playing() and omni.usd.get_context().get_stage() == self.stage:
-            self.driver.stop()
+        self.driver.detach()
 
 
 def start():
