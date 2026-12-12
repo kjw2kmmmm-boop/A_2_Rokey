@@ -32,6 +32,7 @@ setup(
     entry_points={
         'console_scripts': [
             'leak_detector = solvent.vision.leak_detector_node:main',
+            'amr_control = solvent.arm.amr_control_node:main',
         ],
     },
 )

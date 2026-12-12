@@ -32,3 +32,11 @@ TASK_EMERGENCY_STOP_SERVICE = '/task_manager/emergency_stop'
 
 # 이력 조회 (solvent_interfaces/srv/GetHistory). db_node 가 제공한다
 DB_HISTORY_SERVICE = '/db/get_history'
+
+# 팔·밸브 (amr_control_node ↔ Isaac Sim isaac_sim/scripts/valve_sim_setup.py)
+ARM_JOINT_COMMAND_TOPIC = '/m0609/joint_command'   # sensor_msgs/JointState, 팔·그리퍼 관절 위치 목표 (rad)
+ARM_JOINT_STATES_TOPIC = '/m0609/joint_states'     # sensor_msgs/JointState, 팔·그리퍼 관절 현재값
+# sensor_msgs/JointState, name=밸브 ID, position=돌린 각도 (rad)
+VALVE_STATES_TOPIC = '/valve_states'
+# solvent_interfaces/action/CloseValve (task_manager 가 보냄)
+CLOSE_VALVE_ACTION = '/amr_control/close_valve'
