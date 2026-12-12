@@ -12,129 +12,101 @@
 
 over "World"
 {
-    over "Pipes" (
-        active = false
-    )
+    over "SwingFillA"
     {
-    }
-
-    over "Valves" (
-        active = false
-    )
-    {
-    }
-
-    def Scope "SwingFill"
-    {
-        def Xform "South" (
-            prepend references = @../assets/solvent_facility/assets/swing_fill_station.usda@
-        )
+        over "Swing"
         {
-            float xformOp:rotateZ = 0
-            double3 xformOp:translate = (10.9, 0.2, 0)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
-
-            over "Swing"
-            {
-                float xformOp:rotateZ.timeSamples = {
-                    0: 90,
-                    72: 90,
-                    132: 0,
-                    348: 0,
-                    408: 90,
-                    480: 90,
-                }
-            }
-
-            over "Coupler"
-            {
-                float xformOp:rotateZ.timeSamples = {
-                    0: 90,
-                    72: 90,
-                    132: 0,
-                    348: 0,
-                    408: 90,
-                    480: 90,
-                }
-                double3 xformOp:translate:stroke.timeSamples = {
-                    0: (0, 0.8, 0),
-                    132: (0, 0.8, 0),
-                    150: (0, 0.8, -0.088),
-                    160: (0, 0.8, -0.115),
-                    168: (0, 0.8, -0.123),
-                    312: (0, 0.8, -0.123),
-                    348: (0, 0.8, 0),
-                    480: (0, 0.8, 0),
-                }
-            }
-
-            over "ValveHandle"
-            {
-                float xformOp:rotateY.timeSamples = {
-                    0: 0,
-                    192: 0,
-                    216: 90,
-                    264: 90,
-                    288: 0,
-                    480: 0,
-                }
+            float xformOp:rotateZ.timeSamples = {
+                0: 90,
+                72: 90,
+                132: 180,
+                348: 180,
+                408: 90,
+                480: 90,
             }
         }
 
-        def Xform "North" (
-            prepend references = @../assets/solvent_facility/assets/swing_fill_station.usda@
-        )
+        over "Coupler"
         {
-            float xformOp:rotateZ = 180
-            double3 xformOp:translate = (10.9, 6.8, 0)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
-
-            over "Swing"
-            {
-                float xformOp:rotateZ.timeSamples = {
-                    0: -90,
-                    72: -90,
-                    132: 0,
-                    348: 0,
-                    408: -90,
-                    480: -90,
-                }
+            float xformOp:rotateZ.timeSamples = {
+                0: 90,
+                72: 90,
+                132: 180,
+                348: 180,
+                408: 90,
+                480: 90,
             }
-
-            over "Coupler"
-            {
-                float xformOp:rotateZ.timeSamples = {
-                    0: -90,
-                    72: -90,
-                    132: 0,
-                    348: 0,
-                    408: -90,
-                    480: -90,
-                }
-                double3 xformOp:translate:stroke.timeSamples = {
-                    0: (0, 0.8, 0),
-                    132: (0, 0.8, 0),
-                    150: (0, 0.8, -0.088),
-                    160: (0, 0.8, -0.115),
-                    168: (0, 0.8, -0.123),
-                    312: (0, 0.8, -0.123),
-                    348: (0, 0.8, 0),
-                    480: (0, 0.8, 0),
-                }
+            double3 xformOp:translate:stroke.timeSamples = {
+                0: (0, 0.8, 0),
+                132: (0, 0.8, 0),
+                150: (0, 0.8, -0.088),
+                160: (0, 0.8, -0.115),
+                168: (0, 0.8, -0.123),
+                312: (0, 0.8, -0.123),
+                348: (0, 0.8, 0),
+                480: (0, 0.8, 0),
             }
+        }
 
-            over "ValveHandle"
-            {
-                float xformOp:rotateY.timeSamples = {
-                    0: 0,
-                    192: 0,
-                    216: 90,
-                    264: 90,
-                    288: 0,
-                    480: 0,
-                }
+        over "ValveHandle"
+        {
+            float xformOp:rotateY.timeSamples = {
+                0: 0,
+                192: 0,
+                216: 90,
+                264: 90,
+                288: 0,
+                480: 0,
+            }
+        }
+    }
+
+    over "SwingFillB"
+    {
+        over "Swing"
+        {
+            float xformOp:rotateZ.timeSamples = {
+                0: 90,
+                72: 90,
+                132: 0,
+                348: 0,
+                408: 90,
+                480: 90,
+            }
+        }
+
+        over "Coupler"
+        {
+            float xformOp:rotateZ.timeSamples = {
+                0: 90,
+                72: 90,
+                132: 0,
+                348: 0,
+                408: 90,
+                480: 90,
+            }
+            double3 xformOp:translate:stroke.timeSamples = {
+                0: (0, 0.8, 0),
+                132: (0, 0.8, 0),
+                150: (0, 0.8, -0.088),
+                160: (0, 0.8, -0.115),
+                168: (0, 0.8, -0.123),
+                312: (0, 0.8, -0.123),
+                348: (0, 0.8, 0),
+                480: (0, 0.8, 0),
+            }
+        }
+
+        over "ValveHandle"
+        {
+            float xformOp:rotateY.timeSamples = {
+                0: 0,
+                192: 0,
+                216: 90,
+                264: 90,
+                288: 0,
+                480: 0,
             }
         }
     }
 }
-

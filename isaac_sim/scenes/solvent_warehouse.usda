@@ -15,6 +15,146 @@ def Xform "World" (
     {
     }
 
+    over "Pipes"
+    {
+        over "North" (active = false) {}
+        over "South" (active = false) {}
+    }
+
+    over "Valves"
+    {
+        over "North_01" (active = false) {}
+        over "North_02" (active = false) {}
+        over "South_01" (active = false) {}
+        over "South_02" (active = false) {}
+    }
+
+    def Xform "SwingFillA" (
+        prepend references = @../assets/solvent_facility/assets/swing_fill_station.usda@
+        prepend variantSets = "PipePose"
+        variants = {
+            string PipePose = "Folded"
+        }
+    )
+    {
+        double3 xformOp:translate = (10.4, 6.8, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        over "WallInlet"
+        {
+            double3 xformOp:translate = (-1, 0.1, 2.7)
+        }
+
+        over "ValveBody"
+        {
+            double3 xformOp:translate = (-0.7, 0, 1.7)
+        }
+
+        over "ValveHandle"
+        {
+            double3 xformOp:translate = (-0.7, -0.13, 1.7)
+        }
+
+        variantSet "PipePose" = {
+            "Folded" {
+                over "Swing"
+                {
+                    float xformOp:rotateZ = 90
+                }
+                over "Coupler"
+                {
+                    float xformOp:rotateZ = 90
+                    double3 xformOp:translate:stroke = (0, 0.8, 0)
+                }
+            }
+            "Extended" {
+                over "Swing"
+                {
+                    float xformOp:rotateZ = 180
+                }
+                over "Coupler"
+                {
+                    float xformOp:rotateZ = 180
+                    double3 xformOp:translate:stroke = (0, 0.8, 0)
+                }
+            }
+            "Connected" {
+                over "Swing"
+                {
+                    float xformOp:rotateZ = 180
+                }
+                over "Coupler"
+                {
+                    float xformOp:rotateZ = 180
+                    double3 xformOp:translate:stroke = (0, 0.8, -0.123)
+                }
+            }
+        }
+    }
+
+    def Xform "SwingFillB" (
+        prepend references = @../assets/solvent_facility/assets/swing_fill_station.usda@
+        prepend variantSets = "PipePose"
+        variants = {
+            string PipePose = "Folded"
+        }
+    )
+    {
+        double3 xformOp:translate = (10.4, 0.2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        over "WallInlet"
+        {
+            double3 xformOp:translate = (-1, -0.1, 2.7)
+        }
+
+        over "ValveBody"
+        {
+            double3 xformOp:translate = (-0.7, 0, 1.7)
+        }
+
+        over "ValveHandle"
+        {
+            double3 xformOp:translate = (-0.7, 0.13, 1.7)
+        }
+
+        variantSet "PipePose" = {
+            "Folded" {
+                over "Swing"
+                {
+                    float xformOp:rotateZ = 90
+                }
+                over "Coupler"
+                {
+                    float xformOp:rotateZ = 90
+                    double3 xformOp:translate:stroke = (0, 0.8, 0)
+                }
+            }
+            "Extended" {
+                over "Swing"
+                {
+                    float xformOp:rotateZ = 0
+                }
+                over "Coupler"
+                {
+                    float xformOp:rotateZ = 0
+                    double3 xformOp:translate:stroke = (0, 0.8, 0)
+                }
+            }
+            "Connected" {
+                over "Swing"
+                {
+                    float xformOp:rotateZ = 0
+                }
+                over "Coupler"
+                {
+                    float xformOp:rotateZ = 0
+                    double3 xformOp:translate:stroke = (0, 0.8, -0.123)
+                }
+            }
+        }
+    }
+
     def "IBC"
     {
         def "Storage"
@@ -40,6 +180,14 @@ def Xform "World" (
             )
             {
                 double3 xformOp:translate = (6.5, 6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "North_4" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                double3 xformOp:translate = (8.2, 6, 0)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
             }
 
@@ -69,6 +217,15 @@ def Xform "World" (
                 double3 xformOp:translate = (6.5, 1, 0)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
+
+            def Xform "South_4" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                float xformOp:rotateZ = 180
+                double3 xformOp:translate = (8.2, 1, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
         }
 
         def "Filling"
@@ -78,7 +235,7 @@ def Xform "World" (
             )
             {
                 custom uniform string station:id = "A"
-                double3 xformOp:translate = (10.9, 6, 0)
+                double3 xformOp:translate = (10.4, 6, 0)
                 uniform token[] xformOpOrder = ["xformOp:translate"]
             }
 
@@ -88,7 +245,7 @@ def Xform "World" (
             {
                 custom uniform string station:id = "B"
                 float xformOp:rotateZ = 180
-                double3 xformOp:translate = (10.9, 1, 0)
+                double3 xformOp:translate = (10.4, 1, 0)
                 uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
             }
         }

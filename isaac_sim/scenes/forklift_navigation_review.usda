@@ -12,9 +12,50 @@ over "World"
         prepend references = @https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Robots/IsaacSim/ForkliftB/forklift_b.usd@
     )
     {
-        double3 xformOp:translate = (2.8, 3.5, 0.03)
-        float xformOp:rotateZ = 180
+        double3 xformOp:translate = (3.1, 3.5, 0.03)
+        float xformOp:rotateZ = 90
         double3 xformOp:scale = (0.8, 0.8, 0.8)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+        over "back_wheel_joints"
+        {
+            over "back_wheel_swivel"
+            {
+                float physics:lowerLimit = -85
+                float physics:upperLimit = 85
+            }
+        }
+
+        over "lift"
+        {
+            over "SM_Forklift_OperatorCab_B01_01"
+            {
+                bool physics:collisionEnabled = false
+            }
+
+            def Xform "ForkContactTest"
+            {
+                def Cube "Left" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    token visibility = "invisible"
+                    double3 xformOp:translate = (-0.3043, -1.6962, 0.2203)
+                    float3 xformOp:scale = (0.1, 0.6, 0.025)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+
+                def Cube "Right" (
+                    prepend apiSchemas = ["PhysicsCollisionAPI"]
+                )
+                {
+                    double size = 1
+                    token visibility = "invisible"
+                    double3 xformOp:translate = (0.3032, -1.6962, 0.2203)
+                    float3 xformOp:scale = (0.1, 0.6, 0.025)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+                }
+            }
+        }
     }
 }
