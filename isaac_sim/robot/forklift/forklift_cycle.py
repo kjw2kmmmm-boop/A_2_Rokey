@@ -38,7 +38,7 @@ class Cycle:
         root = "/World/IBC"
         paths = {
             "N_1": f"{root}/Storage/North_1",
-            "S_2": f"{root}/Storage/South_2",
+            "N_2": f"{root}/Storage/North_2",
             "A": f"{root}/Filling/North_4",
             "B": f"{root}/Filling/South_4",
         }
@@ -233,15 +233,15 @@ class Cycle:
             self.slots[name]).ExtractTranslation())
 
     def _direction(self, name):
-        return np.array([0.0, 1.0 if name in ("A", "N_1") else -1.0])
+        return np.array([0.0, 1.0 if name in ("A", "N_1", "N_2") else -1.0])
 
     async def run(self):
         """Move two separate pallets and return each to its original storage slot."""
         plan = (
             ("N_1", "N_1", "A"),
-            ("S_2", "S_2", "B"),
+            ("N_2", "N_2", "B"),
             ("N_1", "A", "N_1"),
-            ("S_2", "B", "S_2"),
+            ("N_2", "B", "N_2"),
         )
         positions = {name: self._slot_position(name) for name in self.slots}
         self._log("test_start", log_path=str(self.log_path), mode="고정 경로 / 작업 완료 신호 모의")
