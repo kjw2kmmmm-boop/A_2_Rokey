@@ -1,5 +1,8 @@
 """PKG-06 유출 사건 추적, 진입 판정, 청소 목표와 안전 감독기 연동을 검증한다."""
 
+from dataclasses import replace
+
+import numpy as np
 import pytest
 
 from solvent.task_manager.cleaning_plan import (
@@ -7,6 +10,11 @@ from solvent.task_manager.cleaning_plan import (
     approve_recovery_with_tracker,
     cleaning_targets,
     to_clean_result,
+)
+from solvent.task_manager.post_clean_inspection import (
+    inspect_after_cleaning,
+    request_post_clean,
+    WristRgbdFrame,
 )
 from solvent.task_manager.safety_supervisor import (
     CleanResult,
@@ -300,9 +308,11 @@ def _observe(supervisor: SafetySupervisor, now: float, flowing: bool, pipe: bool
     supervisor.observe_robot(RUN, now, RobotObservation('forklift', stopped, False))
 
 
-def _to_cleaning(tracker: SpillTracker) -> tuple[SafetySupervisor, str]:
+def _to_cleaning(tracker: SpillTracker,
+                 cleaning_timeout_sec: float | None = None) -> tuple[SafetySupervisor, str]:
     supervisor = SafetySupervisor(RUN, ('A', 'B'), ('master', 'forklift'), 'forklift', 0.0,
-                                  MAX_AGE, 1.0, 2, 5.0)
+                                  MAX_AGE, 1.0, 2, 5.0,
+                                  cleaning_timeout_sec=cleaning_timeout_sec)
     _observe(supervisor, 0.5, flowing=True, pipe=True, stopped=False)
     incident = report(tracker, 'e1', 1.0).incident_id
     supervisor.detect_leak(1.0, incident, LeakCause.SUPPLY_LINE)
@@ -358,6 +368,126 @@ def test_m8_recovery_requires_tracker_clean() -> None:
     _observe(supervisor, 1.8, flowing=False, pipe=False, stopped=True)
     assert approve_recovery_with_tracker(tracker, supervisor, 1.8, True) is None
     assert supervisor.mode == SafetyMode.RECOVERING
+
+
+def test_wrist_rgbd_delivers_remaining_and_clean_to_current_task() -> None:
+    """Do not clear on a blocked view, then pass REMAIN and CLEAN to Task."""
+    tracker = make_tracker()
+    supervisor, incident = _to_cleaning(tracker)
+    request = request_post_clean(tracker, supervisor, incident, 1, 1.6)
+    assert request is not None and request.regions == (SPILL,)
+    k = np.array([[100, 0, 32], [0, 100, 32], [0, 0, 1]], dtype=float)
+    pose = np.diag([1.0, -1.0, -1.0, 1.0])
+    pose[:3, 3] = [5.2, 3.15, 1.0]
+    rgb = np.full((64, 64, 3), 170, dtype=np.uint8)
+    depth = np.ones((64, 64))
+    frame = WristRgbdFrame(FRAME, 1.7, rgb, depth, k, pose)
+
+    def deliver(frame, request=request):
+        return inspect_after_cleaning(
+            tracker, supervisor, request, frame, 1.9,
+            max_residual_m2=0.001, observation_max_age_sec=0.5,
+        )
+
+    assert deliver(replace(frame, stamp_sec=1.6)) is None
+    assert deliver(replace(frame, frame_id='wrong_frame')) is None
+    obscured = depth.copy()
+    obscured[:32] = np.nan
+    report = deliver(replace(frame, depth_m=obscured))
+    assert report.measurement.verdict is AreaVerdict.UNKNOWN
+    assert 0 < report.measurement.coverage < 1
+    assert supervisor.accepts_clean_result(incident, 1)
+    assert tracker.inspection_regions(incident) == (SPILL,)
+
+    wet = rgb.copy()
+    wet[28:36, 28:36] = 20
+    report = deliver(replace(frame, rgb=wet))
+    assert report.measurement.verdict is AreaVerdict.REMAIN
+    assert report.measurement.residual_area_m2 > 0.001
+    assert report.measurement.coverage == pytest.approx(1.0)
+    assert report.actions[0].action_id.endswith('/a2')
+    assert deliver(frame) is None
+
+    again = request_post_clean(tracker, supervisor, incident, 2, 1.92)
+    _observe(supervisor, 2.0, flowing=False, pipe=False, stopped=True)
+    report = inspect_after_cleaning(
+        tracker, supervisor, again, replace(frame, stamp_sec=2.0), 2.0,
+        max_residual_m2=0.001, observation_max_age_sec=0.5,
+    )
+    assert report.measurement.verdict is AreaVerdict.CLEAN
+    assert tracker.is_clean(incident)
+    assert supervisor.mode is SafetyMode.RECOVERING
+
+
+def test_post_clean_timeout_is_independent_of_other_safety_steps() -> None:
+    """청소가 90초를 넘겨도 전용 기한 안에서는 재검사를 받을 수 있다."""
+    tracker = make_tracker()
+    supervisor, incident = _to_cleaning(tracker, cleaning_timeout_sec=120.0)
+    _observe(supervisor, 100.0, flowing=False, pipe=False, stopped=True)
+    assert supervisor.tick(100.0) == ()
+    assert request_post_clean(tracker, supervisor, incident, 1, 100.0) is not None
+
+
+def test_wrist_result_crosses_ros_topic_and_updates_task() -> None:
+    """Send a valid and an old ROS result; only the active inspection proceeds."""
+    from time import monotonic
+
+    rclpy = pytest.importorskip('rclpy')
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.parameter import Parameter
+    from rclpy.time import Time
+
+    from solvent.task_manager.post_clean_ros import PostCleanRosPublisher, PostCleanRosReceiver
+
+    tracker = make_tracker()
+    supervisor, incident = _to_cleaning(tracker)
+    request = request_post_clean(tracker, supervisor, incident, 1, 1.6)
+    k = np.array([[100, 0, 32], [0, 100, 32], [0, 0, 1]], dtype=float)
+    pose = np.diag([1.0, -1.0, -1.0, 1.0])
+    pose[:3, 3] = [5.2, 3.15, 1.0]
+    rgb = np.full((64, 64, 3), 170, dtype=np.uint8)
+    depth = np.ones((64, 64))
+    frame = WristRgbdFrame(FRAME, 1.7, rgb, depth, k, pose)
+    reports = []
+
+    context = rclpy.Context()
+    rclpy.init(context=context, domain_id=87)
+    camera = rclpy.create_node('post_clean_camera_test', context=context)
+    task = rclpy.create_node('post_clean_task_test', context=context, parameter_overrides=[
+        Parameter('use_sim_time', value=True),
+    ])
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(camera)
+    executor.add_node(task)
+    try:
+        task.get_clock().set_ros_time_override(Time(seconds=1.9))
+        sender = PostCleanRosPublisher(camera, max_residual_m2=0.001)
+        receiver = PostCleanRosReceiver(task, tracker, supervisor, reports.append,
+                                        max_residual_m2=0.001, observation_max_age_sec=0.5)
+        receiver.expect(request)
+        deadline = monotonic() + 5
+        while not camera.count_subscribers('/vision/post_clean_result'):
+            assert monotonic() < deadline
+            executor.spin_once(timeout_sec=0.05)
+        sender.publish_frame(replace(request, run_id='old-run'), frame)
+        hidden = np.full_like(depth, np.nan)
+        sender.publish_frame(request, replace(frame, depth_m=hidden))
+        sender.publish_frame(request, replace(frame, stamp_sec=1.8))
+
+        deadline = monotonic() + 5
+        while len(reports) < 2:
+            assert monotonic() < deadline
+            executor.spin_once(timeout_sec=0.05)
+        assert [report.measurement.verdict for report in reports] == [
+            AreaVerdict.UNKNOWN, AreaVerdict.CLEAN,
+        ]
+        assert tracker.is_clean(incident)
+        assert supervisor.mode is SafetyMode.RECOVERING
+    finally:
+        executor.shutdown()
+        task.destroy_node()
+        camera.destroy_node()
+        rclpy.try_shutdown(context=context)
 
 
 def test_additional_spill_from_tracker_makes_supervisor_hold() -> None:

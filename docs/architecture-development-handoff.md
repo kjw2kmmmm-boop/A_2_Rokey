@@ -1,6 +1,6 @@
 # 아키텍처 개발 인수인계
 
-- 기준 브랜치와 SHA는 `development/hojin`, `17fae69c0db70de1e9e7ebd8ae3e558238a9c78b`입니다. 이후 작업은 모두 **미커밋** 상태입니다.
+- 초기 기준은 `packages`의 `17fae69c0db70de1e9e7ebd8ae3e558238a9c78b`입니다. 중앙 제어 Mock 기준은 PR #7의 `6f3b49f`이고, 이후 연동 작업의 최신 상태는 문서 마지막 절에 있습니다.
 - PKG-00~02는 Codex 스레드 `01a26903-83a1-70f3-9d7d-fcf90990c0f4`에서 진행했습니다. Codex 세션 한도 이후 PKG-03~08은 Claude Code가 이어받았습니다.
 - 실행 관리는 Orca Run `run_bcf28d768c41`(PKG-00~10 Task와 선행 관계 등록)입니다.
 - 2026-12-12 기준 상태 요약과 다음 담당자가 볼 내용은 문서 끝의 [현재 상태](#현재-상태-2026-12-12)에 있습니다.
@@ -95,3 +95,47 @@ cd src/solvent && source /opt/ros/jazzy/setup.bash
 PYTHONPATH=. python3 -B -m pytest -q -p no:cacheprovider test/ \
   --ignore=test/test_copyright.py --ignore=test/test_flake8.py --ignore=test/test_pep257.py
 ```
+
+## 오늘 마무리 상태 (2026-12-12 저녁)
+
+**올린 것**
+- 커밋 `6f3b49f` `feat: 중앙 제어 Mock 구현(PKG-01~08)과 ROS 인터페이스 초안 추가`(새 파일 58개, 기존 파일 수정 없음, pytest 215 passed).
+- 원격 브랜치 `feat/task-manager-20261212`로 push했습니다. 로컬 브랜치 `development/hojin`이 이 브랜치를 추적합니다.
+- PR [#7](https://github.com/kjw2kmmmm-boop/A_2_Rokey/pull/7) `feat/task-manager-20261212` → `packages`가 merge 대기 중입니다. 팀 기준 브랜치는 `packages`이고, `main`은 `packages`를 merge만 받습니다.
+- 이 브랜치는 `packages`의 `17fae69`에서 시작했습니다. 이후 `packages`에 들어온 `3933cbc`(Isaac 에셋 3개)와 겹치는 파일이 없어 rebase하지 않았습니다. 이미 push했으므로 rebase/force push는 하지 않습니다.
+- push 직전 `ament_flake8`·`ament_pep257`은 다시 돌리지 않았습니다(이전 실행 때는 통과).
+
+**PR에 포함되지 않은 작업 폴더 변경 (Codex 작업, 미커밋)**
+- 수정: `docs/ros-interface-draft.md`(GetHistory·HistoryRecord 구현 완료 표기, `from` → `from_time`, `HistoryRecord[<=100]`, Isaac 주입 브리지 설명), `frontend/js/views/history.js`.
+- 신규: `src/solvent_interfaces/msg/HistoryRecord.msg`, `src/solvent_interfaces/srv/GetHistory.srv`, `src/solvent/solvent/history/history_query_node.py`, `isaac_sim/scripts/`의 `fill_scene_bridge.py`·`fill_supply_controller.py`·`scene_pipe_observation.py`와 테스트 2개.
+- 주의할 점
+  - `solvent_interfaces` 추가는 AGENTS.md 2장에 따라 팀 승인이 필요합니다.
+  - `from_time`으로 바꾸면 프런트 요청 필드도 같이 바뀌어야 합니다.
+  - 이 변경은 PR #7에 넣지 말고 별도 커밋·브랜치·PR로 올립니다.
+  - 새 노드를 `ros2 run`으로 실행하려면 `setup.py` 등록이 필요합니다(공용 설정이라 사전 확인).
+
+**내일 할 일**
+- 남은 계약 6가지를 확정합니다(내일 결정 예정). 그다음 승인 항목만 `solvent_interfaces`에 반영하고 노드화합니다(main 형태, watchdog, yaml 파라미터).
+- 프런트 담당은 이 브랜치의 이력 조회 계약을 따라오기로 했습니다.
+- `vision/spill_tracker.py`는 팀원이 만든 `vision/` 폴더에 추가했습니다. 위치(`vision/` 유지 또는 `task_manager/` 이동)를 CV 담당자와 확인합니다.
+- 공유 페이지는 아직 비공개입니다. 팀에 공유하려면 claude.ai에서 공유 설정이 필요하고, 초안 `.md`가 바뀌면 다시 게시해야 합니다.
+- Orca Run `run_bcf28d768c41` 상태: PKG-00~02 완료, PKG-03~08 차단(Mock 완료, 실제 계약 대기), PKG-09·10 대기. 인터페이스 초안 기록은 `task_3df0510fe62c`입니다.
+
+## ROS·Isaac 후속 연동 상태와 노드 구성
+
+팀 통합 대상은 `packages`입니다. 이 후속 작업은 PR #7의 `6f3b49f`에 의존하며, 검토 범위가 섞이지 않도록 `feat/isaac-ros-integration`으로 분리합니다. 팀이 승인하기 전에는 공용 ROS 계약을 확정하거나 통합 완료로 표시하지 않습니다.
+
+| 기능 | 현재 코드 및 검증 경계 | 실행 노드에서 연결할 역할 |
+|---|---|---|
+| **Task 중앙 제어** | 정상 배정·예약·명령 수명·안전 감독기와 청소 결과 수신 모듈이 있습니다. 청소 결과의 ROS 송수신은 두 노드로 검증했습니다. | 단일 직렬 이벤트 처리기로 `NormalController`, `SafetySupervisor`, `SpillTracker`를 소유합니다. 시작·정지, 상태 구독, 명령 발행, 검사 요청, Reset을 연결하고 같은 실행·작업·단계의 최신 결과만 반영합니다. |
+| **시설 A/B** | 시뮬레이션 스텝 기반 주입, A/B 커플러, 레버 밸브 관측, Task 요청에 따른 배관 펼침·접기 코드가 있습니다. 배관은 90° 회전 10초와 상승·하강 1.5초를 사용합니다. | Task의 정상 배관·주입 및 독립 차단 명령을 Isaac 실행기로 전달합니다. 작업장, IBC, 공급 흐름, 주입량, 배관 해제·접힘의 관측 시각을 Task로 돌려줍니다. `접힘 완료`는 실제 씬 동작과 함께 검증합니다. |
+| **지게차** | 단계별 명령 ID와 인양 전 확인 어댑터가 있습니다. | Task에서 IBC ID, 작업 내용, 출발지·목적지 좌표를 받아 자율주행에 넘깁니다. 장애물 대응은 주행 시스템이 맡고, 지게차가 실제 IBC와 위치·배치 결과를 보고합니다. 시설 배관 해제·접힘 확인 후 인양합니다. DB 좌표의 프레임과 주행 프레임 정합을 확인합니다. |
+| **마스터 로봇** | `feat/slam-navigation`의 PR #6에는 Ridgeback·M0609·RG2·D455 모델과 주행 기반이 있습니다. 별도 브랜치에 흡입·밸브 조작 데모가 있습니다. | 도착·정지 후 A/B 레버 조작과 흡입 작업을 실행하고 Task에 완료·실패를 반환합니다. 주입은 커플러 연결과 레버 열림 관측 이후 시작합니다. 초기 시연은 Task가 배관을 움직이며, 손목 카메라를 이용한 주입구 정렬 및 로봇의 배관 구동은 후속 범위입니다. |
+| **CCTV·손목 RealSense** | CCTV 감지는 팀 브랜치에 있습니다. 손목 바닥 판정은 `feat/db-history`의 `64ab993`을 재사용했습니다. 흡입 정상 종료 이후의 촬영 훅, 잔류 영역 및 `/vision/post_clean_result` 연결이 있습니다. | 최초 누출 위치는 CCTV에서 받고, 흡입 후 손목 RGB-D가 잔류 면적·관측 범위를 보고합니다. 흡입 완료 이벤트·검사 요청의 ROS 경로와 실제 Isaac 카메라·팔 자세 제어를 붙입니다. `UNKNOWN`이면 검사 구역을 유지하고 재촬영합니다. |
+| **DB·이력 UI** | `GetHistory.srv`, `HistoryRecord.msg`와 읽기 전용 조회 노드를 추가했습니다. 기존 `/db/get_history`에서 실제 ROS 조회와 최대 100건 반환을 검증했습니다. | 승인된 이벤트를 기록하는 DB writer를 연결합니다. `주입·청소·적재`의 실제 작업 코드 매핑, 브라우저 연동, 실행 명령 등록은 팀과 확인합니다. |
+| **전체 통합·Reset** | 합성 프레임, 물리 콜백 대역, 개별 ROS 호출로 검증했습니다. | A 한 곳 정상 반입·주입 → A/B 차단·롤백 → 흡입·RealSense 재검사 → 복구·Reset 순으로 Isaac에서 검증합니다. 이후 B 정상운전과 IBC 6기 반복으로 확장합니다. |
+
+- 실제 씬의 레버 밸브는 기존 1,700 mm 수평 배관을 유지하고 A/B 각각 통로 쪽에 배치합니다. [최종 밸브 배치 개념도](valve-side-placement.png)를 사용합니다. [초기 배관 비교도](ab-piping-comparison.png)는 최종 배치 결정 이전의 시안입니다.
+- 이 환경에서는 Isaac Sim과 `pxr`이 없어 실제 USD 조립 및 PhysX 검증을 수행하지 못했습니다. 작업 장비의 팔 파지·회전, A/B 배관 간섭, IBC 질량 반영, D455 촬영과 시뮬레이터 ROS 시각을 대상 환경에서 검증해야 합니다.
+- [ROS 인터페이스 초안](ros-interface-draft.md)에 제안 타입 및 테스트에 사용한 임시 ROS 경로를 기록했습니다. Task·시설·지게차·마스터의 실제 명령 형식과 ROS 설치 등록은 팀 동일 환경에서 확인 후 적용합니다.
+- 브랜치 반영 전 ROS Jazzy의 `solvent_interfaces`·`solvent` 빌드와 기능 테스트 231개를 통과했습니다. `pxr`이 필요한 USD 테스트 3개는 건너뛰었으며, 저장소 전체 린트에서는 기존 파일 오류가 나왔습니다. 이번에 변경한 Python 21개 파일의 `ament_flake8`·`ament_pep257`과 변경한 프런트 모듈의 구문 검사는 통과했습니다.

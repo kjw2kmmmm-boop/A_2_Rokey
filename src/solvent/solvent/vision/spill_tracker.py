@@ -191,6 +191,11 @@ class SpillTracker:
         incident = self._open(incident_id)
         return incident is not None and incident.clean_confirmed
 
+    def inspection_regions(self, incident_id: str) -> tuple[Box, ...]:
+        """열린 사건의 현재 오염 영역을 여유 거리 없이 반환한다."""
+        incident = self._open(incident_id)
+        return () if incident is None else incident.regions
+
     def record_sim_truth(self, truth: SimSpillTruth) -> None:
         """평가용 시뮬레이터 참값을 기록한다. 사건·영역 판단에는 쓰지 않는다."""
         self.sim_truth = truth

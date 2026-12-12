@@ -164,16 +164,23 @@ class SafetySupervisor:
         forklift_id: str, now_sec: float, observation_max_age_sec: float,
         cutoff_timeout_sec: float, cutoff_max_attempts: int, step_timeout_sec: float,
         priority_window_sec: float = DEFAULT_PRIORITY_WINDOW_SEC,
+        *, rollback_timeout_sec: Optional[float] = None,
+        cleaning_timeout_sec: Optional[float] = None,
     ) -> None:
         """
         감시 대상과 기한을 받는다. 시각과 기한은 같은 시계의 초 단위다.
 
         step_timeout_sec는 로봇 정지, 포크 하강, 롤백, 누출원 확인, 도구 준비,
-        청소 결과 각각의 대기 기한이다.
+        청소 결과 각각의 기본 대기 기한이다. 배관 롤백과 청소는 별도 기한을 지정할 수 있다.
         """
         _check_now(now_sec)
+        if rollback_timeout_sec is None:
+            rollback_timeout_sec = step_timeout_sec
+        if cleaning_timeout_sec is None:
+            cleaning_timeout_sec = step_timeout_sec
         for seconds in (observation_max_age_sec, cutoff_timeout_sec,
-                        step_timeout_sec, priority_window_sec):
+                        step_timeout_sec, priority_window_sec, rollback_timeout_sec,
+                        cleaning_timeout_sec):
             if not _is_time(seconds) or seconds <= 0:
                 raise ValueError('유효기간과 기한은 양의 유한값이어야 합니다.')
         if not station_ids or not robot_ids or forklift_id not in robot_ids:
@@ -189,6 +196,8 @@ class SafetySupervisor:
         self._cutoff_timeout_sec = cutoff_timeout_sec
         self._cutoff_max_attempts = cutoff_max_attempts
         self._step_timeout_sec = step_timeout_sec
+        self._cleaning_timeout_sec = cleaning_timeout_sec
+        self.rollback_timeout_sec = rollback_timeout_sec
         self._priority_window_sec = priority_window_sec
         # 아직 관측이 없는 대상은 유효기간이 지나면 단절로 판단한다. 그 전에도 배정은 막는다.
         self._created_sec = now_sec
@@ -372,7 +381,9 @@ class SafetySupervisor:
         if self._confirmed_after(kind, target, table, now_sec, done):
             return _DONE
         request = self._requests[(kind, target)]
-        return _TIMEOUT if now_sec >= request.sent_sec + self._step_timeout_sec else _WAITING
+        timeout_sec = (self.rollback_timeout_sec if kind is ActionKind.ROLLBACK_PIPE
+                       else self._step_timeout_sec)
+        return _TIMEOUT if now_sec >= request.sent_sec + timeout_sec else _WAITING
 
     def _stop_everything(self, now_sec: float, reason: str,
                          emergency_robots: frozenset[str]) -> list[SafetyAction]:
@@ -611,7 +622,7 @@ class SafetySupervisor:
             self._fsm.transition(
                 SafetyMode.RECOVERING, now_sec, f'[incident={incident_id}] 청결 확인')
             return ()
-        self._phase_deadline_sec = now_sec + self._step_timeout_sec
+        self._phase_deadline_sec = now_sec + self._cleaning_timeout_sec
         return self._next_cleaning(now_sec)
 
     def _next_cleaning(self, now_sec: float) -> tuple[SafetyAction, ...]:
@@ -624,7 +635,9 @@ class SafetySupervisor:
 
     def _enter_phase(self, phase: LeakPhase, now_sec: float) -> None:
         self.leak_phase = phase
-        self._phase_deadline_sec = now_sec + self._step_timeout_sec
+        duration = (self._cleaning_timeout_sec if phase is LeakPhase.CLEANING
+                    else self._step_timeout_sec)
+        self._phase_deadline_sec = now_sec + duration
 
     # ---- 주기 처리 ----------------------------------------------------------
     def tick(self, now_sec: float) -> tuple[SafetyAction, ...]:
