@@ -480,6 +480,7 @@ def Xform "World"
             {
                 float inputs:height = 0.28
                 float inputs:intensity = 1200
+                float inputs:exposure = 3
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -504,6 +505,7 @@ def Xform "World"
             {
                 float inputs:height = 0.28
                 float inputs:intensity = 1200
+                float inputs:exposure = 3
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -528,6 +530,7 @@ def Xform "World"
             {
                 float inputs:height = 0.28
                 float inputs:intensity = 1200
+                float inputs:exposure = 3
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -552,6 +555,7 @@ def Xform "World"
             {
                 float inputs:height = 0.28
                 float inputs:intensity = 1200
+                float inputs:exposure = 3
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -576,6 +580,7 @@ def Xform "World"
             {
                 float inputs:height = 0.28
                 float inputs:intensity = 1200
+                float inputs:exposure = 3
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
@@ -600,6 +605,7 @@ def Xform "World"
             {
                 float inputs:height = 0.28
                 float inputs:intensity = 1200
+                float inputs:exposure = 3
                 bool inputs:normalize = 1
                 float inputs:width = 1.1
             }
