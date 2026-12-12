@@ -1,0 +1,218 @@
+#usda 1.0
+(
+    defaultPrim = "IBCPallet"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "IBCPallet"
+{
+    def "Looks"
+    {
+        def Material "PalletYellow"
+        {
+            token outputs:surface.connect = </IBCPallet/Looks/PalletYellow/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.72, 0.05)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }
+        }
+
+        def Material "SteelDark"
+        {
+            token outputs:surface.connect = </IBCPallet/Looks/SteelDark/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.18, 0.19, 0.2)
+                float inputs:metallic = 0.7
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }
+        }
+
+        def Material "PalletContact" (
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.4
+            float physics:staticFriction = 0.55
+        }
+    }
+
+    def Cube "LeftSkid" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.225, 1, 0.028)
+        double3 xformOp:translate = (-0.487, 0, 0.014)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "LeftFoot0" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (-0.487, -0.381, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "LeftFoot1" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (-0.487, 0, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "LeftFoot2" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (-0.487, 0.381, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "CentreSkid" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.225, 1, 0.028)
+        double3 xformOp:translate = (0, 0, 0.014)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "CentreFoot0" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (0, -0.381, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "CentreFoot1" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (0, 0, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "CentreFoot2" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (0, 0.381, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "RightSkid" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.225, 1, 0.028)
+        double3 xformOp:translate = (0.487, 0, 0.014)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "RightFoot0" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (0.487, -0.381, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "RightFoot1" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (0.487, 0, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "RightFoot2" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (0.195, 0.19, 0.1)
+        double3 xformOp:translate = (0.487, 0.381, 0.076)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Cube "FormedSupportDeck" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        rel material:binding = </IBCPallet/Looks/SteelDark>
+        rel material:binding:physics = </IBCPallet/Looks/PalletContact>
+        color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+        double size = 1
+        float3 xformOp:scale = (1.2, 1, 0.024)
+        double3 xformOp:translate = (0, 0, 0.138)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+}
+

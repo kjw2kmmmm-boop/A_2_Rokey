@@ -1,0 +1,97 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World" (
+    prepend references = @../assets/solvent_facility/solvent_floor_scene.usda@
+)
+{
+    def PhysicsScene "Physics" (
+        prepend apiSchemas = ["PhysxSceneAPI"]
+    )
+    {
+    }
+
+    def "IBC"
+    {
+        def "Storage"
+        {
+            def Xform "North_1" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                double3 xformOp:translate = (3.1, 6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "North_2" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                double3 xformOp:translate = (4.8, 6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "North_3" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                double3 xformOp:translate = (6.5, 6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "South_1" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                float xformOp:rotateZ = 180
+                double3 xformOp:translate = (3.1, 1, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "South_2" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                float xformOp:rotateZ = 180
+                double3 xformOp:translate = (4.8, 1, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "South_3" (
+                prepend references = @../assets/solvent_facility/assets/ibc/ibc_pallet_preview.usda@
+            )
+            {
+                float xformOp:rotateZ = 180
+                double3 xformOp:translate = (6.5, 1, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+        }
+
+        def "Filling"
+        {
+            def Xform "North_4" (
+                displayName = "Station A (empty)"
+            )
+            {
+                custom uniform string station:id = "A"
+                double3 xformOp:translate = (10.9, 6, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Xform "South_4" (
+                displayName = "Station B (empty)"
+            )
+            {
+                custom uniform string station:id = "B"
+                float xformOp:rotateZ = 180
+                double3 xformOp:translate = (10.9, 1, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+        }
+    }
+}
+

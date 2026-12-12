@@ -16,8 +16,9 @@ def Xform "Ceiling"
     {
         rel material:binding = </Ceiling/TransparentMaterial>
         color3f[] primvars:displayColor = [(0.7, 0.73, 0.75)]
-        float[] primvars:displayOpacity = [0.12]
+        float[] primvars:displayOpacity = [0]
         double size = 1
+        token visibility = "invisible"
         float3 xformOp:scale = (12.3, 7.3, 0.12)
         double3 xformOp:translate = (6, 3.5, 0.06)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
@@ -31,7 +32,7 @@ def Xform "Ceiling"
         {
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor = (0.7, 0.73, 0.75)
-            float inputs:opacity = 0.12
+            float inputs:opacity = 0
             token outputs:surface
         }
     }

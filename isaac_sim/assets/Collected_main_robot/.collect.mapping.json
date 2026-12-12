@@ -1,0 +1,77 @@
+{
+    "version": "1.0",
+    "file_records": [
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/Collected_ridgeback_ur5/Environments/Grid/Materials/Textures/WireframeBlur_basecolor.png",
+            "source_hash": "5cb110309ab03e3c0ed22b873eda613f4ac81013",
+            "target_url": "./Collected_ridgeback_ur5/Environments/Grid/Materials/Textures/WireframeBlur_basecolor.png",
+            "target_hash": "71e5f7e8cd398747da529269341b89b21176082f"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/Collected_ridgeback_ur5/Environments/Grid/Materials/Textures/WireframeBlur_blue.png",
+            "source_hash": "cb8b05a60bc8c1fcc96eceee6b4285ec565752a5",
+            "target_url": "./Collected_ridgeback_ur5/Environments/Grid/Materials/Textures/WireframeBlur_blue.png",
+            "target_hash": "ab02a777e83d813ad9d138c9e967ed842d877ece"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/Collected_ridgeback_ur5/Environments/Grid/Materials/Textures/Wireframe_blue.png",
+            "source_hash": "70289038209d7cb245edc1e8e21e1284e823025e",
+            "target_url": "./Collected_ridgeback_ur5/Environments/Grid/Materials/Textures/Wireframe_blue.png",
+            "target_hash": "2e5e5b46c9f60b4e1dacd083a614a0526f0ad717"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized.mdl",
+            "source_hash": "7463665217eb2387bbbc33105747f28c2bf16543",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized.mdl",
+            "target_hash": "146ec4fb71a2471bcaa939aeeffdb60957a0d5b3"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast.mdl",
+            "source_hash": "b55e3d8486f36c4a06a1b378db23ce3156487da3",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast.mdl",
+            "target_hash": "21dd7eceaa34bb845379283255530be8a7e4e457"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Plastics/Plastic_ABS.mdl",
+            "source_hash": "df867906dd3828ffdfb6fe7d96ac962f39867ba6",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Plastics/Plastic_ABS.mdl",
+            "target_hash": "fb1d15c72c992d51a7c77b9784df7bb8b26a1b9e"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized/Aluminum_Anodized_BaseColor.png",
+            "source_hash": "4f4991297fe6b5a3a3ac26491ee9b63572aa435c",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized/Aluminum_Anodized_BaseColor.png",
+            "target_hash": "5f3eb6b03179ab37108d8b818e53067a22ec9ccc"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast/Aluminum_Cast_BaseColor.png",
+            "source_hash": "45ecfb5b9327b6858de002f7a7067a2f0f69dfa9",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast/Aluminum_Cast_BaseColor.png",
+            "target_hash": "8fc39a04eca44893eaf50fb44ad55e3236dd7e9b"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized/Aluminum_Anodized_ORM.png",
+            "source_hash": "ce27b81e5ab2bce07341685fc9a4d00da09b9b27",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized/Aluminum_Anodized_ORM.png",
+            "target_hash": "b25bf36053056e94f4a99108c58de224b8f37a59"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast/Aluminum_Cast_ORM.png",
+            "source_hash": "a02b4a5819530feebf5c7096694cc5e8752963f3",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast/Aluminum_Cast_ORM.png",
+            "target_hash": "b3ae5e8e53a7b678b7c97fb183bbac41e163a718"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized/Aluminum_Anodized_Normal.png",
+            "source_hash": "beda2db591af21842552c73997c7bccc8605db81",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Anodized/Aluminum_Anodized_Normal.png",
+            "target_hash": "2b1bde62c32d5c3fe7801f2dc3cff9cc9630d659"
+        },
+        {
+            "source_url": "/home/rokey/Videos/A_2_Rokey/isaac_sim/assets/robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast/Aluminum_Cast_N.png",
+            "source_hash": "a4f118902b3a15e8496e5fe3cd46a2a9d25a79d2",
+            "target_url": "./robot/rsd455/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac/Materials/Base/Metals/Aluminum_Cast/Aluminum_Cast_N.png",
+            "target_hash": "844b980b8d729bae42772ec8ea6cae12544aba3d"
+        }
+    ]
+}

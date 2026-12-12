@@ -1,0 +1,1350 @@
+#usda 1.0
+(
+    defaultPrim = "IBCTank"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "IBCTank"
+{
+    def "Looks"
+    {
+        def Material "IBCWhite"
+        {
+            token outputs:surface.connect = </IBCTank/Looks/IBCWhite/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.92, 0.92, 0.88)
+                float inputs:metallic = 0
+                float inputs:opacity = 0.92
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+
+        def Material "Galvanized"
+        {
+            token outputs:surface.connect = </IBCTank/Looks/Galvanized/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.72, 0.74, 0.76)
+                float inputs:metallic = 0.8
+                float inputs:roughness = 0.35
+                token outputs:surface
+            }
+        }
+
+        def Material "SteelDark"
+        {
+            token outputs:surface.connect = </IBCTank/Looks/SteelDark/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.18, 0.19, 0.2)
+                float inputs:metallic = 0.7
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }
+        }
+
+        def Material "ValveBody"
+        {
+            token outputs:surface.connect = </IBCTank/Looks/ValveBody/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.2, 0.22, 0.25)
+                float inputs:metallic = 0.6
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+
+        def Material "HandwheelRed"
+        {
+            token outputs:surface.connect = </IBCTank/Looks/HandwheelRed/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.08, 0.06)
+                float inputs:metallic = 0.1
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+    }
+
+    def Mesh "InnerBottle" (
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+    )
+    {
+        float3[] extent = [(-0.558, -0.41, 0), (0.558, 0.41, 0.905)]
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 36, 36]
+        int[] faceVertexIndices = [0, 1, 37, 36, 1, 2, 38, 37, 2, 3, 39, 38, 3, 4, 40, 39, 4, 5, 41, 40, 5, 6, 42, 41, 6, 7, 43, 42, 7, 8, 44, 43, 8, 9, 45, 44, 9, 10, 46, 45, 10, 11, 47, 46, 11, 12, 48, 47, 12, 13, 49, 48, 13, 14, 50, 49, 14, 15, 51, 50, 15, 16, 52, 51, 16, 17, 53, 52, 17, 18, 54, 53, 18, 19, 55, 54, 19, 20, 56, 55, 20, 21, 57, 56, 21, 22, 58, 57, 22, 23, 59, 58, 23, 24, 60, 59, 24, 25, 61, 60, 25, 26, 62, 61, 26, 27, 63, 62, 27, 28, 64, 63, 28, 29, 65, 64, 29, 30, 66, 65, 30, 31, 67, 66, 31, 32, 68, 67, 32, 33, 69, 68, 33, 34, 70, 69, 34, 35, 71, 70, 35, 0, 36, 71, 36, 37, 73, 72, 37, 38, 74, 73, 38, 39, 75, 74, 39, 40, 76, 75, 40, 41, 77, 76, 41, 42, 78, 77, 42, 43, 79, 78, 43, 44, 80, 79, 44, 45, 81, 80, 45, 46, 82, 81, 46, 47, 83, 82, 47, 48, 84, 83, 48, 49, 85, 84, 49, 50, 86, 85, 50, 51, 87, 86, 51, 52, 88, 87, 52, 53, 89, 88, 53, 54, 90, 89, 54, 55, 91, 90, 55, 56, 92, 91, 56, 57, 93, 92, 57, 58, 94, 93, 58, 59, 95, 94, 59, 60, 96, 95, 60, 61, 97, 96, 61, 62, 98, 97, 62, 63, 99, 98, 63, 64, 100, 99, 64, 65, 101, 100, 65, 66, 102, 101, 66, 67, 103, 102, 67, 68, 104, 103, 68, 69, 105, 104, 69, 70, 106, 105, 70, 71, 107, 106, 71, 36, 72, 107, 72, 73, 109, 108, 73, 74, 110, 109, 74, 75, 111, 110, 75, 76, 112, 111, 76, 77, 113, 112, 77, 78, 114, 113, 78, 79, 115, 114, 79, 80, 116, 115, 80, 81, 117, 116, 81, 82, 118, 117, 82, 83, 119, 118, 83, 84, 120, 119, 84, 85, 121, 120, 85, 86, 122, 121, 86, 87, 123, 122, 87, 88, 124, 123, 88, 89, 125, 124, 89, 90, 126, 125, 90, 91, 127, 126, 91, 92, 128, 127, 92, 93, 129, 128, 93, 94, 130, 129, 94, 95, 131, 130, 95, 96, 132, 131, 96, 97, 133, 132, 97, 98, 134, 133, 98, 99, 135, 134, 99, 100, 136, 135, 100, 101, 137, 136, 101, 102, 138, 137, 102, 103, 139, 138, 103, 104, 140, 139, 104, 105, 141, 140, 105, 106, 142, 141, 106, 107, 143, 142, 107, 72, 108, 143, 108, 109, 145, 144, 109, 110, 146, 145, 110, 111, 147, 146, 111, 112, 148, 147, 112, 113, 149, 148, 113, 114, 150, 149, 114, 115, 151, 150, 115, 116, 152, 151, 116, 117, 153, 152, 117, 118, 154, 153, 118, 119, 155, 154, 119, 120, 156, 155, 120, 121, 157, 156, 121, 122, 158, 157, 122, 123, 159, 158, 123, 124, 160, 159, 124, 125, 161, 160, 125, 126, 162, 161, 126, 127, 163, 162, 127, 128, 164, 163, 128, 129, 165, 164, 129, 130, 166, 165, 130, 131, 167, 166, 131, 132, 168, 167, 132, 133, 169, 168, 133, 134, 170, 169, 134, 135, 171, 170, 135, 136, 172, 171, 136, 137, 173, 172, 137, 138, 174, 173, 138, 139, 175, 174, 139, 140, 176, 175, 140, 141, 177, 176, 141, 142, 178, 177, 142, 143, 179, 178, 143, 108, 144, 179, 144, 145, 181, 180, 145, 146, 182, 181, 146, 147, 183, 182, 147, 148, 184, 183, 148, 149, 185, 184, 149, 150, 186, 185, 150, 151, 187, 186, 151, 152, 188, 187, 152, 153, 189, 188, 153, 154, 190, 189, 154, 155, 191, 190, 155, 156, 192, 191, 156, 157, 193, 192, 157, 158, 194, 193, 158, 159, 195, 194, 159, 160, 196, 195, 160, 161, 197, 196, 161, 162, 198, 197, 162, 163, 199, 198, 163, 164, 200, 199, 164, 165, 201, 200, 165, 166, 202, 201, 166, 167, 203, 202, 167, 168, 204, 203, 168, 169, 205, 204, 169, 170, 206, 205, 170, 171, 207, 206, 171, 172, 208, 207, 172, 173, 209, 208, 173, 174, 210, 209, 174, 175, 211, 210, 175, 176, 212, 211, 176, 177, 213, 212, 177, 178, 214, 213, 178, 179, 215, 214, 179, 144, 180, 215, 180, 181, 217, 216, 181, 182, 218, 217, 182, 183, 219, 218, 183, 184, 220, 219, 184, 185, 221, 220, 185, 186, 222, 221, 186, 187, 223, 222, 187, 188, 224, 223, 188, 189, 225, 224, 189, 190, 226, 225, 190, 191, 227, 226, 191, 192, 228, 227, 192, 193, 229, 228, 193, 194, 230, 229, 194, 195, 231, 230, 195, 196, 232, 231, 196, 197, 233, 232, 197, 198, 234, 233, 198, 199, 235, 234, 199, 200, 236, 235, 200, 201, 237, 236, 201, 202, 238, 237, 202, 203, 239, 238, 203, 204, 240, 239, 204, 205, 241, 240, 205, 206, 242, 241, 206, 207, 243, 242, 207, 208, 244, 243, 208, 209, 245, 244, 209, 210, 246, 245, 210, 211, 247, 246, 211, 212, 248, 247, 212, 213, 249, 248, 213, 214, 250, 249, 214, 215, 251, 250, 215, 180, 216, 251, 216, 217, 253, 252, 217, 218, 254, 253, 218, 219, 255, 254, 219, 220, 256, 255, 220, 221, 257, 256, 221, 222, 258, 257, 222, 223, 259, 258, 223, 224, 260, 259, 224, 225, 261, 260, 225, 226, 262, 261, 226, 227, 263, 262, 227, 228, 264, 263, 228, 229, 265, 264, 229, 230, 266, 265, 230, 231, 267, 266, 231, 232, 268, 267, 232, 233, 269, 268, 233, 234, 270, 269, 234, 235, 271, 270, 235, 236, 272, 271, 236, 237, 273, 272, 237, 238, 274, 273, 238, 239, 275, 274, 239, 240, 276, 275, 240, 241, 277, 276, 241, 242, 278, 277, 242, 243, 279, 278, 243, 244, 280, 279, 244, 245, 281, 280, 245, 246, 282, 281, 246, 247, 283, 282, 247, 248, 284, 283, 248, 249, 285, 284, 249, 250, 286, 285, 250, 251, 287, 286, 251, 216, 252, 287, 252, 253, 289, 288, 253, 254, 290, 289, 254, 255, 291, 290, 255, 256, 292, 291, 256, 257, 293, 292, 257, 258, 294, 293, 258, 259, 295, 294, 259, 260, 296, 295, 260, 261, 297, 296, 261, 262, 298, 297, 262, 263, 299, 298, 263, 264, 300, 299, 264, 265, 301, 300, 265, 266, 302, 301, 266, 267, 303, 302, 267, 268, 304, 303, 268, 269, 305, 304, 269, 270, 306, 305, 270, 271, 307, 306, 271, 272, 308, 307, 272, 273, 309, 308, 273, 274, 310, 309, 274, 275, 311, 310, 275, 276, 312, 311, 276, 277, 313, 312, 277, 278, 314, 313, 278, 279, 315, 314, 279, 280, 316, 315, 280, 281, 317, 316, 281, 282, 318, 317, 282, 283, 319, 318, 283, 284, 320, 319, 284, 285, 321, 320, 285, 286, 322, 321, 286, 287, 323, 322, 287, 252, 288, 323, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323]
+        rel material:binding = </IBCTank/Looks/IBCWhite>
+        uniform token physics:approximation = "convexHull"
+        point3f[] points = [(0.492, 0.233, 0), (0.48988637, 0.25445995, 0), (0.48362675, 0.27509516, 0), (0.47346166, 0.2941127, 0), (0.45978174, 0.31078175, 0), (0.44311273, 0.32446167, 0), (0.42409518, 0.33462673, 0), (0.40345994, 0.34088638, 0), (0.382, 0.343, 0), (-0.382, 0.343, 0), (-0.40345994, 0.34088638, 0), (-0.42409518, 0.33462673, 0), (-0.44311273, 0.32446167, 0), (-0.45978174, 0.31078175, 0), (-0.47346166, 0.2941127, 0), (-0.48362675, 0.27509516, 0), (-0.48988637, 0.25445995, 0), (-0.492, 0.233, 0), (-0.492, -0.233, 0), (-0.48988637, -0.25445995, 0), (-0.48362675, -0.27509516, 0), (-0.47346166, -0.2941127, 0), (-0.45978174, -0.31078175, 0), (-0.44311273, -0.32446167, 0), (-0.42409518, -0.33462673, 0), (-0.40345994, -0.34088638, 0), (-0.382, -0.343, 0), (0.382, -0.343, 0), (0.40345994, -0.34088638, 0), (0.42409518, -0.33462673, 0), (0.44311273, -0.32446167, 0), (0.45978174, -0.31078175, 0), (0.47346166, -0.2941127, 0), (0.48362675, -0.27509516, 0), (0.48988637, -0.25445995, 0), (0.492, -0.233, 0), (0.525, 0.255, 0.025), (0.52269423, 0.27841085, 0.025), (0.51586556, 0.300922, 0.025), (0.50477636, 0.32166842, 0.025), (0.48985282, 0.3398528, 0.025), (0.47166842, 0.35477635, 0.025), (0.450922, 0.36586556, 0.025), (0.42841083, 0.37269422, 0.025), (0.405, 0.375, 0.025), (-0.405, 0.375, 0.025), (-0.42841083, 0.37269422, 0.025), (-0.450922, 0.36586556, 0.025), (-0.47166842, 0.35477635, 0.025), (-0.48985282, 0.3398528, 0.025), (-0.50477636, 0.32166842, 0.025), (-0.51586556, 0.300922, 0.025), (-0.52269423, 0.27841085, 0.025), (-0.525, 0.255, 0.025), (-0.525, -0.255, 0.025), (-0.52269423, -0.27841085, 0.025), (-0.51586556, -0.300922, 0.025), (-0.50477636, -0.32166842, 0.025), (-0.48985282, -0.3398528, 0.025), (-0.47166842, -0.35477635, 0.025), (-0.450922, -0.36586556, 0.025), (-0.42841083, -0.37269422, 0.025), (-0.405, -0.375, 0.025), (0.405, -0.375, 0.025), (0.42841083, -0.37269422, 0.025), (0.450922, -0.36586556, 0.025), (0.47166842, -0.35477635, 0.025), (0.48985282, -0.3398528, 0.025), (0.50477636, -0.32166842, 0.025), (0.51586556, -0.300922, 0.025), (0.52269423, -0.27841085, 0.025), (0.525, -0.255, 0.025), (0.552, 0.276, 0.065), (0.54959816, 0.30038628, 0.065), (0.54248494, 0.32383543, 0.065), (0.5309337, 0.3454463, 0.065), (0.51538837, 0.36438835, 0.065), (0.49644628, 0.3799337, 0.065), (0.47483543, 0.39148495, 0.065), (0.4513863, 0.39859816, 0.065), (0.427, 0.401, 0.065), (-0.427, 0.401, 0.065), (-0.4513863, 0.39859816, 0.065), (-0.47483543, 0.39148495, 0.065), (-0.49644628, 0.3799337, 0.065), (-0.51538837, 0.36438835, 0.065), (-0.5309337, 0.3454463, 0.065), (-0.54248494, 0.32383543, 0.065), (-0.54959816, 0.30038628, 0.065), (-0.552, 0.276, 0.065), (-0.552, -0.276, 0.065), (-0.54959816, -0.30038628, 0.065), (-0.54248494, -0.32383543, 0.065), (-0.5309337, -0.3454463, 0.065), (-0.51538837, -0.36438835, 0.065), (-0.49644628, -0.3799337, 0.065), (-0.47483543, -0.39148495, 0.065), (-0.4513863, -0.39859816, 0.065), (-0.427, -0.401, 0.065), (0.427, -0.401, 0.065), (0.4513863, -0.39859816, 0.065), (0.47483543, -0.39148495, 0.065), (0.49644628, -0.3799337, 0.065), (0.51538837, -0.36438835, 0.065), (0.5309337, -0.3454463, 0.065), (0.54248494, -0.32383543, 0.065), (0.54959816, -0.30038628, 0.065), (0.552, -0.276, 0.065), (0.558, 0.284, 0.12), (0.55557895, 0.30858138, 0.12), (0.5484088, 0.3322181, 0.12), (0.53676516, 0.35400185, 0.12), (0.52109545, 0.37309545, 0.12), (0.5020018, 0.38876516, 0.12), (0.4802181, 0.40040883, 0.12), (0.45658138, 0.40757895, 0.12), (0.432, 0.41, 0.12), (-0.432, 0.41, 0.12), (-0.45658138, 0.40757895, 0.12), (-0.4802181, 0.40040883, 0.12), (-0.5020018, 0.38876516, 0.12), (-0.52109545, 0.37309545, 0.12), (-0.53676516, 0.35400185, 0.12), (-0.5484088, 0.3322181, 0.12), (-0.55557895, 0.30858138, 0.12), (-0.558, 0.284, 0.12), (-0.558, -0.284, 0.12), (-0.55557895, -0.30858138, 0.12), (-0.5484088, -0.3322181, 0.12), (-0.53676516, -0.35400185, 0.12), (-0.52109545, -0.37309545, 0.12), (-0.5020018, -0.38876516, 0.12), (-0.4802181, -0.40040883, 0.12), (-0.45658138, -0.40757895, 0.12), (-0.432, -0.41, 0.12), (0.432, -0.41, 0.12), (0.45658138, -0.40757895, 0.12), (0.4802181, -0.40040883, 0.12), (0.5020018, -0.38876516, 0.12), (0.52109545, -0.37309545, 0.12), (0.53676516, -0.35400185, 0.12), (0.5484088, -0.3322181, 0.12), (0.55557895, -0.30858138, 0.12), (0.558, -0.284, 0.12), (0.558, 0.284, 0.72), (0.55557895, 0.30858138, 0.72), (0.5484088, 0.3322181, 0.72), (0.53676516, 0.35400185, 0.72), (0.52109545, 0.37309545, 0.72), (0.5020018, 0.38876516, 0.72), (0.4802181, 0.40040883, 0.72), (0.45658138, 0.40757895, 0.72), (0.432, 0.41, 0.72), (-0.432, 0.41, 0.72), (-0.45658138, 0.40757895, 0.72), (-0.4802181, 0.40040883, 0.72), (-0.5020018, 0.38876516, 0.72), (-0.52109545, 0.37309545, 0.72), (-0.53676516, 0.35400185, 0.72), (-0.5484088, 0.3322181, 0.72), (-0.55557895, 0.30858138, 0.72), (-0.558, 0.284, 0.72), (-0.558, -0.284, 0.72), (-0.55557895, -0.30858138, 0.72), (-0.5484088, -0.3322181, 0.72), (-0.53676516, -0.35400185, 0.72), (-0.52109545, -0.37309545, 0.72), (-0.5020018, -0.38876516, 0.72), (-0.4802181, -0.40040883, 0.72), (-0.45658138, -0.40757895, 0.72), (-0.432, -0.41, 0.72), (0.432, -0.41, 0.72), (0.45658138, -0.40757895, 0.72), (0.4802181, -0.40040883, 0.72), (0.5020018, -0.38876516, 0.72), (0.52109545, -0.37309545, 0.72), (0.53676516, -0.35400185, 0.72), (0.5484088, -0.3322181, 0.72), (0.55557895, -0.30858138, 0.72), (0.558, -0.284, 0.72), (0.55, 0.277, 0.8), (0.54755974, 0.30177647, 0.8), (0.5403327, 0.3256008, 0.8), (0.52859664, 0.34755743, 0.8), (0.51280254, 0.36680257, 0.8), (0.49355742, 0.38259664, 0.8), (0.4716008, 0.3943327, 0.8), (0.44777647, 0.40155974, 0.8), (0.423, 0.404, 0.8), (-0.423, 0.404, 0.8), (-0.44777647, 0.40155974, 0.8), (-0.4716008, 0.3943327, 0.8), (-0.49355742, 0.38259664, 0.8), (-0.51280254, 0.36680257, 0.8), (-0.52859664, 0.34755743, 0.8), (-0.5403327, 0.3256008, 0.8), (-0.54755974, 0.30177647, 0.8), (-0.55, 0.277, 0.8), (-0.55, -0.277, 0.8), (-0.54755974, -0.30177647, 0.8), (-0.5403327, -0.3256008, 0.8), (-0.52859664, -0.34755743, 0.8), (-0.51280254, -0.36680257, 0.8), (-0.49355742, -0.38259664, 0.8), (-0.4716008, -0.3943327, 0.8), (-0.44777647, -0.40155974, 0.8), (-0.423, -0.404, 0.8), (0.423, -0.404, 0.8), (0.44777647, -0.40155974, 0.8), (0.4716008, -0.3943327, 0.8), (0.49355742, -0.38259664, 0.8), (0.51280254, -0.36680257, 0.8), (0.52859664, -0.34755743, 0.8), (0.5403327, -0.3256008, 0.8), (0.54755974, -0.30177647, 0.8), (0.55, -0.277, 0.8), (0.525, 0.261, 0.855), (0.52269423, 0.28441083, 0.855), (0.51586556, 0.30692202, 0.855), (0.50477636, 0.32766843, 0.855), (0.48985282, 0.34585282, 0.855), (0.47166842, 0.36077636, 0.855), (0.450922, 0.37186554, 0.855), (0.42841083, 0.37869424, 0.855), (0.405, 0.381, 0.855), (-0.405, 0.381, 0.855), (-0.42841083, 0.37869424, 0.855), (-0.450922, 0.37186554, 0.855), (-0.47166842, 0.36077636, 0.855), (-0.48985282, 0.34585282, 0.855), (-0.50477636, 0.32766843, 0.855), (-0.51586556, 0.30692202, 0.855), (-0.52269423, 0.28441083, 0.855), (-0.525, 0.261, 0.855), (-0.525, -0.261, 0.855), (-0.52269423, -0.28441083, 0.855), (-0.51586556, -0.30692202, 0.855), (-0.50477636, -0.32766843, 0.855), (-0.48985282, -0.34585282, 0.855), (-0.47166842, -0.36077636, 0.855), (-0.450922, -0.37186554, 0.855), (-0.42841083, -0.37869424, 0.855), (-0.405, -0.381, 0.855), (0.405, -0.381, 0.855), (0.42841083, -0.37869424, 0.855), (0.450922, -0.37186554, 0.855), (0.47166842, -0.36077636, 0.855), (0.48985282, -0.34585282, 0.855), (0.50477636, -0.32766843, 0.855), (0.51586556, -0.30692202, 0.855), (0.52269423, -0.28441083, 0.855), (0.525, -0.261, 0.855), (0.486, 0.235, 0.89), (0.4838864, 0.25645992, 0.89), (0.47762674, 0.27709517, 0.89), (0.46746165, 0.29611272, 0.89), (0.45378175, 0.31278175, 0.89), (0.43711272, 0.32646164, 0.89), (0.41809517, 0.33662674, 0.89), (0.39745992, 0.3428864, 0.89), (0.376, 0.345, 0.89), (-0.376, 0.345, 0.89), (-0.39745992, 0.3428864, 0.89), (-0.41809517, 0.33662674, 0.89), (-0.43711272, 0.32646164, 0.89), (-0.45378175, 0.31278175, 0.89), (-0.46746165, 0.29611272, 0.89), (-0.47762674, 0.27709517, 0.89), (-0.4838864, 0.25645992, 0.89), (-0.486, 0.235, 0.89), (-0.486, -0.235, 0.89), (-0.4838864, -0.25645992, 0.89), (-0.47762674, -0.27709517, 0.89), (-0.46746165, -0.29611272, 0.89), (-0.45378175, -0.31278175, 0.89), (-0.43711272, -0.32646164, 0.89), (-0.41809517, -0.33662674, 0.89), (-0.39745992, -0.3428864, 0.89), (-0.376, -0.345, 0.89), (0.376, -0.345, 0.89), (0.39745992, -0.3428864, 0.89), (0.41809517, -0.33662674, 0.89), (0.43711272, -0.32646164, 0.89), (0.45378175, -0.31278175, 0.89), (0.46746165, -0.29611272, 0.89), (0.47762674, -0.27709517, 0.89), (0.4838864, -0.25645992, 0.89), (0.486, -0.235, 0.89), (0.444, 0.21, 0.905), (0.44207853, 0.22950903, 0.905), (0.43638796, 0.24826834, 0.905), (0.42714697, 0.26555702, 0.905), (0.41471067, 0.28071067, 0.905), (0.39955702, 0.29314697, 0.905), (0.38226834, 0.30238795, 0.905), (0.36350903, 0.30807853, 0.905), (0.344, 0.31, 0.905), (-0.344, 0.31, 0.905), (-0.36350903, 0.30807853, 0.905), (-0.38226834, 0.30238795, 0.905), (-0.39955702, 0.29314697, 0.905), (-0.41471067, 0.28071067, 0.905), (-0.42714697, 0.26555702, 0.905), (-0.43638796, 0.24826834, 0.905), (-0.44207853, 0.22950903, 0.905), (-0.444, 0.21, 0.905), (-0.444, -0.21, 0.905), (-0.44207853, -0.22950903, 0.905), (-0.43638796, -0.24826834, 0.905), (-0.42714697, -0.26555702, 0.905), (-0.41471067, -0.28071067, 0.905), (-0.39955702, -0.29314697, 0.905), (-0.38226834, -0.30238795, 0.905), (-0.36350903, -0.30807853, 0.905), (-0.344, -0.31, 0.905), (0.344, -0.31, 0.905), (0.36350903, -0.30807853, 0.905), (0.38226834, -0.30238795, 0.905), (0.39955702, -0.29314697, 0.905), (0.41471067, -0.28071067, 0.905), (0.42714697, -0.26555702, 0.905), (0.43638796, -0.24826834, 0.905), (0.44207853, -0.22950903, 0.905), (0.444, -0.21, 0.905)]
+        color3f[] primvars:displayColor = [(0.92, 0.92, 0.88)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def "Cage"
+    {
+        def Cylinder "AcrossWidth_0_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_0_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_0_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_1_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_1_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_1_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_2_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, -0.477, 0.415)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_2_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.415)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_2_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.415)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_2_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.415)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_3_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, -0.477, 0.595)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_3_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.595)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_3_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.595)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_3_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.595)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_4_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, -0.477, 0.775)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_4_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.775)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_4_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.775)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_4_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.775)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_5_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, -0.477, 0.943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_5_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.582, -0.012, -0.012), (0.582, 0.012, 0.012)]
+            double height = 1.164
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_5_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossDepth_5_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.012, -0.477, -0.012), (0.012, 0.477, 0.012)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_0_0" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, -0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_0_1" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_1_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.385, -0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_1_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.385, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_2_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.264), (0.012, 0.012, 0.264)]
+            double height = 0.528
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.193, -0.477, 0.679)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_2_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.193, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_3_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.264), (0.012, 0.012, 0.264)]
+            double height = 0.528
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, -0.477, 0.6789999999999999)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_3_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_4_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.264), (0.012, 0.012, 0.264)]
+            double height = 0.528
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.193, -0.477, 0.679)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_4_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.193, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_5_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.385, -0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_5_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.385, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_6_0" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, -0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "FrontBackPost_6_1" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0.477, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_0_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, -0.32, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_0_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, -0.16, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_0_2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_0_3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0.16, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_0_4" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.582, 0.32, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_1_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, -0.32, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_1_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, -0.16, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_1_2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_1_3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0.16, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "SidePost_1_4" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.012, -0.012, -0.448), (0.012, 0.012, 0.448)]
+            double height = 0.896
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.582, 0.32, 0.495)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "TopRail_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.013, -0.477, -0.013), (0.013, 0.477, 0.013)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.013
+            double3 xformOp:translate = (-0.32, 0, 0.943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "TopRail_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.013, -0.477, -0.013), (0.013, 0.477, 0.013)]
+            double height = 0.954
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.013
+            double3 xformOp:translate = (0.32, 0, 0.943)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cube "InfoPlate" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double size = 1
+            float3 xformOp:scale = (0.34, 0.014, 0.26)
+            double3 xformOp:translate = (0.325, -0.49, 0.655)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+
+        def Cylinder "AcrossWidth_0_0_Left" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.4835, -0.477, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_0_0_Right" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.4835, -0.477, 0.055)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_1_0_Left" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (-0.4835, -0.477, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "AcrossWidth_1_0_Right" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.0985, -0.012, -0.012), (0.0985, 0.012, 0.012)]
+            double height = 0.19699999999999995
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.012
+            double3 xformOp:translate = (0.4835, -0.477, 0.235)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Cylinder "FillNeck" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Z"
+        float3[] extent = [(-0.075, -0.075, -0.03), (0.075, 0.075, 0.03)]
+        double height = 0.06
+        rel material:binding = </IBCTank/Looks/IBCWhite>
+        color3f[] primvars:displayColor = [(0.92, 0.92, 0.88)]
+        double radius = 0.075
+        double3 xformOp:translate = (0, 0, 0.932)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "FillLid"
+    {
+        def Cylinder "Cap" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.085, -0.085, -0.023), (0.085, 0.085, 0.023)]
+            double height = 0.046
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.085
+            double3 xformOp:translate = (0, 0, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_0" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.084, 0, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_1" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.08113776940828174, 0.021740799788611744, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_2" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.07274613391789285, 0.041999999999999996, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_3" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.05939696961967, 0.05939696961966999, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_4" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.04200000000000001, 0.07274613391789285, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_5" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.021740799788611744, 0.08113776940828174, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_6" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (5.143516556418884e-18, 0.084, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_7" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.021740799788611733, 0.08113776940828174, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_8" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.04199999999999998, 0.07274613391789285, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_9" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.05939696961966999, 0.05939696961967, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_10" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.07274613391789285, 0.041999999999999996, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_11" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.08113776940828174, 0.021740799788611768, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_12" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.084, 1.0287033112837767e-17, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_13" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.08113776940828174, -0.021740799788611747, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_14" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.07274613391789286, -0.04199999999999998, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_15" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.059396969619670024, -0.05939696961966996, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_16" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.04200000000000004, -0.07274613391789282, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_17" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-0.021740799788611733, -0.08113776940828174, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_18" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (-1.543054966925665e-17, -0.084, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_19" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.021740799788611705, -0.08113776940828175, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_20" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.04200000000000001, -0.07274613391789285, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_21" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.05939696961966998, -0.05939696961967001, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_22" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.07274613391789282, -0.04200000000000004, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Grip_23" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.003, -0.003, -0.0175), (0.003, 0.003, 0.0175)]
+            double height = 0.035
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.003
+            double3 xformOp:translate = (0.08113776940828173, -0.021740799788611813, 0.987)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def "TopValve"
+    {
+        def Cylinder "Adapter" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.032, -0.032, -0.013), (0.032, 0.032, 0.013)]
+            double height = 0.026
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.032
+            double3 xformOp:translate = (0, 0, 1.023)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Body" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.032, -0.032, -0.029), (0.032, 0.032, 0.029)]
+            double height = 0.058
+            rel material:binding = </IBCTank/Looks/ValveBody>
+            color3f[] primvars:displayColor = [(0.2, 0.22, 0.25)]
+            double radius = 0.032
+            double3 xformOp:translate = (0, 0, 1.062)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "OutletNeck" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.025, -0.025, -0.015), (0.025, 0.025, 0.015)]
+            double height = 0.03
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.025
+            double3 xformOp:translate = (0, 0, 1.102)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Stem" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "X"
+            float3[] extent = [(-0.009, -0.013, -0.013), (0.009, 0.013, 0.013)]
+            double height = 0.018
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.013
+            double3 xformOp:translate = (0.035, 0, 1.074)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cube "Lever" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            rel material:binding = </IBCTank/Looks/HandwheelRed>
+            color3f[] primvars:displayColor = [(0.8, 0.08, 0.06)]
+            double size = 1
+            float3 xformOp:scale = (0.022, 0.117, 0.016)
+            double3 xformOp:translate = (0.051, 0.044, 1.074)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+
+    def "Outlet"
+    {
+        def Cylinder "Flange" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.063, -0.012, -0.063), (0.063, 0.012, 0.063)]
+            double height = 0.024
+            rel material:binding = </IBCTank/Looks/IBCWhite>
+            color3f[] primvars:displayColor = [(0.92, 0.92, 0.88)]
+            double radius = 0.063
+            double3 xformOp:translate = (0, -0.409, 0.151)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "ValveBody" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.044, -0.032, -0.044), (0.044, 0.032, 0.044)]
+            double height = 0.064
+            rel material:binding = </IBCTank/Looks/ValveBody>
+            color3f[] primvars:displayColor = [(0.2, 0.22, 0.25)]
+            double radius = 0.044
+            double3 xformOp:translate = (0, -0.449, 0.151)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Cap" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.037, -0.011, -0.037), (0.037, 0.011, 0.037)]
+            double height = 0.022
+            rel material:binding = </IBCTank/Looks/SteelDark>
+            color3f[] primvars:displayColor = [(0.18, 0.19, 0.2)]
+            double radius = 0.037
+            double3 xformOp:translate = (0, -0.487, 0.151)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "Stem" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.011, -0.011, -0.013), (0.011, 0.011, 0.013)]
+            double height = 0.026
+            rel material:binding = </IBCTank/Looks/Galvanized>
+            color3f[] primvars:displayColor = [(0.72, 0.74, 0.76)]
+            double radius = 0.011
+            double3 xformOp:translate = (0, -0.449, 0.197)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cube "Lever" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            rel material:binding = </IBCTank/Looks/HandwheelRed>
+            color3f[] primvars:displayColor = [(0.8, 0.08, 0.06)]
+            double size = 1
+            float3 xformOp:scale = (0.093, 0.018, 0.013)
+            double3 xformOp:translate = (0.034, -0.449, 0.214)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+    }
+}
+
