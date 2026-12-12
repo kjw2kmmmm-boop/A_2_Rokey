@@ -86,3 +86,8 @@ AI로 코드를 작성할 때 따라야 할 규칙은 **[AGENTS.md](AGENTS.md)**
 | ChatGPT 등 웹 채팅 | `AGENTS.md` 내용을 복사해서 첫 메시지에 붙여 넣습니다. |
 
 저장소 **루트 폴더**(`A_2_Rokey/`)를 열고 작업해야 자동으로 읽습니다. 처음에 "이 프로젝트 규칙 요약해줘"라고 물어서 적용됐는지 확인하세요.
+
+
+## 통합 청소 로봇 개발 에셋
+
+[모델 및 센서/SLAM·Nav2 사용법](isaac_sim/assets/ridgeback_m0609/README.md)
