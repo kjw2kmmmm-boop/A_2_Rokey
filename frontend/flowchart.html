@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>프론트엔드 기능별 Flowchart</title>
+  <style>
+    body { margin: 0; padding: 24px 32px 48px; font-family: 'Noto Sans KR', 'Noto Sans CJK KR', system-ui, sans-serif; background: #fff; color: #111827; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .lead { color: #6b7280; margin: 0 0 24px; font-size: 14px; }
+    svg { display: block; width: 100%; max-width: 760px; height: auto; }
+    .save { margin-bottom: 12px; font-size: 13px; padding: 6px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>4. 기능별 flowchart — 프론트엔드 (웹 대시보드)</h1>
+  <p class="lead">frontend/ 코드 기준. 프론트는 표시와 요청만 하고, 안전 판단(정지·밸브·청소)은 ROS 쪽이 한다. [PNG 저장]으로 문서에 넣을 이미지를 받을 수 있다.</p>
+  <button type="button" id="save" class="save">PNG 저장</button>
+  <div id="charts"></div>
+
+<script>
+// 그림 스타일: 시작/끝 = 초록 둥근 박스, 그룹 = 보라 박스, 단계 = 파란 박스(제목+설명), 분기 = 마름모
+const NS = 'http://www.w3.org/2000/svg';
+const FONT = "'Noto Sans KR', 'Noto Sans CJK KR', sans-serif";
+const C = {
+  bg: '#fdf8ea', group: '#d9d4fb', groupLine: '#a99df0', box: '#c3dcfb', boxLine: '#9cc3f5',
+  pill: '#5fbca9', ink: '#111827', sub: '#4b5563', line: '#111827',
+};
+let markerCount = 0;
+
+function add(parent, tag, attrs, text) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text;
+  parent.append(n);
+  return n;
+}
+
+/** 차트 하나. 그룹 → 선 → 박스 순서로 그려 박스가 선을 덮게 한다. */
+function makeChart(title, height, width = 600) {
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('xmlns', NS);
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.setAttribute('width', width);
+  svg.setAttribute('height', height);
+  svg.setAttribute('font-family', FONT);
+  const markerId = `arrow-${++markerCount}`;
+  const defs = add(svg, 'defs', {});
+  const marker = add(defs, 'marker', { id: markerId, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, markerUnits: 'userSpaceOnUse', orient: 'auto' });
+  add(marker, 'path', { d: 'M0,0 L10,5 L0,10 z', fill: C.line });
+  add(svg, 'rect', { x: 0, y: 0, width, height, fill: C.bg });
+  add(svg, 'text', { x: 16, y: 26, 'font-size': 14, 'font-weight': 700, fill: C.ink }, title);
+  const groups = add(svg, 'g', {});
+  const lines = add(svg, 'g', {});
+  const nodes = add(svg, 'g', {});
+
+  const path = (pts, withHead) => add(lines, 'polyline', {
+    points: pts.map((p) => p.join(',')).join(' '), fill: 'none', stroke: C.line, 'stroke-width': 1.5,
+    ...(withHead ? { 'marker-end': `url(#${markerId})` } : {}),
+  });
+
+  return {
+    svg,
+    group(x, y, w, h, label) {
+      add(groups, 'rect', { x, y, width: w, height: h, rx: 10, fill: C.group, stroke: C.groupLine, 'stroke-width': 1.5 });
+      add(groups, 'text', { x: x + 12, y: y + 20, 'font-size': 12, 'font-weight': 600, fill: C.ink }, label);
+    },
+    box(cx, cy, title, sub, w = 190, h = 40) {
+      add(nodes, 'rect', { x: cx - w / 2, y: cy - h / 2, width: w, height: h, rx: 4, fill: C.box, stroke: C.boxLine, 'stroke-width': 1.2 });
+      add(nodes, 'text', { x: cx, y: sub ? cy - 3 : cy + 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: C.ink }, title);
+      if (sub) add(nodes, 'text', { x: cx, y: cy + 12, 'text-anchor': 'middle', 'font-size': 10, fill: C.sub }, sub);
+    },
+    pill(cx, cy, text, w = 150, h = 34) {
+      add(nodes, 'rect', { x: cx - w / 2, y: cy - h / 2, width: w, height: h, rx: h / 2, fill: C.pill });
+      add(nodes, 'text', { x: cx, y: cy + 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: '#fff' }, text);
+    },
+    diamond(cx, cy, text, w = 160, h = 56) {
+      add(nodes, 'polygon', { points: `${cx},${cy - h / 2} ${cx + w / 2},${cy} ${cx},${cy + h / 2} ${cx - w / 2},${cy}`, fill: '#fffdf5', stroke: C.ink, 'stroke-width': 1.2 });
+      add(nodes, 'text', { x: cx, y: cy + 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: C.ink }, text);
+    },
+    arrow(...pts) { path(pts, true); },
+    line(...pts) { path(pts, false); },
+    label(x, y, text, anchor = 'middle') {
+      add(nodes, 'text', { x, y, 'text-anchor': anchor, 'font-size': 11, fill: '#374151' }, text);
+    },
+  };
+}
+
+// ── 프론트엔드 전체 흐름 (하나의 그림) ──────────────────────────────
+function chartOverview() {
+  const f = makeChart('프론트엔드 Flowchart', 810, 760);
+  f.pill(380, 40, '대시보드 접속');
+
+  f.group(150, 80, 460, 220, '연결');
+  f.arrow([380, 57], [380, 105]);
+  f.box(380, 125, 'rosbridge 연결', 'ws://:9090 · ?mock=1이면 가짜 데이터', 230);
+  f.arrow([380, 145], [380, 172]);
+  f.diamond(380, 200, '연결됐나?');
+  f.arrow([300, 200], [260, 200], [260, 245]); f.label(280, 192, '아니오');
+  f.box(260, 265, '끊김 배너 · 버튼 잠금', '3초 후 자동 재연결', 160);
+  f.arrow([180, 265], [165, 265], [165, 125], [265, 125]);
+
+  f.arrow([380, 228], [380, 332]); f.label(388, 262, '예', 'start');
+  f.diamond(380, 360, '무엇이 들어왔나?', 180);
+  f.arrow([290, 360], [105, 360], [105, 440]); f.label(190, 352, '토픽 데이터');
+  f.line([380, 388], [380, 405]);
+  f.arrow([380, 405], [290, 405], [290, 440]); f.label(296, 428, '누출 이벤트', 'start');
+  f.arrow([380, 405], [475, 405], [475, 440]); f.label(481, 428, '제어 버튼', 'start');
+  f.arrow([470, 360], [660, 360], [660, 440]); f.label(570, 352, '이력 조회 버튼');
+
+  f.group(20, 440, 170, 250, '실시간 표시');
+  f.box(105, 495, '메시지 변환', 'ROS → 화면 값', 156);
+  f.arrow([105, 515], [105, 527]);
+  f.box(105, 547, '지도 · 상태 표시', '로봇 · 탱크 · 밸브', 156);
+  f.arrow([105, 567], [105, 579]);
+  f.box(105, 599, '오래된 데이터 검사', '3초 넘으면 회색 표시', 156);
+
+  f.group(205, 440, 170, 250, '누출 알림 (자동)');
+  f.box(290, 495, '경고음 + CCTV', '새 사고일 때만', 156);
+  f.arrow([290, 515], [290, 527]);
+  f.box(290, 547, '팝업 띄우기', '어느 탭에서든 맨 위', 156);
+  f.arrow([290, 567], [290, 579]);
+  f.box(290, 599, '대응 단계 표시', '감지→잠금→청소→재확인', 156);
+  f.arrow([290, 619], [290, 631]);
+  f.box(290, 651, '완료 · 재작업 표시', '재확인 땐 손목 카메라', 156);
+
+  f.group(390, 440, 170, 250, '작업 제어');
+  f.box(475, 495, '확인 창', '비상정지는 확인 없이', 156);
+  f.arrow([475, 515], [475, 527]);
+  f.box(475, 547, '서비스 요청', 'task_manager · 5초 제한', 156);
+  f.arrow([475, 567], [475, 579]);
+  f.box(475, 599, '결과 로그', '성공 초록 · 실패 빨강', 156);
+
+  f.group(575, 440, 170, 250, '이력 조회');
+  f.box(660, 495, '필터 선택', '기간 · 구역 · 이벤트', 156);
+  f.arrow([660, 515], [660, 527]);
+  f.box(660, 547, 'db_node 조회', '5초 제한', 156);
+  f.arrow([660, 567], [660, 579]);
+  f.box(660, 599, '표 표시', '실패하면 이유 표시', 156);
+
+  f.line([105, 619], [105, 720]);
+  f.line([290, 671], [290, 720]);
+  f.line([475, 619], [475, 720]);
+  f.line([660, 619], [660, 720]);
+  f.line([105, 720], [660, 720]);
+  f.arrow([380, 720], [380, 743]);
+  f.pill(380, 760, '다음 입력 대기');
+  f.label(380, 798, '프론트는 표시와 요청만 한다 · 정지 · 밸브 · 청소 판단은 ROS 쪽');
+  return f.svg;
+}
+
+/** SVG → PNG(2배 해상도) 다운로드. 문서에 붙여 넣을 때 사용 */
+function downloadPng(svg, fileName) {
+  const w = Number(svg.getAttribute('width'));
+  const h = Number(svg.getAttribute('height'));
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }));
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w * 2;
+    canvas.height = h * 2;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(2, 2);
+    ctx.drawImage(img, 0, 0, w, h);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); alert('PNG 변환 실패'); };
+  img.src = url;
+}
+
+const root = document.getElementById('charts');
+const svg = chartOverview();
+const btn = document.getElementById('save');
+btn.addEventListener('click', () => downloadPng(svg, 'frontend_flowchart.png'));
+root.append(svg);
+</script>
+</body>
+</html>
