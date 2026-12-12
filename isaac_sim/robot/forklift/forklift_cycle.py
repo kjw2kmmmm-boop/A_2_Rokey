@@ -1,6 +1,11 @@
 """One supervised two-IBC transport test in Isaac Sim."""
 import asyncio
+import json
 import math
+import tempfile
+import time
+import traceback
+from pathlib import Path
 
 import numpy as np
 import omni.timeline
@@ -23,7 +28,9 @@ class CycleForklift(IsaacForklift):
 
 
 class Cycle:
-    def __init__(self):
+    def __init__(self, log_path):
+        self.log_path = Path(log_path)
+        self.phase = "initialization"
         self.driver = CycleForklift()
         self.stage = self.driver.stage
         self.timeline = omni.timeline.get_timeline_interface()
@@ -46,6 +53,25 @@ class Cycle:
         self.driver.set_obstacle(False)
         self.task = None
 
+    def _log(self, event, **details):
+        record = {"time": round(time.time(), 3), "phase": self.phase,
+                  "event": event, "ibc": str(self.tank.GetPath()), **details}
+        with self.log_path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        print(f"[TEST {self.phase}] {event} | {json.dumps(details, ensure_ascii=False)}")
+
+    def _measurements(self):
+        axle, forward, pallet = self._snapshot()
+        return {
+            "axle_xy_m": axle.tolist(),
+            "heading_xy": forward.tolist(),
+            "ibc_xyz_m": pallet.tolist(),
+            "lift_position_m": float(self.art.get_joint_positions()[self.lift[0]]),
+            "lift_velocity_m_s": float(self.art.get_joint_velocities()[self.lift[0]]),
+            "steer_deg": math.degrees(float(self.art.get_joint_positions()[self.driver.swivel[0]])),
+            "wheel_rad_s": float(self.art.get_joint_velocities()[self.driver.drive[0]]),
+        }
+
     def _check(self):
         if not self.timeline.is_playing() or omni.usd.get_context().get_stage() != self.stage:
             raise RuntimeError("시험 씬이 재생 중이어야 합니다.")
@@ -67,11 +93,19 @@ class Cycle:
             if not done.done():
                 done.set_result(result)
 
-        self.driver.follow([Waypoint(float(xy[0]), float(xy[1]), reverse)], finish)
-        if await asyncio.wait_for(done, 110) != "ok":
-            raise RuntimeError("경유점 주행 실패")
+        goal = [float(xy[0]), float(xy[1])]
+        self._log("drive_start", goal_xy_m=goal, reverse=reverse, **self._measurements())
+        self.driver.follow([Waypoint(*goal, reverse)], finish)
+        try:
+            result = await asyncio.wait_for(done, 110)
+        except TimeoutError as exc:
+            raise RuntimeError(f"주행 시간 초과: 목표 {goal}, 후진={reverse}") from exc
+        self._log("drive_result", goal_xy_m=goal, result=result, **self._measurements())
+        if result != "ok":
+            raise RuntimeError(f"경유점 주행 실패: 목표 {goal}, 후진={reverse}")
 
     async def _pivot(self, target_deg):
+        self._log("turn_start", target_deg=target_deg, **self._measurements())
         self.driver.direct_control = True
         self.driver.hold_angle = None
         target = math.radians(target_deg)
@@ -95,6 +129,8 @@ class Cycle:
                 if np.linalg.norm(axle - axle_start) > 0.28:
                     raise RuntimeError("회전 중 전륜 기준점 이동이 0.28 m를 초과했습니다.")
                 if abs(error) < math.radians(3):
+                    self._log("turn_complete", target_deg=target_deg,
+                              error_deg=math.degrees(error), **self._measurements())
                     return
                 self.driver._apply(
                     0.075 if abs(error) > math.radians(15) else 0.035,
@@ -107,16 +143,41 @@ class Cycle:
                 self.driver._apply(0, 0)
             self.driver.direct_control = False
 
-    async def _lift_to(self, target):
-        start = float(self.art.get_joint_positions()[self.lift[0]])
+    async def _lift_to(self, target, action, *, pickup_floor_z=None):
+        index = self.lift[0]
+        start = float(self.art.get_joint_positions()[index])
+        self._log("lift_start", action=action, target_m=target, **self._measurements())
         for z in np.linspace(start, target, 41)[1:]:
             self._check()
             self.art.apply_action(ArticulationAction(
                 joint_positions=np.array([z]), joint_indices=self.lift))
             await asyncio.sleep(0.05)
-        await asyncio.sleep(0.4)
-        if abs(float(self.art.get_joint_positions()[self.lift[0]]) - target) > 0.025:
-            raise RuntimeError("승강 관절이 목표 높이에 도달하지 못했습니다.")
+
+        deadline = asyncio.get_running_loop().time() + 5.0
+        stable = []
+        for sample in range(55):
+            self._check()
+            measured = self._measurements()
+            actual = measured["lift_position_m"]
+            height = measured["ibc_xyz_m"][2]
+            if pickup_floor_z is None:
+                ready = abs(actual - target) <= 0.025
+            else:
+                ready = height - pickup_floor_z >= 0.035
+            stable = (stable + [height])[-3:] if ready else []
+            if sample % 5 == 0:
+                self._log("lift_sample", action=action, target_m=target, **measured)
+            if len(stable) == 3 and max(stable) - min(stable) <= 0.002:
+                self._log("lift_complete", action=action, target_m=target,
+                          joint_error_m=target - actual, **measured)
+                return
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(0.1)
+
+        self._log("lift_failed", action=action, target_m=target,
+                  pickup_floor_z_m=pickup_floor_z, **measured)
+        raise RuntimeError(f"{action} 안정 조건 미충족: 목표 {target:+.4f}, 실제 {actual:+.4f} m")
 
     async def _dock(self, pallet_xy, forward):
         axle, heading, _ = self._snapshot()
@@ -127,13 +188,14 @@ class Cycle:
 
     async def _pickup(self, xy, forward):
         _, _, before = self._snapshot()
-        await self._lift_to(-0.08)
+        await self._lift_to(-0.08, "삽입 전 하강")
         await self._dock(xy, forward)
-        await self._lift_to(0.12)
+        await self._lift_to(0.12, "IBC 인양", pickup_floor_z=float(before[2]))
         _, _, after = self._snapshot()
         if after[2] - before[2] < 0.035:
             raise RuntimeError("IBC가 포크와 함께 올라오지 않았습니다.")
         axle, _, _ = self._snapshot()
+        self._log("pickup_verified", ibc_rise_m=float(after[2] - before[2]), **self._measurements())
         await self._retreat(axle, forward)
         _, _, carried = self._snapshot()
         if carried[2] - before[2] < 0.035 or np.linalg.norm(carried[:2] - after[:2]) < 0.8:
@@ -141,10 +203,11 @@ class Cycle:
 
     async def _drop(self, xy, forward, floor_z):
         await self._dock(xy, forward)
-        await self._lift_to(-0.08)
+        await self._lift_to(-0.08, "IBC 하역")
         axle, _, landed = self._snapshot()
         if abs(landed[2] - floor_z) > 0.035 or np.linalg.norm(landed[:2] - xy) > 0.16:
             raise RuntimeError("하역 후 IBC 높이 또는 중심 위치가 허용 범위를 벗어났습니다.")
+        self._log("landed", floor_z_m=float(floor_z), goal_xy_m=xy.tolist(), **self._measurements())
         await self._retreat(axle, forward)
         _, _, after = self._snapshot()
         if np.linalg.norm(after - landed) > 0.035:
@@ -181,13 +244,14 @@ class Cycle:
             ("S_2", "B", "S_2"),
         )
         positions = {name: self._slot_position(name) for name in self.slots}
-        print("[TEST] 지게차 이송 안정성 검증 — 고정 경로 / 작업 완료 신호 모의")
+        self._log("test_start", log_path=str(self.log_path), mode="고정 경로 / 작업 완료 신호 모의")
         try:
             for step, (tank_id, source, target) in enumerate(plan, 1):
                 self.tank = self.slots[tank_id]
-                print(f"[TEST {step}/4] {tank_id}: {source} → {target}")
+                self.phase = f"{step}/4 {tank_id} {source} → {target}"
+                self._log("stage_start", **self._measurements())
                 if source in ("A", "B"):
-                    print(f"[TEST] {source} 작업 완료 및 배관 분리 모의")
+                    self._log("station_ready_simulated", station=source)
                 if step != 1:
                     await self._go_to_slot(positions[source][:2], self._direction(source))
                 _, _, actual = self._snapshot()
@@ -196,9 +260,18 @@ class Cycle:
                 await self._pickup(actual[:2], self._direction(source))
                 await self._go_to_slot(positions[target][:2], self._direction(target))
                 await self._drop(positions[target][:2], self._direction(target), positions[tank_id][2])
-            print("[TEST 완료] 두 IBC 모두 원래 보관 칸으로 복귀")
+                self._log("stage_complete", **self._measurements())
+            self._log("test_complete", result="두 IBC 원래 보관 칸 복귀")
+        except asyncio.CancelledError:
+            self._log("test_cancelled")
+            raise
         except Exception as exc:
-            print(f"[TEST 중단] {exc}")
+            details = {"error": str(exc), "traceback": traceback.format_exc()}
+            try:
+                details["last_state"] = self._measurements()
+            except Exception as state_error:
+                details["state_error"] = str(state_error)
+            self._log("test_failed", **details)
         finally:
             if self.timeline.is_playing() and omni.usd.get_context().get_stage() == self.stage:
                 self.driver.stop()
@@ -211,6 +284,16 @@ class Cycle:
 
 
 def start():
-    cycle = Cycle()
+    with tempfile.NamedTemporaryFile(prefix="forklift_test_", suffix=".jsonl", delete=False) as log:
+        log_path = log.name
+    print(f"[TEST 로그 파일] {log_path}")
+    try:
+        cycle = Cycle(log_path)
+    except Exception:
+        with open(log_path, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"event": "initialization_failed",
+                                     "traceback": traceback.format_exc()},
+                                    ensure_ascii=False) + "\n")
+        raise
     cycle.task = asyncio.ensure_future(cycle.run())
     return cycle
