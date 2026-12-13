@@ -28,7 +28,10 @@ A_2_Rokey/
 - **frontend / db / isaac_sim은 src 밖**: ROS 패키지가 아니라서 src 밖에 뒀습니다. frontend는 npm으로 빌드하고, isaac_sim은 Isaac 전용 Python으로 실행합니다. src 안에 있으면 colcon이 불필요한 파일까지 탐색해서 빌드가 느려지거나 꼬일 수 있습니다.
   - frontend ↔ ROS: `rosbridge` (WebSocket)
   - isaac_sim ↔ ROS: Isaac Sim ROS 2 Bridge (토픽). `solvent` 노드는 상대가 시뮬레이션인지 실제 로봇인지 몰라도 되게 만듭니다.
-- **common/**: 두 곳 이상에서 쓰는 함수만 넣습니다. 한 곳에서만 쓰면 해당 기능 폴더에 둡니다.
+- **common/**: 두 곳 이상에서 쓰는 함수만 넣습니다. 한 곳에서만 쓰면 해당 기능 폴더에 둡니다. 새 기능을 만들기 전에 먼저 여기서 찾습니다.
+  - ROS 노드: `src/solvent/solvent/common/` — `constants`(토픽·서비스·프레임 이름), `geometry`(yaw↔쿼터니언, 각도 차이, 거리·방향, 속도 제한), `watchdog`(명령·센서 끊김 판정), `ros_msgs`(PoseStamped, JSON String, 파라미터 검증), `node_runner`(안전 종료 main), `state_machine`(상태 머신·재시도 제한), `async_call`(서비스·액션 타임아웃), `payloads`(프론트엔드와 주고받는 JSON 형식)
+  - Isaac 스크립트: `isaac_sim/scripts/isaac_common/` — `usd_utils`(스테이지·prim·재질·도형), `physics_utils`(충돌·강체·고정 관절·관절 목표), `articulation_utils`(관절 찾기·읽기), `grasp`(잡기·놓기), `camera_utils`(카메라 값 → leak_detector.yaml), `ros2_bridge`(카메라·/clock ROS 그래프), `sim_loop`(매 프레임 콜백), `transform_utils`(4x4 자세·쿼터니언), `app`(standalone SimulationApp). Isaac Python 전용이라 ROS 노드에서는 import 하지 않습니다. 오프라인 테스트: `cd isaac_sim/scripts && python3 -m pytest tests -q`
+  - 프론트엔드: `frontend/js/common/` — `dom`, `freshness`(신호 끊김 배지), `geometry`, `format`
 - **DB (종류 미정: SQLite / MySQL 등 검토 중)**: 이력 기록용입니다. 로봇 제어는 ROS 토픽/액션으로 바로 하고, DB에는 `db_node`가 기록만 합니다.
 
 ## 규칙

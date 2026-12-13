@@ -1,0 +1,38 @@
+# 누출 확인: 로봇(AMR)이 누출 근처에 서면 팔을 움직여 손목 RGB-D 카메라(D455 컬러)로 바닥을 내려다보고 다시 확인한다.
+# Isaac 테스트(isaac_sim/scripts/leak_inspect_test.py)가 읽는다. 팔 값(받침·IK 시작 자세·속도)은 amr_control.yaml.
+# 계산: solvent/arm/leak_inspect_plan.py, 영상 판정: solvent/vision/floor_leak_check.py
+leak_inspect:
+  ros__parameters:
+    # (시험용) 정지점: 누출 중심 방향을 보고, 로봇 앞면이 누출 중심에서 standoff_m 앞. 실제 주행은 AMR 담당
+    standoff_m: 0.5
+    body_front_m: 0.466                       # base_link → 로봇 앞면 (amr_control.yaml body_half_m 의 x)
+
+    # 손목 카메라 자세 후보: 누출 중심에서 로봇 쪽으로 view_backs_m, 바닥에서 view_heights_m 높이에서 중심을 본다.
+    # 예상 웅덩이(반경 + coverage_margin_m)가 영상에 다 들어오는 것 → 픽셀당 바닥 크기가 작은 것 순으로 IK 를 풀어
+    # 몸체·바닥에 닿지 않는 첫 자세를 쓴다 (웅덩이가 크면 자동으로 높이 올라간다)
+    view_backs_m: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    view_heights_m: [0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4]
+    view_rolls_deg: [0.0, 180.0, 90.0, -90.0]  # 광학축 둘레 회전 (영상이 돌아갈 뿐, 팔이 닿는 자세를 넓히려고)
+
+    # 손목 카메라 (ridgeback_m0609.usd Camera_OmniVision_OV9782_Color: focal 1.93, aperture 3.896 x 2.453)
+    image_size_px: [640, 403]                 # 쓰는 영상 크기 (aperture 비율과 같게)
+    hfov_deg: 90.5                            # 수평 화각
+    usable_rows_frac: 0.66                    # 영상 위에서부터 RG2 그리퍼가 가리지 않는 행 비율 (렌더로 잰 값 0.677)
+    edge_margin_px: 8.0                       # 웅덩이가 영상 끝에서 이만큼 안쪽에 있어야 '들어옴'
+    coverage_margin_m: 0.05                   # 예상 반경에 더하는 여유 (팔이 움직이는 동안 더 퍼짐)
+    min_coverage: 0.98                        # 이 비율 이상 들어오면 '다 보임'
+    min_camera_distance_m: 0.6                # 카메라 ↔ 누출 중심 최소 거리 (D455 깊이 최소 약 0.5 m)
+
+    settle_sec: 1.0                           # 팔이 멈춘 뒤 영상을 쓰기 전 기다림 (흔들림·렌더 지연)
+
+    # 손목 카메라 판정 (FloorLeakParams 와 같은 이름)
+    detector:
+      dark_value_max: 90                      # HSV 밝기 이하 = 어두운 액체 (바닥 회색은 150 안팎)
+      saturation_min: 256                     # 채도 기준 (256 = 끔. 파랑·청록 바닥선과 헷갈림)
+      exclude_hue_ranges: [15, 35]            # 무시할 색상 구간 [lo, hi, ...] (H 0~180): 노란 바닥선
+      exclude_value_min: 150                  # 위 색상이라도 이보다 밝을 때만 무시
+      floor_height_tol_m: 0.03                # 깊이로 계산한 높이가 바닥에서 이 안인 픽셀만
+      max_depth_m: 6.0
+      min_area_m2: 0.002                      # 이보다 작은 덩어리는 잡음 (폭 5 cm 원 정도)
+      working_width_px: 320                   # 이 폭으로 줄여서 계산
+      merge_gap_m: 0.08                       # 바닥에서 이보다 가까운 덩어리는 한 웅덩이 (노란 표시선이 가르는 경우)

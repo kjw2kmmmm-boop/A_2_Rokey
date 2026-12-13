@@ -1,0 +1,22 @@
+# 팔 동역학 확인 (solvent/arm/arm_dynamics.py DynamicsLimits 와 같은 이름).
+# 기하학 계획(plan_look, plan_valve_close)이 만든 관절 경로를 '힘이 되는지' 따로 확인할 때 쓴다.
+arm_dynamics:
+  ros__parameters:
+    # 관절 한계 (joint_1 .. joint_6)
+    joint_effort_limits_nm: [163.0, 163.0, 96.0, 50.0, 50.0, 50.0]          # ridgeback_m0609.usd drive maxForce
+    joint_velocity_limits_dps: [150.0, 150.0, 180.0, 225.0, 225.0, 225.0]   # 같은 에셋 maxJointVelocity
+    joint_accel_limits_dps2: [100.0, 100.0, 120.0, 150.0, 150.0, 150.0]     # 가정값 (에셋에 없음). 제어기 설정에 맞출 것
+    velocity_scale: 0.5                 # 속도 한계의 이 비율로만 움직인다 (사람·탱크 주변)
+    accel_scale: 0.5
+    max_torque_ratio: 0.8               # 토크 / 한계 가 이 값을 넘으면 그 경로는 쓰지 않는다 (모델 오차 여유)
+
+    # 몸체 균형 (바닥 반력 중심이 발자국 안인지)
+    base_mass_kg: 175.0                 # ridgeback_m0609.usd base_link mass
+    base_com_m: [0.0, 0.0, 0.25]        # 몸체 무게중심 (base_link 기준). 에셋에 값이 없어 가정
+    body_half_m: [0.466, 0.395]         # amr_control.yaml body_half_m 과 같게
+    floor_z_m: -0.026                   # base_link 기준 바닥 높이
+    min_support_margin_m: 0.05
+
+    # 손에 든 것 (청소 도구 등): link_6 프레임 기준 점 질량. 0 이면 그리퍼·카메라만
+    payload_mass_kg: 0.0
+    payload_com_m: [0.0, 0.0, 0.19]     # link_6 원점 → 무게중심 (기본: 손가락 사이)

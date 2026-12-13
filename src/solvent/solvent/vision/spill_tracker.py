@@ -37,6 +37,10 @@ def _finite(value: object) -> bool:
     return not isinstance(value, bool) and isinstance(value, (int, float)) and isfinite(value)
 
 
+# 열린 사건에 이미 반영된 event_id가 다시 왔을 때의 reason. 코어가 재감지와 구분하는 데 쓴다.
+DUPLICATE_EVENT = '중복 event_id'
+
+
 @dataclass(frozen=True)
 class Box:
     """프레임 기준 축 정렬 사각형. 좌표는 m이다."""
@@ -149,13 +153,20 @@ class SpillTracker:
     def __init__(
         self, run_id: str, frame_id: str, region_max_age_sec: float,
         clearance_m: float = MIN_CLEARANCE_M, future_tolerance_sec: float = 0.5,
+        closed_event_memory_sec: Optional[float] = None,
     ) -> None:
         """
         추적 조건을 받는다.
 
         실행 ID, 영역 프레임, 영역 유효기간(s), 차체 여유(m, 0.1 이상),
         카메라 시계 차이를 감안해 허용하는 미래 시각 여유(s)다.
+        closed_event_memory_sec는 닫힌 사건의 event_id를 재발행으로 보고 무시하는 시간(s)이다.
+        None이면 실행이 끝날 때까지 기억한다.
         """
+        if closed_event_memory_sec is not None and (
+                not _finite(closed_event_memory_sec) or closed_event_memory_sec <= 0):
+            raise ValueError('닫힌 사건 event_id 기억 시간은 양의 유한값이어야 합니다.')
+        self._closed_event_memory_sec = closed_event_memory_sec
         if not _finite(region_max_age_sec) or region_max_age_sec <= 0:
             raise ValueError('영역 유효기간은 양의 유한값이어야 합니다.')
         if not _finite(clearance_m) or clearance_m < MIN_CLEARANCE_M:
@@ -191,6 +202,11 @@ class SpillTracker:
         incident = self._open(incident_id)
         return incident is not None and incident.clean_confirmed
 
+    def inspection_regions(self, incident_id: str) -> tuple[Box, ...]:
+        """열린 사건의 현재 오염 영역을 여유 거리 없이 반환한다."""
+        incident = self._open(incident_id)
+        return () if incident is None else incident.regions
+
     def record_sim_truth(self, truth: SimSpillTruth) -> None:
         """평가용 시뮬레이터 참값을 기록한다. 사건·영역 판단에는 쓰지 않는다."""
         self.sim_truth = truth
@@ -209,7 +225,8 @@ class SpillTracker:
         """
         CCTV 감지를 사건에 반영한다.
 
-        같은 카메라의 같은 event_id(열린 사건 기준)는 중복이다. 열린 사건 영역(여유 포함)과
+        같은 카메라의 같은 event_id는 중복이다(열린 사건이면 accepted=True, 닫힌 사건의 같은
+        자리면 거절). 열린 사건 영역(여유 포함)과
         겹치면 그 사건에 영역을 누적한다. 겹치지 않으면 새 사건이며, 활성 사건이 있으면
         추가 유출로 보고된다(감독기가 HOLD로 처리한다).
         """
@@ -222,7 +239,17 @@ class SpillTracker:
         open_incidents = [self._incidents[i] for i in self.open_incidents]
         for incident in open_incidents:
             if key in incident.event_keys:
-                return DetectionResult(True, incident.incident_id, False, '중복 event_id')
+                return DetectionResult(True, incident.incident_id, False, DUPLICATE_EVENT)
+        for incident in self._incidents.values():
+            # 닫힌 사건의 event_id가 같은 자리에서 다시 오면(CV 재발행, rosbridge 재연결) 새 유출로
+            # 보지 않는다. 다른 자리면 카메라가 ID를 다시 쓴 새 유출일 수 있어 아래에서 받는다.
+            if (incident.closed_stamp_sec is not None and key in incident.event_keys
+                    and self._overlaps(incident.footprint, detection.regions)
+                    and (self._closed_event_memory_sec is None
+                         or detection.stamp_sec - incident.closed_stamp_sec
+                         <= self._closed_event_memory_sec)):
+                return DetectionResult(False, None, False,
+                                       f'[incident={incident.incident_id}] 종료된 사건의 중복 event_id')
         for incident in open_incidents:
             if self._overlaps(incident.footprint + incident.regions, detection.regions):
                 incident.event_keys.add(key)
@@ -313,14 +340,16 @@ class SpillTracker:
         incident.region_stamp_sec = stamp_sec
         return True
 
-    def close_incident(self, incident_id: str) -> bool:
+    def close_incident(self, incident_id: str, operator_confirmed: bool = False) -> bool:
         """
         CV CLEAN이 확인된 열린 사건을 닫는다.
 
+        operator_confirmed=True는 운영자가 현장을 직접 확인하고 닫는 경우로, CV CLEAN 없이
+        닫는다(비상정지 뒤 정상 복구 경로가 끊겼을 때만 쓴다).
         활성 사건을 닫으면 남은 열린 사건 중 가장 먼저 열린 사건을 활성으로 올린다.
         """
         incident = self._open(incident_id)
-        if incident is None or not incident.clean_confirmed:
+        if incident is None or not (incident.clean_confirmed or operator_confirmed is True):
             return False
         incident.closed_stamp_sec = incident.region_stamp_sec
         if incident_id == self._active_id:

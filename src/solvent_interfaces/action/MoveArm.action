@@ -1,0 +1,15 @@
+# 팔을 정해진 자세로 옮기고 그 자세를 유지한다 (마스터 로봇 arm_control 이 받고, task_manager 가 보낸다)
+# 로봇(AMR)은 움직이지 않는다. 멈춘 뒤에 보낸다. 그리퍼는 건드리지 않는다
+uint8 POSE_LOOK_DOWN=1    # 누출 확인 자세: 손목 카메라로 regions 를 내려다본다
+uint8 POSE_HOME=2         # 접기: 이동할 때 자세. 로봇을 다시 움직이기 전에 보낸다
+uint8 pose
+
+string incident_id        # 누출 사건 ID (로그용)
+std_msgs/Header header    # frame_id: regions 의 좌표 기준. 비우면 map (map 만 지원)
+SpillRegion[] regions     # POSE_LOOK_DOWN 일 때 볼 누출 구역 (m). 하나 이상 필요
+---
+bool success              # 자세에 도착해 멈췄으면 true
+string message            # 실패 이유([UNREACHABLE], [ROBOT_ERROR], [TIMEOUT] 등) 또는 결과 설명
+float64 coverage          # POSE_LOOK_DOWN: regions 가 화면에 들어올 예상 비율 0~1. 작으면 로봇을 옮겨야 한다
+---
+string stage              # PLANNING, MOVING, SETTLING
