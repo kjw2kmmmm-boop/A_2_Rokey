@@ -1,0 +1,8 @@
+# 누출 앞 이동 액션 (spill_approach_node). spill_navigation.yaml 위에 덮어쓴다 (launch 가 합친다)
+/**/spill_navigation_node:
+  ros__parameters:
+    execute: true                  # 매니저가 부를 때 실제로 움직인다 (원본 기본값은 false = 미리보기)
+    body_half_m: [0.466, 0.395]    # 차체 반 길이, 반 폭. amr_control.yaml 의 body_half_m 과 같다
+    work_distance_m: 0.80          # 나중에 다가갈 청소 거리. leak_response.yaml 의 청소 거리와 같다
+    adjust_gap_m: 0.05             # 청소 거리로 다가갈 때 차체와 누출 사이 최소 간격
+    adjust_max_distance_m: 0.50    # 한 번에 앞뒤로 움직여 맞추는 최대 거리

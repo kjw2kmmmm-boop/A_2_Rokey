@@ -2,7 +2,7 @@
 # CCTV 토픽은 Isaac 씬이 실제로 발행하는 이름(/cctv/nw|ne|sw|se/image_raw)에 맞췄다.
 leak_detector:
   ros__parameters:
-    # 지금 씬에는 로봇이 없어서 CCTV 4대만 본다. 로봇이 들어오면 'arm', 'lift_cam' 을 다시 넣는다
+    # CCTV 4대만 본다. 손목 카메라는 wrist_inspector 가 요청받을 때 본다
     camera_ids: ['cctv1', 'cctv2', 'cctv3', 'cctv4']
     process_rate_hz: 2.0          # 카메라마다 1초에 몇 장 분석할지
     stale_sec: 3.0                # 이 시간 넘게 영상이 안 오면 '감시 불가' 로그
@@ -66,13 +66,16 @@ leak_detector:
 
     # 로봇 가리기: 로봇 위치를 화면에 투영해서 그 자리는 보지 않는다 (CCTV 처럼 위치·화각을 아는 카메라만)
     # 지게차가 탱크 옆에 서서 싣고 내릴 때 누출로 잡히지 않게 한다. ⚠ 토픽 이름은 임시
+    # 끄면 움직이는 로봇팔이 새 누출로 확정돼 매니저가 대응을 멈춘다 (2026-12-13 Isaac 에서 확인)
     robot_mask:
-      enabled: false              # 지금 씬에는 로봇이 없다. 로봇이 들어오면 true
-      robot_ids: ['master', 'lift']
+      enabled: true
+      robot_ids: ['master']       # 지게차가 씬에 들어오고 /lift/robot_pose 가 나오면 'lift' 를 넣는다
+      startup_wait_sec: 30.0      # 첫 위치를 이만큼까지 기다린 뒤 기준 화면을 만든다 (로봇이 기준 화면에 들어가면
+                                  # 떠난 자리가 누출로 보인다). 넘으면 경고하고 그냥 감시를 시작한다
       stale_sec: 1.0              # 위치가 이 시간 넘게 안 오면 그 로봇은 가리지 않는다 (누출을 놓치지 않는 쪽)
       master:
         topic: '/master/robot_pose'
-        radius_m: 0.6
+        radius_m: 1.2             # 청소할 때 팔·도구 끝이 로봇 중심에서 약 1.15 m. 이 안의 누출은 CCTV 로 못 본다
         height_m: 1.8             # AMR + 팔
       lift:
         topic: '/lift/robot_pose'

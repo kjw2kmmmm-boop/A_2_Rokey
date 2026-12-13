@@ -41,6 +41,7 @@ frontend/
         ├── sitemap.js    # 현장 2D 지도 (로봇 위치·방향·이동 경로, 저장 칸 탱크 상태, 누출 위치)
         ├── camview.js    # 카메라: 6대(CCTV 4 + 로봇 2) 중 고른 것을 크게 + 작은 2D 지도 + 카메라 정보
         ├── control.js    # 작업 제어: 시작/정지(확인 창), 비상정지(바로 실행), 결과 기록
+        ├── leaktest.js   # 작업 제어 탭의 작업 관리자 상태·복구 버튼 + 누출 시험(탱크 앞에 누출 만들기)
         ├── history.js    # 이력: 필터 → db_node 서비스 → 표
         ├── leak.js       # 누출 알림: 오른쪽 고정 패널, 경고음, 해당 칸 CCTV, 대응 단계
         └── cameras.js    # 카메라 영상 타일 (공용)
@@ -73,9 +74,12 @@ frontend/
 | `/master/robot_pose`, `/lift/robot_pose` | `geometry_msgs/msg/PoseStamped` | map 프레임 위치 (namespace 임시) |
 | `/master/robot_state`, `/lift/robot_state` | `std_msgs/msg/String` (JSON) | `{"state","task","battery"}` |
 | `/tank_status` | `std_msgs/msg/String` (JSON) | `{"tanks":[{"id","state","fill","valve","zone"}]}` zone = 저장 칸 id (N1~S5) |
-| `/leak_event` | `std_msgs/msg/String` (JSON) | `{"event_id","zone","x","y","source","stage"}` stage: detected → valve_closed → cleaning → rechecking → done / rework |
+| `/leak_event` | `std_msgs/msg/String` (JSON) | `{"event_id","zone","x","y","source","stage"}` stage: detected → valve_closed → approaching → checking → adjusting → cleaning → rechecking → done / rework / failed. `camera_id`, `message`는 선택 |
+| `/task_manager/safety_status` | `solvent_interfaces/msg/SafetyStatus` | 매니저 모드, 누출 대응 단계, 이유 |
+| `/leak_scenario/state` | `std_msgs/msg/String` (JSON) | 누출 시험에서 고를 탱크, 크기 범위, 지금 누출 |
+| `/leak_scenario/inject`, `/leak_scenario/clear` | `solvent_interfaces/srv/InjectLeak`, `std_srvs/srv/Trigger` | 누출 발생, 치우기 (시험용) |
 | `/task_manager/start`, `/stop`, `/emergency_stop` | `std_srvs/srv/Trigger` | 응답 `{success, message}` |
 | `/db/get_history` | `solvent_interfaces/srv/GetHistory` (미정의) | 요청 `{from,to,zone,type}`, 응답 `{records:[{time,zone,type,result}]}` |
-| CCTV 1~4, 지게차 전방 카메라 | `sensor_msgs/msg/Image` | `/cctv_N/image_raw`, `/lift/camera/image_raw` |
+| CCTV 1~4, 지게차 전방 카메라 | `sensor_msgs/msg/Image` | `/cctv/nw\|ne\|sw\|se/image_raw`, `/lift/camera/image_raw` |
 
 CCTV 위치(`config.js`의 `cameras[].pos`, 지금은 네 모서리), CCTV가 비추는 저장 칸(`cameras[].zones`)과 저장 칸 이름(N1~N5, S1~S5)도 가정값입니다. Isaac Sim 카메라 배치에 맞춰 바꿔 주세요.

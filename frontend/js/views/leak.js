@@ -15,7 +15,7 @@ export function createLeakAlert(root, config, { mock, onLeakChange, cameraForZon
   root.append(panel);
   root.classList.add('hidden');
 
-  let current = null; // { eventId, zone, camId }
+  let current = null; // { eventId, zone, camId, seen }  seen = 실제로 거친 단계
 
   // 브라우저는 사용자가 한 번 클릭하기 전에는 소리를 막는다. 첫 클릭 때 오디오를 미리 열어 둔다.
   let audio = null;
@@ -56,29 +56,40 @@ export function createLeakAlert(root, config, { mock, onLeakChange, cameraForZon
   }
 
   return {
+    /** 지도·카메라의 누출 표시를 지운다 (팝업은 사용자가 닫는다) */
+    clear() {
+      onLeakChange(null);
+    },
     update(leak) {
       const isNew = !current || current.eventId !== leak.eventId;
       if (isNew) {
-        current = { eventId: leak.eventId, zone: leak.zone, camId: cameraForZone(leak.zone) };
+        current = { eventId: leak.eventId, zone: leak.zone, camId: leak.cameraId ?? cameraForZone(leak.zone), seen: new Set() };
         beep();
         showCamera(current.camId);
       }
-      // 재확인 단계부터는 로봇 손목 카메라로 전환
-      if (leak.stage === 'rechecking' && current.camId !== 'arm') {
+      // 로봇이 직접 보는 단계부터는 손목 카메라로 전환
+      if (['checking', 'rechecking'].includes(leak.stage) && current.camId !== 'arm') {
         current.camId = 'arm';
         showCamera('arm');
       }
       root.classList.remove('hidden');
-      title.textContent = `⚠ 누출 감지 — ${leak.zone} 구역 (${leak.source})`;
+      // 비전은 구역을 저장 칸이 아니라 floor(바닥)로 보내므로 위치를 함께 적는다
+      const where = leak.zone === 'floor' ? '바닥' : `${leak.zone} 구역`;
+      const at = leak.x === null || leak.y === null ? '' : ` x ${leak.x.toFixed(1)}, y ${leak.y.toFixed(1)} m`;
+      title.textContent = `⚠ 누출 감지 — ${where}${at} (${leak.source})`;
+      current.seen.add(leak.stage);
 
       const idx = LEAK_STAGES.findIndex((s) => s.id === leak.stage);
       stepper.replaceChildren(
-        ...LEAK_STAGES.map((s, i) => el('li', i < idx ? 'done' : i === idx ? 'now' : null, s.label)),
+        // 건너뛴 단계(예: 밸브를 잠그지 않음)는 끝난 것으로 칠하지 않는다
+        ...LEAK_STAGES.map((s, i) => el('li', i === idx ? (s.id === 'done' ? 'done' : 'now') : current.seen.has(s.id) ? 'done' : null, s.label)),
       );
       if (leak.stage === 'done') result.textContent = '대응 완료 — 이력에 기록됩니다.';
       else if (leak.stage === 'rework') result.textContent = '재작업 필요 — 로봇이 청소를 다시 진행합니다.';
+      else if (leak.stage === 'failed') result.textContent = '대응 실패 — 로봇을 멈췄습니다. 현장을 확인하세요.';
       else result.textContent = '로봇이 대응 중입니다.';
-      result.className = `leak-result ${leak.stage === 'done' ? 'ok' : leak.stage === 'rework' ? 'fail' : ''}`;
+      if (leak.message) result.textContent = leak.stage === 'failed' ? `대응 실패 — ${leak.message}` : leak.message;
+      result.className = `leak-result ${leak.stage === 'done' ? 'ok' : ['rework', 'failed'].includes(leak.stage) ? 'fail' : ''}`;
 
       onLeakChange(leak.stage === 'done' ? null : leak);
     },

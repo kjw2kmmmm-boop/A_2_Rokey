@@ -4,7 +4,9 @@ import { createMockFeed } from '../mockcam.js';
 
 /** query 를 주면 화질 옵션을 바꾼다 (썸네일은 config.thumbQuery) */
 export function streamUrl(config, cam, query = config.videoQuery) {
-  return `${config.videoServerUrl}/stream?topic=${encodeURIComponent(cam.topic)}&${query}`;
+  // web_video_server 는 %2F 를 / 로 되돌리지 않아 토픽을 못 찾는다
+  const topic = encodeURIComponent(cam.topic).replaceAll('%2F', '/');
+  return `${config.videoServerUrl}/stream?topic=${topic}&${query}`;
 }
 
 /** 영상 타일 하나. 신호가 없으면 '신호 없음'을 보여주고 5초마다 다시 시도한다. */

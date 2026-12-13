@@ -5,6 +5,7 @@ import { MockRosClient, createMockControls } from './mock.js';
 import * as A from './adapters.js';
 import { createSiteView } from './views/site.js';
 import { createControlView } from './views/control.js';
+import { createLeakTestView } from './views/leaktest.js';
 import { createHistoryView } from './views/history.js';
 import { createLeakAlert } from './views/leak.js';
 import { createCameraView } from './views/camview.js';
@@ -47,6 +48,7 @@ const site = createSiteView($('site'), CONFIG, {
   },
 });
 const control = createControlView($('control'), CONFIG, client, { onResult: (r) => toast(r.text, r.ok) });
+const leakTest = createLeakTestView(control.extra, CONFIG, { run: control.run });
 createHistoryView($('history'), CONFIG, client);
 const leak = createLeakAlert($('leak-alert'), CONFIG, {
   mock,
@@ -74,6 +76,7 @@ function setConnected(connected, text) {
   $('conn-banner').textContent = `${text} — 명령 버튼이 잠겨 있습니다`;
   $('conn-banner').classList.toggle('hidden', connected);
   control.setEnabled(connected);
+  leakTest.setEnabled(connected);
   estop.disabled = !connected;
 }
 $('mock-badge').classList.toggle('hidden', !mock);
@@ -107,6 +110,13 @@ on(CONFIG.topics.tankStatus, A.toTanks, (t) => {
   cameras.setTanks(t);
 });
 on(CONFIG.topics.leakEvent, A.toLeakEvent, (l) => leak.update(l));
+let safetyMode = 0;
+on(CONFIG.topics.safetyStatus, A.toSafetyStatus, (s) => {
+  leakTest.setSafety(s);
+  if (safetyMode !== 0 && s.mode === 0) leak.clear(); // 대응 실패로 남은 누출 표시는 정상으로 돌아오면 지운다
+  safetyMode = s.mode;
+});
+on(CONFIG.topics.leakScenario, A.toLeakScenario, (s) => leakTest.setScenario(s));
 
 showTab(location.hash.slice(1) || 'site');
 client.connect();

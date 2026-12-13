@@ -49,13 +49,16 @@ export function toTanks(msg) {
 export const LEAK_STAGES = [
   { id: 'detected', label: '누출 감지' },
   { id: 'valve_closed', label: '밸브 잠금' },
+  { id: 'approaching', label: '이동' },
+  { id: 'checking', label: '확인' },
+  { id: 'adjusting', label: '거리 조정' },
   { id: 'cleaning', label: '청소' },
   { id: 'rechecking', label: '재확인' },
   { id: 'done', label: '완료' },
 ];
 
 /** 예시 형식: {"event_id":12,"zone":"C","x":24.1,"y":13.5,"source":"cctv","stage":"cleaning"}
- *  stage: detected | valve_closed | cleaning | rechecking | done | rework */
+ *  stage: LEAK_STAGES 의 id | rework(다시 청소) | failed(대응 실패, 로봇 정지). camera_id·message 는 없을 수 있다 */
 export function toLeakEvent(msg) {
   const d = parseJsonString(msg);
   if (!d || d.zone === undefined) return null;
@@ -66,6 +69,40 @@ export function toLeakEvent(msg) {
     y: Number.isFinite(d.y) ? d.y : null,
     source: String(d.source ?? '-'),
     stage: String(d.stage ?? 'detected'),
+    cameraId: d.camera_id ?? null,
+    message: String(d.message ?? ''),
+  };
+}
+
+/** SafetyStatus.msg 의 MODE_* 순서와 같다 */
+const SAFETY_MODE_LABELS = ['정상', '누출 대응 중', '복구 승인 대기', '정지 (HOLD)', '비상정지'];
+const LEAK_PHASE_LABELS = {
+  ISOLATING: '공급 차단', INSPECT_SOURCE: '누출원 확인', AWAIT_TOOL: '청소 준비', CLEANING: '청소', DONE: '청소 끝',
+};
+
+/** solvent_interfaces/SafetyStatus → 화면용 상태 */
+export function toSafetyStatus(msg) {
+  return {
+    mode: msg.mode,
+    modeLabel: SAFETY_MODE_LABELS[msg.mode] ?? `알 수 없음 (${msg.mode})`,
+    runState: String(msg.run_state || '-'),
+    phaseLabel: LEAK_PHASE_LABELS[msg.leak_phase] ?? (msg.leak_phase || '-'),
+    reason: String(msg.reason ?? ''),
+    blocker: String(msg.recovery_blocker ?? ''),
+  };
+}
+
+/** 누출 시험 상태: {"connected":true,"tanks":[{"id","name","x","y"}],"diameter":{"min","default","max"},
+ *  "active":{"tank_id","leaking","x","y","diameter_m"}|null} (길이 단위 m) */
+export function toLeakScenario(msg) {
+  const d = parseJsonString(msg);
+  if (!d || !Array.isArray(d.tanks) || !d.diameter) return null;
+  const a = d.active;
+  return {
+    connected: !!d.connected,
+    tanks: d.tanks.map((t) => ({ id: String(t.id), name: String(t.name ?? t.id) })),
+    diameter: d.diameter,
+    active: a ? { tankId: String(a.tank_id ?? '-'), leaking: !!a.leaking, diameterM: Number.isFinite(a.diameter_m) ? a.diameter_m : null } : null,
   };
 }
 

@@ -47,3 +47,18 @@ MOVE_ARM_ACTION = '/arm_control/move_arm'
 SPILL_DETECTION_TOPIC = '/leak_detector/spill'
 # 손목 카메라 누출 확인 (solvent_interfaces/srv/VerifyArea). wrist_inspector 가 제공한다
 VERIFY_AREA_SERVICE = '/vision/verify_area'
+
+# 누출 대응 (leak_response_node 가 부른다)
+# solvent_interfaces/action/NavigateToSpill: 누출 앞 접근·거리 조정. spill_approach_node 가 받는다
+NAVIGATE_TO_SPILL_ACTION = '/spill_approach/navigate'
+# solvent_interfaces/action/CleanArea: 바닥 닦기. arm_control_node 가 받는다
+CLEAN_AREA_ACTION = '/arm_control/clean_area'
+
+# 시험용 누출 만들기 (leak_scenario_node). 프론트엔드가 부른다
+LEAK_INJECT_SERVICE = '/leak_scenario/inject'         # solvent_interfaces/srv/InjectLeak
+LEAK_CLEAR_SERVICE = '/leak_scenario/clear'           # std_srvs/Trigger
+LEAK_SCENARIO_STATE_TOPIC = '/leak_scenario/state'    # std_msgs/String (JSON): 고를 수 있는 탱크, 지금 누출
+# leak_scenario_node ↔ Isaac isaac_sim/scripts/leak_scenario.py (std_msgs/String, JSON).
+# Isaac 의 Python 은 solvent_interfaces 를 못 읽어서 표준 메시지를 쓴다
+SIM_LEAK_COMMAND_TOPIC = '/sim/leak_command'
+SIM_LEAK_STATE_TOPIC = '/sim/leak_state'

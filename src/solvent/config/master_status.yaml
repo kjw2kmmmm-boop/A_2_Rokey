@@ -1,0 +1,9 @@
+# 마스터 로봇 상태 알림 (master_status_node)
+master_status:
+  ros__parameters:
+    moving_linear_mps: 0.025       # 이보다 빠르면 '움직이는 중' (spill_navigation.yaml 정지 기준과 같다)
+    moving_angular_rad_s: 0.04
+    moving_joint_rad_s: 0.03       # 팔 관절. 멈춰 있을 때 떨림보다 크게
+    joint_window_sec: 0.3          # 관절 위치를 비교하는 시간 간격
+    sensor_timeout_sec: 1.0        # odom·관절값이 이만큼 안 오면 모르는 것으로 본다
+    publish_period_sec: 0.2        # 매니저는 2초 넘게 안 오면 정지한다

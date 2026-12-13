@@ -1,0 +1,13 @@
+# 바닥 닦기 (arm_control_node 의 /arm_control/clean_area). 도구 치수는 clean_floor_demo.py 의 흡입기 기준
+clean_area:
+  ros__parameters:
+    tool_length_m: 0.40          # 잡는 점 → 헤드 밑면
+    head_length_m: 0.24          # 헤드 폭 (로봇 앞뒤 방향)
+    head_width_m: 0.07           # 헤드 두께 (옆으로 훑는 방향)
+    nozzle_gap_m: 0.01           # 청소 중 헤드 밑면과 바닥 사이
+    sweep_step_m: 0.12           # 줄 간격 (헤드 폭의 절반이면 겹쳐 지나간다)
+    area_margin_m: 0.03          # 누출 범위에서 더 닦는 여유
+    hover_m: 0.10                # 시작·끝에서 헤드를 띄우는 높이
+    body_gap_m: 0.02             # 헤드 뒤끝과 차체 앞면 사이 최소 간격
+    clean_speed_mps: 0.10        # 닦을 때 헤드 평균 속도
+    waypoint_step_m: 0.04        # 경유점 간격

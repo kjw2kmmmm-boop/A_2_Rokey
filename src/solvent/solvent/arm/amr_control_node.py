@@ -341,9 +341,13 @@ class AmrControlNode(Node):
         pose[:3, 3] = (t.x, t.y, t.z)
         return pose
 
-    def _follow(self, goal_handle, path: list) -> None:
-        """관절 경유점을 시간표대로 보내고, 끝에서 실제 자세가 따라왔는지 확인한다."""
-        stage = StagePath(path, self.max_joint_speed_rad_s)
+    def _follow(self, goal_handle, path: list, max_speed_rad_s: Optional[float] = None) -> None:
+        """
+        관절 경유점을 시간표대로 보내고, 끝에서 실제 자세가 따라왔는지 확인한다.
+
+        max_speed_rad_s: 이 구간만 더 천천히 (None 이면 max_joint_speed_rad_s)
+        """
+        stage = StagePath(path, max_speed_rad_s or self.max_joint_speed_rad_s)
         period = 1.0 / self.command_rate_hz
         start_sim = self._sim_now()
         wall_limit = (time.monotonic() + stage.duration_sec * self.motion_timeout_factor

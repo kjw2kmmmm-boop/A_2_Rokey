@@ -38,10 +38,10 @@ export const CONFIG = {
   // 카메라 6대 = CCTV 4대 + 로봇 카메라 2대.
   // zones: 그 CCTV가 비추는 저장 칸 (누출 시 자동으로 띄움). pos: 지도에 그릴 CCTV 위치 (m). 배치·토픽은 가정값
   cameras: [
-    { id: 'cctv1', name: 'CCTV 1 · 북서', kind: 'cctv', zones: ['N1', 'N2', 'N3'], pos: { x: 0.35, y: 6.65 }, topic: '/cctv_1/image_raw' },
-    { id: 'cctv2', name: 'CCTV 2 · 북동', kind: 'cctv', zones: ['N4', 'N5'], pos: { x: 11.65, y: 6.65 }, topic: '/cctv_2/image_raw' },
-    { id: 'cctv3', name: 'CCTV 3 · 남서', kind: 'cctv', zones: ['S1', 'S2', 'S3'], pos: { x: 0.35, y: 0.35 }, topic: '/cctv_3/image_raw' },
-    { id: 'cctv4', name: 'CCTV 4 · 남동', kind: 'cctv', zones: ['S4', 'S5'], pos: { x: 11.65, y: 0.35 }, topic: '/cctv_4/image_raw' },
+    { id: 'cctv1', name: 'CCTV 1 · 북서', kind: 'cctv', zones: ['N1', 'N2', 'N3'], pos: { x: 0.35, y: 6.65 }, topic: '/cctv/nw/image_raw' },
+    { id: 'cctv2', name: 'CCTV 2 · 북동', kind: 'cctv', zones: ['N4', 'N5'], pos: { x: 11.65, y: 6.65 }, topic: '/cctv/ne/image_raw' },
+    { id: 'cctv3', name: 'CCTV 3 · 남서', kind: 'cctv', zones: ['S1', 'S2', 'S3'], pos: { x: 0.35, y: 0.35 }, topic: '/cctv/sw/image_raw' },
+    { id: 'cctv4', name: 'CCTV 4 · 남동', kind: 'cctv', zones: ['S4', 'S5'], pos: { x: 11.65, y: 0.35 }, topic: '/cctv/se/image_raw' },
     // 'arm' id 는 누출 재확인 단계에서 손목 카메라로 바꿀 때 쓴다 (leak.js)
     { id: 'arm', name: 'AMR 손목 카메라', kind: 'robot', robot: 'master', zones: [], topic: '/rgb' },
     { id: 'lift_cam', name: '지게차 전방 카메라', kind: 'robot', robot: 'lift', zones: [], topic: '/lift/camera/image_raw' },
@@ -52,6 +52,8 @@ export const CONFIG = {
   topics: {
     tankStatus: { name: '/tank_status', type: 'std_msgs/msg/String' },
     leakEvent: { name: '/leak_event', type: 'std_msgs/msg/String' },
+    safetyStatus: { name: '/task_manager/safety_status', type: 'solvent_interfaces/msg/SafetyStatus' },
+    leakScenario: { name: '/leak_scenario/state', type: 'std_msgs/msg/String' }, // 누출 시험: 고를 수 있는 탱크, 지금 누출
   },
 
   // 호출 서비스. Trigger 응답은 { success, message }.
@@ -59,6 +61,13 @@ export const CONFIG = {
     startTask: { name: '/task_manager/start', type: 'std_srvs/srv/Trigger' },
     stopTask: { name: '/task_manager/stop', type: 'std_srvs/srv/Trigger' },
     emergencyStop: { name: '/task_manager/emergency_stop', type: 'std_srvs/srv/Trigger' },
+    approveRecovery: { name: '/task_manager/approve_recovery', type: 'std_srvs/srv/Trigger' },
+    closeIncident: { name: '/task_manager/close_incident', type: 'std_srvs/srv/Trigger' },
+    releaseEstop: { name: '/task_manager/release_estop', type: 'std_srvs/srv/Trigger' },
+    resume: { name: '/task_manager/resume', type: 'std_srvs/srv/Trigger' },
+    reset: { name: '/task_manager/reset', type: 'std_srvs/srv/Trigger' },
+    injectLeak: { name: '/leak_scenario/inject', type: 'solvent_interfaces/srv/InjectLeak' },
+    clearLeak: { name: '/leak_scenario/clear', type: 'std_srvs/srv/Trigger' },
     history: { name: '/db/get_history', type: 'solvent_interfaces/srv/GetHistory' },
   },
 };

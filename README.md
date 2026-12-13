@@ -70,6 +70,18 @@ source install/setup.bash
 `requirements.txt`는 pip로만 설치할 수 있는 라이브러리 목록입니다. 아직 비어 있습니다.
 Ubuntu 24.04는 그냥 `pip install`을 막아 두었기 때문에, 목록이 생기면 설치 방법을 팀에서 정해 여기에 적습니다.
 
+## 누출 대응 실행
+
+```bash
+ros2 launch solvent leak_response.launch.py                # 가짜 로봇: Isaac 없이 흐름·화면 시험
+ros2 launch solvent leak_response.launch.py robot:=real    # Isaac 로봇: Nav2 와 isaac_sim/scripts/leak_scenario.py 를 먼저 켠다
+ros2 launch rosbridge_server rosbridge_websocket_launch.xml
+
+ros2 launch solvent leak_response_isaac.launch.py          # Isaac 로봇 + Nav2·RViz·rosbridge·카메라 영상·화면까지 한 번에
+```
+
+화면(`frontend/README.md`)의 **작업 제어 → 작업 시작 → 누출 시험**에서 탱크를 골라 누출을 만듭니다. 흐름 설명은 `launch/leak_response.launch.py`와 `task_manager/leak_response_node.py` 맨 위에 있습니다.
+
 ---
 
 ## AI 작업 규칙
