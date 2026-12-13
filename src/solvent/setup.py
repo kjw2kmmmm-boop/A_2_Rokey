@@ -34,6 +34,8 @@ setup(
             'ridgeback_drive = solvent.nav.ridgeback_drive_node:main',
             'ridgeback_patrol = solvent.nav.patrol_manager:main',
             'ridgeback_scan_adapter = solvent.nav.scan_adapter_node:main',
+            'task_manager = solvent.task_manager.task_manager_node:main',
+            'mock_world = solvent.facility.mock_world_node:main',
         ],
     },
 )

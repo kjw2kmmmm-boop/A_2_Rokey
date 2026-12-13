@@ -1,0 +1,13 @@
+# 밸브 잠그기 (amr_control_node 가 받고, task_manager_node 가 보낸다)
+# 밸브 위치·정지점은 solvent/config/valves.yaml (지금은 비전 대신 설정값을 쓴다)
+
+string valve_id          # valves.yaml 의 밸브 이름 (예: IBC_North_1_Outlet)
+bool navigate            # true: 밸브 정지점까지 Nav2 로 이동한 뒤 조작, false: 지금 자리에서 조작
+---
+bool success             # 밸브가 잠긴 것을 확인했으면 true
+string message           # 실패 이유 또는 결과 설명
+string valve_id
+float64 valve_angle_rad  # 마지막으로 확인한 밸브 각도 (rad, 0 = 처음, +가 잠그는 쪽). 못 읽었으면 NaN
+---
+string stage             # 지금 단계 (MOVING_BASE, PLANNING, APPROACHING, GRASPING, TURNING, RELEASING, RETURNING)
+float32 progress         # 전체 진행률 0~1

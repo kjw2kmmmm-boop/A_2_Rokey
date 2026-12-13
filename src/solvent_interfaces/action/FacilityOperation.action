@@ -1,0 +1,17 @@
+# 시설 작업 (Task Manager → 시설). 주입 중단은 액션 취소가 아니라 CutoffSupply로 한다.
+CommandKey command
+uint8 OP_CONNECT=0
+uint8 OP_DISCONNECT=1
+uint8 OP_ROLLBACK=2
+uint8 OP_FILL=3
+uint8 operation
+string station_id
+string tank_id
+float32 target_l            # FILL만 (L). 현재량에서 이 값까지 주입
+---
+bool success
+string failure_code
+string message
+float32 final_volume_l      # L
+---
+float32 volume_l
