@@ -75,3 +75,9 @@ class StationSupply:
     def observe(self) -> SupplyObservation:
         """명령 접수와 구분되는 현재 공급 상태를 읽는다."""
         return SupplyObservation(self._station_id, self._state, self._volume_l)
+
+    def remaining_fill_sec(self) -> float | None:
+        """현재 흐름의 목표 도달까지 예상 시간(초)을 반환한다."""
+        if self._state is not SupplyState.FLOWING:
+            return None
+        return (self._target_l - self._volume_l) / DEFAULT_FILL_RATE_LPS

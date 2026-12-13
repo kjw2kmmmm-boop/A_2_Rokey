@@ -34,7 +34,8 @@ class RuntimeCouplers:
         return self._bindings.copy()
 
     def connect(self, station_id: str, tank_body_path: str, mating_point_path: str,
-                *, seat_confirmed: bool, time_code: float | None = None) -> None:
+                *, seat_confirmed: bool, time_code: float | None = None,
+                world_frames: tuple | None = None) -> None:
         """안착 판정 이후 현재 자세를 유지하는 비파단 고정 관절을 생성한다."""
         if seat_confirmed is not True:
             raise ValueError('안착이 확인된 뒤에만 커플러를 연결할 수 있습니다.')
@@ -45,7 +46,7 @@ class RuntimeCouplers:
         if len(tanks) != 1:
             raise ValueError('등록된 IBC의 강체 경로가 필요합니다.')
 
-        from pxr import Usd, UsdGeom, UsdPhysics
+        from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
         binding = self._bindings[station_id]
         stage = self._stage
@@ -62,11 +63,18 @@ class RuntimeCouplers:
             raise ValueError('안착 기준은 해당 작업장 배관 본체 아래에 있어야 합니다.')
 
         self._check_joint_availability(station_id, tanks[0], UsdPhysics)
-        sample_time = Usd.TimeCode.Default() if time_code is None else Usd.TimeCode(time_code)
-        cache = UsdGeom.XformCache(sample_time)
-        anchor = cache.GetLocalToWorldTransform(mating)
-        frames = tuple(_local_frame(anchor, cache.GetLocalToWorldTransform(prim))
-                       for prim in (pipe, tank))
+        if world_frames is None:
+            sample_time = Usd.TimeCode.Default() if time_code is None else Usd.TimeCode(time_code)
+            cache = UsdGeom.XformCache(sample_time)
+            anchor, pipe_world, tank_world = (
+                cache.GetLocalToWorldTransform(prim) for prim in (mating, pipe, tank)
+            )
+        else:
+            # PhysX 행렬은 열 벡터, USD 행렬은 행 벡터 규약이다.
+            anchor, pipe_world, tank_world = (
+                Gf.Matrix4d(matrix.T.tolist()) for matrix in world_frames
+            )
+        frames = tuple(_local_frame(anchor, body) for body in (pipe_world, tank_world))
         with Usd.EditContext(stage, stage.GetSessionLayer()):
             joint = UsdPhysics.FixedJoint.Define(stage, binding.joint_path)
             enabled = joint.CreateJointEnabledAttr()
