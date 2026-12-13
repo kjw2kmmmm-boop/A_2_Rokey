@@ -223,6 +223,20 @@ uint32 completed_targets
 ```
 툴 장착, 실제 노즐 위치 연동, 흡입/닦기 방식 확정 필요.
 
+### 흡입 후 손목 RealSense와 Task 검사
+
+흡입 완료를 받은 Task가 `request_post_clean()`으로 해당 사건과 시도의 오염 영역을 고정한다. 손목 카메라는 그 구역을 바라본 정지 자세에서 RGB와 `distance_to_image_plane`을 같은 촬영 시각으로 넘긴다. Isaac에서는 `wrist_frame_from_isaac()`으로 깊이·내부 파라미터·촬영 시각의 카메라 자세를 묶는다.
+
+공용 `VerifyArea.srv`가 정의되기 전에는 `/vision/post_clean_result`에서 `std_msgs/msg/String`의 JSON으로 결과를 전송한다. CV 노드의 `PostCleanRosPublisher.publish_frame(request, frame)`이 실행·사건·시도 ID, 검사 좌표계, 촬영 시각, 잔류 면적, 관측 비율과 잔류 사각형을 발행한다. Task 노드의 `PostCleanRosReceiver.expect(request)`가 현재 요청을 등록하고, 수신기는 동일 시도와 같은 ROS 시계를 확인한 뒤 Task의 감독기·추적기에 결과를 적용한다. Task는 `on_report`에서 다음 안전 동작을 전달한다. `UNKNOWN` 보고에는 같은 요청으로 새 프레임을 제출할 수 있다.
+
+Isaac 실행 경로에서는 `start_cleaning_with_recheck(CleanFloorDemo, capture, on_completed, spill=spill)`로 기존 흡입 데모를 시작한다. 정상 종료 콜백에서 Task가 `request_post_clean()`과 수신기의 `expect()`를 호출한 뒤 그 요청을 돌려준다. `IsaacPostCleanCapture`에는 초기화한 손목 카메라, 팔의 검사 자세 이동·정지 확인 콜백, 검사 좌표계 기준 USD 카메라 자세 조회, 촬영 실패 처리 콜백을 전달한다. 검사 자세에서 기존 렌더 프레임을 버리고 흡입 종료 이후 새 RGB-D를 받아 한 번 발행한다. 카메라와 Task는 같은 시뮬레이션 시계를 사용한다. 원격으로 Task와 Isaac을 분리해 운영할 때는 흡입 완료 이벤트와 검사 요청도 별도 전송 경로에 연결한다.
+
+결과는 잔류 면적(m²), 검사 구역의 가시 면적 비율, 잔류 영역, `CLEAN / REMAIN / UNKNOWN`을 포함한다. 첫 구현은 20 mm 바닥 격자를 사용하며 격자에서 가림 또는 깊이 결측이 있으면 `UNKNOWN`으로 보고해 재촬영한다. `CLEAN` 면적 상한과 프레임 유효 시간은 호출자가 지정한다. 흡입과 재촬영 시간은 감독기의 `cleaning_timeout_sec`로 다른 정지 기한과 독립적으로 설정한다.
+
+현재 구현은 검사 결과 송수신 어댑터까지 제공한다. 통합 Task Manager 노드는 이 JSON 토픽을 구독하지 않는다. 마스터 담당과 기존 LeakReport 결과 경로를 확정한 뒤 운영 노드에 연결한다.
+
+---
+
 ## 5. 팀에서 결정할 것
 
 | # | 질문 | 추천 | 이유 |
