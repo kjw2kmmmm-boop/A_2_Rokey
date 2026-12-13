@@ -242,6 +242,42 @@ Isaac 실행 경로에서는 `start_cleaning_with_recheck(CleanFloorDemo, captur
 
 결과는 잔류 면적(m²), 검사 구역의 가시 면적 비율, 잔류 영역, `CLEAN / REMAIN / UNKNOWN`을 포함한다. 첫 구현은 20 mm 바닥 격자를 사용하며 격자에서 가림 또는 깊이 결측이 있으면 `UNKNOWN`으로 보고해 재촬영한다. `CLEAN` 면적 상한과 프레임 유효 시간은 호출자가 지정한다. 흡입과 재촬영 시간은 감독기의 `cleaning_timeout_sec`로 다른 정지 기한과 독립적으로 설정한다.
 
+### Isaac 시설·지게차 ↔ Task ROS 브리지
+
+ROS Jazzy 쪽은 `python3 -m solvent.facility.isaac_bridge_node --ros-args -p use_sim_time:=true`로 실행한다. 기존 Task와 동일한 `/facility/cutoff_supply`, `/facility/operation`, `/lift/step`, `/facility/reset`을 제공하고 `/facility/station_state`, `/facility/tank_state`, `/lift/status`를 발행한다. 실제 연동 중 `mock_world`는 함께 실행하지 않는다. `/master/status`는 마스터 실행기가 발행한다.
+
+Isaac 쪽은 `isaac_sim/scripts/task_ros_bridge.py`의 `IsaacTaskEndpoint`를 사용한다. `/isaac_bridge/command`, `/isaac_bridge/observation`은 두 Python 환경 사이의 전용 표준 `std_msgs/String` 전송이다. Isaac에서 Python 3.11용 ROS 2 Bridge·`rclpy`를 사용하고, Jazzy Python 3.12용 생성 모듈은 ROS 쪽에서만 사용한다. Isaac의 `/clock`과 DDS 환경은 Task와 맞춘다.
+
+1. 배관·지게차가 함께 들어 있는 실행 씬에서 `task_scene_binding.attach_task_scene()`을 호출한다. 초기화된 `IsaacForklift`, 기존 `Waypoint`, `facility_slots.yaml` 경로, Task와 동일한 실행 ID, 배치·포크 허용값을 전달한다. 장거리 경유점은 호출자가 현재 위치부터 슬롯의 도킹 전 정렬점까지 제공한다. 장애물 관측은 기존 지게차의 `set_obstacle()`에 연결한다.
+2. 슬롯 좌표와 현재 IBC 강체의 위치·높이·방향을 대조한다. 배치가 확인되고 상부 연결 목이 커플러 치수와 호환될 때만 배관을 전개한다. 펼친 상태에서 네 개의 `SeatContact` 검사 프레임과 주입구 립의 기하 정렬이 확인되면 동일한 물리 자세로 세션 레이어에 관절을 만든다.
+3. 지게차는 정렬, 포크 삽입, 인양, 운반, 하역, 포크 인출의 단계별 결과를 반환한다. 인양은 IBC가 포크와 같이 상승했을 때, 하역과 포크 인출은 IBC가 목적 위치에 남았을 때 성공한다. 작업장 진입과 반출에는 배관 해제·접힘 및 공급 정지 관측이 필요하다. 주행 중 IBC가 미끄러지면 정지하고 실패를 보낸다.
+4. 기존 `/facility/tank_state`, `/facility/station_state`, `/lift/status`에 현재 위치·적재·관절 상태를 발행한다. 빈 IBC로 시작하는 검증 씬에서만 `empty_start=True`를 사용한다. 종료할 때 반환된 엔드포인트와 시설 브리지의 `close()`를 차례로 호출한다. 씬 리셋과 비상 안전 하강 실행기는 별도 연동이 필요하다.
+
+A/B 안착 기준은 `ibc_tank/TopValve/OutletNeck`의 Ø50 목 상단이다. 팔레트 기준 높이는 1.267 m이고, 원본 배관 안착점은 1.390 m에서 123 mm 내려와 같은 높이에 도달한다. 회전은 10초, 상승·하강은 각각 1.5초다. 하부 `FillNeck`의 Ø150 목과 캡은 기존 위치에 둔다. 별도 캡 검토가 필요할 때만 `open_ibc_lids=True`로 세션 레이어에서 캡을 비활성화할 수 있다. 슬리브 내측 메시의 벽면을 기준으로 편심·기울기에 따른 간섭 여유를 평가한다. 실제 접촉과 주변 간섭은 Isaac PhysX에서 검증해야 한다. 검토 씬 두 개는 배관과 지게차를 각각 배치하므로 통합 실행에서는 둘을 포함하는 스테이지를 준비한다.
+
+대역 시험에서 배치와 안착 판정 및 지게차 8단계의 관측 기반 완료 조건을 검증했다. 기존 ROS 시험은 실제 Task의 메시지 수신을 확인한다. Isaac Sim에서 물리 안착, 지게차 동적 간섭과 실주행 경유점은 미검증 상태다.
+
+#### 주입 시각화
+
+`attach_task_scene()`은 고정 관절의 IBC 로컬 안착점과 공급 흐름 관측을 사용한다. 흐르는 동안에만 오염 에셋의 방울 프로토타입과 재질을 참조해 IBC 안으로 입자를 표시한다. 방울은 액면에서 끝나고, 액면은 현재 주입량에 비례해 하부부터 상승한다. 공급 정지·연결 해제 때 방울을 지우고, 채워진 색은 반출 중에도 IBC에 남긴다. 시각 형상은 세션 레이어에만 생성한다.
+
+#### Isaac Sim 5.1 A/B 안착 시험
+
+Isaac의 타임라인을 정지한 뒤 Script Editor에서 실행한다. 저장소가 다른 경로에 있으면 첫 경로를 바꾼다. ROS 노드는 필요 없다.
+
+```python
+import asyncio
+import sys
+
+repo = "/home/sohojin/cobot3_ws/A_2_Rokey"
+sys.path[:0] = [repo, repo + "/src/solvent"]
+from isaac_sim.scripts.verify_coupler_seating import verify_ab
+
+coupler_review = asyncio.ensure_future(verify_ab())
+```
+
+임시 씬에 N_1을 A, S_1을 B에 놓고 기존 배관 동작을 순차 실행한다. 배관 회전과 하강 중 충돌 프림 쌍과 최소 분리 거리를 기록한다. 작업장 배관 조립체 내부 접촉은 별도로 표시하며, 주변 충돌체 관통은 실패로 처리한다. 최종 Ø50 목과 안착면에서 PhysX 접촉이 없으면 기하 정렬만으로 통과시키지 않는다. 접촉과 정렬을 모두 확인한 뒤에만 관절을 생성하고 연결 대상과 IBC 자세 유지 여부를 확인한다. 결과는 기본적으로 `/tmp/rokey-ab-coupler-verification.json`에 남으며 실행 뒤 이전 스테이지로 돌아간다. 시험 범위는 검토 씬에 충돌체가 있는 프림에 한정한다.
+
 ## 5. 팀에서 결정할 것
 
 | # | 질문 | 추천 | 이유 |
