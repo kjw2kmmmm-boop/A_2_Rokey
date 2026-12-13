@@ -41,6 +41,7 @@ setup(
             'spill_navigation = solvent.nav.spill_navigation_node:main',
             'task_manager = solvent.task_manager.task_manager_node:main',
             'mock_world = solvent.facility.mock_world_node:main',
+            'history_query = solvent.history.history_query_node:main',
         ],
     },
 )
