@@ -93,11 +93,16 @@ class ArmControlNode(AmrControlNode):
             self, MoveArm, MOVE_ARM_ACTION, execute_callback=self._execute_move,
             goal_callback=self._on_move_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
             callback_group=ReentrantCallbackGroup())
-        self.clean_server = ActionServer(
-            self, CleanArea, CLEAN_AREA_ACTION, execute_callback=self._execute_clean,
-            goal_callback=self._on_move_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
-            callback_group=ReentrantCallbackGroup())
-        self.get_logger().info(f'팔 액션 준비: {MOVE_ARM_ACTION}, {CLEAN_AREA_ACTION}')
+        # 수직 흡입 노드(suction_clean_node)가 같은 이름으로 청소를 받을 때는 끈다 (같은 이름 서버 둘 금지)
+        clean_enabled = bool(self.declare_parameter('clean_server_enabled', True).value)
+        self.clean_server = None
+        if clean_enabled:
+            self.clean_server = ActionServer(
+                self, CleanArea, CLEAN_AREA_ACTION, execute_callback=self._execute_clean,
+                goal_callback=self._on_move_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
+                callback_group=ReentrantCallbackGroup())
+        self.get_logger().info(f'팔 액션 준비: {MOVE_ARM_ACTION}'
+                               + (f', {CLEAN_AREA_ACTION}' if clean_enabled else ' (청소 서버 끔)'))
 
     def _on_joint_states(self, msg: JointState) -> None:
         """관절값을 저장하고 손목 카메라 TF 를 보낸다 (비전이 영상 시각의 카메라 위치를 찾는다)."""

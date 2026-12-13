@@ -13,7 +13,10 @@ rosbridge(9090), web_video_server(8080), 프론트엔드(http://localhost:8000/#
                                         로봇이 움직인 뒤 다시 켤 때는 지금 위치를 넣거나 RViz 2D Pose Estimate 로 고친다
   repo_dir   maps/, rviz/, frontend/ 가 있는 저장소 폴더. 기본은 이 파일이 있는 저장소 (--symlink-install 빌드)
   rviz       true | false
-  facility, leak_cause   leak_response.launch.py 로 그대로 넘긴다
+  facility, leak_cause, clean, verify   leak_response.launch.py 로 그대로 넘긴다
+
+1차 통합 (수직 흡입 + 확인 대역):
+    ros2 launch solvent leak_response_isaac.launch.py clean:=suction verify:=stub
 """
 import os
 from pathlib import Path
@@ -75,7 +78,8 @@ def _actions(context) -> list:
             'map': str(repo / MAP_FILE), 'params_file': nav2_params,
             'use_sim_time': 'true', 'autostart': 'true', 'slam': 'False'}),
         _include('solvent', 'leak_response.launch.py', {
-            'robot': 'real', 'facility': value('facility'), 'leak_cause': value('leak_cause')}),
+            'robot': 'real', 'facility': value('facility'), 'leak_cause': value('leak_cause'),
+            'clean': value('clean'), 'verify': value('verify')}),
         _include('rosbridge_server', 'rosbridge_websocket_launch.xml', {}),
         Node(package='web_video_server', executable='web_video_server', output='screen'),
         ExecuteProcess(cmd=['python3', '-u', str(repo / FRONTEND_SERVER)], output='screen'),
@@ -98,5 +102,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
         DeclareLaunchArgument('leak_cause', default_value='UNKNOWN',
                               description='UNKNOWN | IBC_VALVE | SUPPLY_LINE | TRANSPORT'),
+        DeclareLaunchArgument('clean', default_value='tool', description='tool | suction'),
+        DeclareLaunchArgument('verify', default_value='wrist', description='wrist | stub'),
         OpaqueFunction(function=_actions),
     ])

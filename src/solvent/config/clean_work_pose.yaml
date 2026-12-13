@@ -1,0 +1,20 @@
+# 수직 흡입 청소 자리 계산 (solvent/nav/clean_work_pose.py)
+# 팔 범위 값은 2026-12-14 오프라인 IK 계산 (amr_control.yaml 팔 장착·tcp_offset_m 0.19, 상판 여유 5.5 cm).
+# Isaac 실행 검증 전이다. tcp_offset_m 실측이 바뀌면 다시 계산한다.
+clean_work_pose:
+  ros__parameters:
+    frame_id: map
+    reach_forward_m: 0.675          # 차체 중심 → 오염 중심 (계산상 통과 범위 0.65~0.70)
+    reach_lateral_max_m: 0.10       # 계산상 앞 0.675 m 일 때 좌우 ±0.10 통과 (앞뒤도 어긋나면 더 좁다)
+    body_half_m: [0.466, 0.395]     # amr_control.yaml 과 같게
+    body_spill_gap_m: 0.05          # 차체와 오염 가장자리 간격. 이 값이면 오염 반지름 0.159 m 까지
+    obstacle_clearance_m: 0.15      # 차체와 IBC 등 고정 물체 간격
+    arm_zone_half_width_m: 0.20     # 팔이 내려가는 구역 반폭
+    arm_zone_beyond_m: 0.10         # 팔 구역이 오염 중심 너머로 가는 길이
+    arm_obstacle_clearance_m: 0.05  # 팔 구역과 고정 물체 간격 (배관은 obstacles 로 넣어야 검사됨)
+    heading_samples: 72
+    clearance_cap_m: 0.60
+    weight_clearance: 1.0
+    weight_travel: 0.2
+    # IBC 한 개 외곽 반 크기 [앞뒤, 좌우] (m). 추정값(표준 IBC 1.2 x 1.0 m), Isaac 에서 실측 필요
+    ibc_half_size_m: [0.60, 0.50]

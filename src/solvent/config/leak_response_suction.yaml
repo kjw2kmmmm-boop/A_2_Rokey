@@ -1,0 +1,8 @@
+# leak_response.yaml 위에 덮어쓰는 수직 흡입(clean:=suction) 값. leak_response.launch.py 가 suction 일 때만 읽는다.
+# 근거: suction_arm.yaml, clean_work_pose.yaml (2026-12-14 오프라인 계산)
+leak_response:
+  ros__parameters:
+    clean_distance_m: 0.675         # 차체 중심 ↔ 오염 중심. 수직 흡입은 0.65~0.70 m 에서만 팔이 닿는다
+    distance_tolerance_m: 0.025     # 0.65~0.70 안에 들도록
+    lateral_tolerance_m: 0.06       # 기본과 같음 (계산상 ±0.10 까지 됨)
+    max_clean_diameter_m: 0.30      # 차체가 오염을 밟지 않는 한계 약 0.32 m 보다 작게

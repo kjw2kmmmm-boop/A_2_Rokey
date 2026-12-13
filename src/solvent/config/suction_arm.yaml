@@ -1,0 +1,14 @@
+# 수직 흡입 팔 경로 (solvent/arm/suction_arm_plan.py)
+# 2026-12-14 오프라인 계산 (amr_control.yaml 팔 장착·tcp_offset_m 0.19). Isaac 실측 전.
+# 바닥 높이(base_link 기준)가 0.0 이든 -0.026 이든 차체 중심 앞 0.65~0.70 m, 좌우 ±0.10 m 에서 풀린다.
+suction_arm:
+  ros__parameters:
+    floor_z_m: -0.026            # base_link 기준 바닥 높이. arm_dynamics.yaml·wrist_inspector 와 같게
+    hover_m: 0.12                # 오염 위 대기 높이
+    tip_clearance_m: 0.04        # 흡입할 때 그리퍼 끝과 바닥 간격. 0.03 이하면 바닥 -0.026 에서 안 풀린다
+    line_step_m: 0.02
+    body_half_m: [0.466, 0.395]
+    deck_top_m: 0.716
+    body_margin_m: 0.055         # 흡입 구간 상판 여유. 팀 기본 0.06 보다 작다 (안전 기준, 바꾸면 알릴 것)
+    floor_margin_m: 0.005
+    wrist_yaw_offsets_deg: [0.0, 90.0, -90.0, 180.0]
