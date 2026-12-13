@@ -20,7 +20,7 @@ from std_srvs.srv import Trigger
 
 from .isaac_transport import COMMAND_TOPIC, OBSERVATION_TOPIC, TRAFFIC_QOS_DEPTH
 from ..task_manager import ros_names as names
-from ..task_manager.task_manager_core import FORKLIFT_ID
+from ..task_manager.task_manager_core import FORKLIFT_ID, MASTER_ROBOT_ID
 
 
 def _key(command) -> dict[str, str]:
@@ -42,6 +42,9 @@ class IsaacBridgeNode(Node):
         self._station = self.create_publisher(StationState, names.STATION_STATE_TOPIC, 10)
         self._tank = self.create_publisher(TankState, names.TANK_STATE_TOPIC, 20)
         self._lift = self.create_publisher(RobotStatus, names.LIFT_STATUS_TOPIC, 10)
+        n1_trial = self.declare_parameter('n1_delivery_trial', False).value
+        self._trial_master = (self.create_publisher(RobotStatus, names.MASTER_STATUS_TOPIC, 10)
+                              if n1_trial else None)
         self.create_subscription(String, OBSERVATION_TOPIC, self._observe, TRAFFIC_QOS_DEPTH)
         self.create_subscription(SafetyAction, names.SAFETY_ACTION_TOPIC, self._safety, 20)
         group = ReentrantCallbackGroup()
@@ -188,6 +191,11 @@ class IsaacBridgeNode(Node):
             messages.append((self._lift, RobotStatus(
                 robot_id=FORKLIFT_ID, motion=lift['motion'], forks=lift['forks'],
                 load_tank_id=lift.get('load_tank_id', ''),
+            ), stamp))
+        if self._trial_master is not None and packet.get('trial_master_inactive') is True:
+            messages.append((self._trial_master, RobotStatus(
+                robot_id=MASTER_ROBOT_ID, motion=RobotStatus.MOTION_STOPPED,
+                forks=RobotStatus.FORKS_UNKNOWN,
             ), stamp))
         for _, _, observed_sec in messages:
             if (type(observed_sec) not in (int, float) or not isfinite(observed_sec)

@@ -171,8 +171,13 @@ class TaskManagerNode(Node):
         super().__init__('task_manager')
         share = Path(get_package_share_directory('solvent')) / 'config'
         self._config = self._load_config(share / TASK_CONFIG_FILE)
-        self._slots = load_facility_slots(share / FACILITY_SLOTS_FILE)
-        self.frame_id = self.declare_parameter('frame_id', 'map').value
+        self._n1_delivery_trial = self.declare_parameter('n1_delivery_trial', False).value
+        slots_file = 'facility_slots_team_trial.yaml' if self._n1_delivery_trial else FACILITY_SLOTS_FILE
+        self._slots = load_facility_slots(share / slots_file)
+        default_frame = self._slots['A'].frame_id if self._n1_delivery_trial else 'map'
+        self.frame_id = self.declare_parameter('frame_id', default_frame).value
+        if self._n1_delivery_trial and self.frame_id != default_frame:
+            raise ValueError('N_1 시험은 팀 Isaac 씬 좌표계와 일치해야 합니다.')
         self.half_size_m = float(self.declare_parameter('leak_region_half_size_m', 0.3).value)
         tick_sec = float(self.declare_parameter('tick_period_sec', 0.1).value)
         stall_sec = float(self.declare_parameter('clock_stall_timeout_sec', 2.0).value)
@@ -250,7 +255,7 @@ class TaskManagerNode(Node):
         """유효한 시각(> 0)이 생기면 코어를 만든다. 이미 있거나 만들었으면 True."""
         if self.core is None and now > 0:
             self.core = TaskManagerCore(self.run_id, self._config, self._slots, now,
-                                        self.frame_id)
+                                        self.frame_id, n1_delivery_trial=self._n1_delivery_trial)
         return self.core is not None
 
     def _now(self) -> float:

@@ -263,9 +263,10 @@ class TaskManagerCore:
 
     def __init__(self, run_id: str, config: TaskConfig,
                  slots: Mapping[str, SlotLocation], now_sec: float,
-                 frame_id: str = 'map') -> None:
+                 frame_id: str = 'map', *, n1_delivery_trial: bool = False) -> None:
         """실행 ID, 검증된 설정, 시설 좌표와 시작 시각으로 부품을 만든다."""
         self.config = config
+        self._n1_delivery_trial = n1_delivery_trial
         self.slots = slots
         self.frame_id = frame_id
         self.events: list[str] = []
@@ -285,7 +286,7 @@ class TaskManagerCore:
         self.world = WorldState(run_id)
         self.controller = NormalController(
             self.world, config.observation_max_age_sec, config.command_timeout_sec,
-            config.stop_timeout_sec)
+            config.stop_timeout_sec, n1_delivery_trial=self._n1_delivery_trial)
         self.supervisor = SafetySupervisor(
             run_id, STATIONS, ROBOT_IDS, FORKLIFT_ID, now_sec,
             config.observation_max_age_sec, config.cutoff_timeout_sec,

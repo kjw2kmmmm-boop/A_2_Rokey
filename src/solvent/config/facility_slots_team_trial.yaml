@@ -1,0 +1,43 @@
+# Team scene origin/ASSET/2026-12-12 (b4e0dfb), N_1 → A single transfer.
+frame_id: isaac_usd_world
+slots:
+- name: N_1
+  usd_prim_path: /World/IBC/Storage/North_1
+  x_m: 3.1
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: N_2
+  usd_prim_path: /World/IBC/Storage/North_2
+  x_m: 4.8
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: N_3
+  usd_prim_path: /World/IBC/Storage/North_3
+  x_m: 6.5
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: S_1
+  usd_prim_path: /World/IBC/Storage/South_1
+  x_m: 3.1
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: S_2
+  usd_prim_path: /World/IBC/Storage/South_2
+  x_m: 4.8
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: S_3
+  usd_prim_path: /World/IBC/Storage/South_3
+  x_m: 6.5
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: A
+  usd_prim_path: /World/IBC/Filling/North_4
+  x_m: 10.4
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: B
+  usd_prim_path: /World/IBC/Filling/South_4
+  x_m: 10.4
+  y_m: 1.0
+  yaw_deg: 180.0
