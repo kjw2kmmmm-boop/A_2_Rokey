@@ -6,4 +6,5 @@ arm_control_node:
     wrist_camera_xyz_m: [-0.0115, 0.045, 0.0526]
     wrist_camera_wxyz: [0.0, 0.0, 0.0, 1.0]
     plan_timeout_sec: 20.0               # 확인 자세를 이 안에 못 찾으면 실패 (실제 시간)
-    floor_z_m: 0.0                       # map 에서 바닥 높이
+    wrist_camera_tf_hz: 20.0             # base_link → wrist_camera_optical_frame TF 주기
+    floor_z_m: -0.026                    # map 에서 바닥 높이. base_link 가 바닥보다 2.6 cm 위 (2026-12-13 깊이 영상으로 잼)

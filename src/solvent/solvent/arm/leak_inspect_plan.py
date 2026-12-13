@@ -26,6 +26,7 @@ MIN_APPROACH_DISTANCE_M = 1e-3
 MAX_TILT_FROM_DOWN_DEG = 80.0     # 카메라가 거의 수평이면 바닥을 비스듬히 봐서 넓이 오차가 커진다
 COVERAGE_RINGS = 6                # 웅덩이 원을 영상에 투영해 볼 때 쓰는 동심원 수
 COVERAGE_POINTS_PER_RING = 24
+VIEW_RAYS = 8                     # 팔에 가리는지 볼 때 웅덩이 둘레로 긋는 시선 수
 
 
 @dataclass
@@ -45,6 +46,7 @@ class InspectOptions:
     coverage_margin_m: float = 0.05       # 웅덩이 반경에 더해서 보는 여유 (보는 동안 더 퍼짐)
     min_coverage: float = 0.98            # 이 비율 이상 들어오면 '다 보임'
     min_camera_distance_m: float = 0.6    # 깊이 센서 최소 거리 (D455 약 0.5 m) + 여유
+    arm_view_radius_m: float = 0.09       # 위팔·팔뚝 중심선에서 이 거리 안을 지나는 시선은 팔에 가린 것
 
 
 @dataclass
@@ -193,6 +195,35 @@ def _path_clear(model: ArmModel, a: np.ndarray, b: np.ndarray, floor_z: float,
                    for i in range(count + 1))
 
 
+def _segment_distance(a0: np.ndarray, a1: np.ndarray, b0: np.ndarray, b1: np.ndarray) -> float:
+    """두 선분 사이 최소 거리 (m)."""
+    u, v, w = a1 - a0, b1 - b0, a0 - b0
+    uu, uv, vv = float(u @ u), float(u @ v), float(v @ v)
+    denominator = uu * vv - uv * uv
+    s = 0.0 if denominator < 1e-12 else np.clip((uv * (v @ w) - vv * (u @ w)) / denominator, 0, 1)
+    t = np.clip((uv * s + v @ w) / max(vv, 1e-12), 0.0, 1.0)
+    s = np.clip((uv * t - u @ w) / max(uu, 1e-12), 0.0, 1.0)
+    return float(np.linalg.norm(a0 + s * u - b0 - t * v))
+
+
+def arm_blocks_view(model: ArmModel, q: Sequence[float], target_base: Sequence[float],
+                    radius_m: float, arm_radius_m: float) -> bool:
+    """
+    손목 카메라(model 의 TCP)에서 바닥의 원까지 가는 시선을 위팔·팔뚝이 가리는지.
+
+    손목을 크게 접은 IK 해는 팔뚝이 렌즈 바로 앞에 온다. target_base: 원 중심 (base_link, m).
+    """
+    frames = [frame[:3, 3] for frame in model.link_frames(q)]
+    camera = frames[-1]
+    center = np.asarray(target_base, float)
+    angles = np.linspace(0.0, 2.0 * math.pi, VIEW_RAYS, endpoint=False)
+    points = [center] + [center + radius_m * np.array([math.cos(a), math.sin(a), 0.0])
+                         for a in angles]
+    links = ((frames[2], frames[3]), (frames[3], frames[4]))      # 위팔, 팔뚝
+    return any(_segment_distance(camera, point, start, end) < arm_radius_m
+               for point in points for start, end in links)
+
+
 def _reach(model: ArmModel) -> tuple:
     """(joint_2 원점 base_link m, 거기서 TCP 까지 갈 수 있는 거리의 상한 m). 링크 길이를 모두 더한 값이다."""
     points = [frame[:3, 3] for frame in model.link_frames(np.zeros(6))][2:]
@@ -219,6 +250,8 @@ def plan_look(model: ArmModel, base_in_map: np.ndarray, leak_xy: Sequence[float]
     floor_base = float((to_base @ floor_point)[2])
     current = np.asarray(current_q, float)
     starts = [current] + [np.asarray(s, float) for s in seeds]
+    leak_base = (to_base @ np.array([leak_xy[0], leak_xy[1], floor_z_m, 1.0]))[:3]
+    view_radius = max(0.0, leak_radius_m) + options.coverage_margin_m
     shoulder, reach = _reach(model)
     for coverage, mm_per_px, back, height, roll, camera in ranked_views(
             leak_xy, base_in_map, floor_z_m, options, leak_radius_m):
@@ -232,6 +265,8 @@ def plan_look(model: ArmModel, base_in_map: np.ndarray, leak_xy: Sequence[float]
             if pos_err > IK_POS_TOL_M or rot_err > IK_ROT_TOL_RAD:
                 continue
             if arm_collides(model, q, floor_base, options.plan):
+                continue
+            if arm_blocks_view(model, q, leak_base, view_radius, options.arm_view_radius_m):
                 continue
             if not _path_clear(model, current, q, floor_base, options.plan):
                 continue
