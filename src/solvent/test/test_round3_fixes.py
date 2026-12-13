@@ -105,7 +105,7 @@ def test_valve_target_distance_limit_comes_from_config() -> None:
     start(core, world)
     sent: list = []
     _fill_a_to(core, world, sent)
-    far = Box(9.0, 5.0, 9.2, 5.2)   # A 칸(10.9, 6.0)에서 약 2 m
+    far = Box(9.0, 5.0, 9.2, 5.2)   # A 칸(10.4, 6.0)에서 약 1.6 m
     assert core.report_detection(world.leak_detection('cctv-ne-1', far), world.now)[0]
     run_until(core, world, sent, lambda: core.supervisor.mode == SafetyMode.HOLD)
     assert core.supervisor.incident_id not in core._valve_targets

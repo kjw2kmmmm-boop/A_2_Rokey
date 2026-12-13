@@ -100,7 +100,7 @@ def test_slot_locations_follow_facility_asset() -> None:
         '/World/IBC/Storage/North_2', 4.8, 6.0, 0.0)
     station_b = slot_location(SLOTS, 'B')
     assert station_b.usd_prim_path == '/World/IBC/Filling/South_4'
-    assert (station_b.x_m, station_b.y_m) == (10.9, 1.0)
+    assert (station_b.x_m, station_b.y_m) == (10.4, 1.0)
     assert station_b.yaw_rad == pytest.approx(math.pi)
     assert {slot.frame_id for slot in SLOTS.values()} == {'isaac_usd_world'}
     steps = steps_for_assignment(
