@@ -1,0 +1,14 @@
+uint8 APPROACH=1
+uint8 ADJUST=2
+uint8 operation
+string incident_id
+# map target at original observation stamp; hazards in same map frame
+geometry_msgs/PointStamped target
+SpillRegion[] hazards
+---
+bool success
+bool stopped
+string message
+geometry_msgs/PoseStamped actual_pose
+---
+string stage

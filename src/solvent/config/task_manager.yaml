@@ -1,0 +1,66 @@
+# Task Manager(중앙 지휘) 파라미터.
+# ROS 노드에서는 --params-file 로 읽고, ROS 없는 Mock 시험에서는
+# solvent.task_manager.task_config.load_task_config() 로 같은 파일을 읽는다.
+# 값은 1차 통합 잠정값이다. Isaac 상태 발행 주기와 실제 동작 시간을 확인한 뒤 조정한다.
+task_manager:
+  ros__parameters:
+    # 관측 유효 시간: 이보다 오래된 상태는 판단에 쓰지 않고 단절로 본다 (s)
+    observation_max_age_sec: 2.0
+    # 공급 차단 요청 후 실제 정지 관측을 기다리는 시간과 재요청 횟수 (s, 회)
+    cutoff_timeout_sec: 3.0
+    cutoff_max_attempts: 2
+    # 로봇 정지·포크 하강·누출원 확인·툴 준비 등 단계별 기본 대기 시간 (s)
+    step_timeout_sec: 30.0
+    # 누출원 확인(마스터 로봇이 IBC로 가서 밸브를 닫고 보고)과 청소 툴 준비 대기 시간 (s).
+    # 로봇 이동이 들어가 기본 단계보다 길다. Isaac 실측 전 잠정값. 넘으면 HOLD
+    inspect_source_timeout_sec: 180.0
+    tool_ready_timeout_sec: 120.0
+    # 배관 롤백과 청소 1회의 대기 시간. 기본 단계보다 길 수 있어 따로 둔다 (s)
+    rollback_timeout_sec: 60.0
+    cleaning_timeout_sec: 180.0
+    # 리셋 요청 후 초기 조건(6기 빈 IBC 원위치·작업장 비움·정지)을 확인할 기한 (s). 넘으면 HOLD
+    reset_timeout_sec: 60.0
+    # 안전예외: 보낸 명령의 결과를 기다리는 최대 시간 (s). 넘으면 실패로 보고 취소·정지 요청
+    # 지게차 단계 1개, 시설 작업 1개(주입 900 L 포함), 밸브 잠금 1회 기준
+    forklift_result_timeout_sec: 120.0
+    facility_result_timeout_sec: 180.0
+    valve_result_timeout_sec: 180.0
+    # 시작 후 모든 작업장·로봇 상태가 처음 한 번 들어올 때까지 기다리는 시간 (s).
+    # Isaac·로봇 노드가 Task Manager보다 늦게 떠도 바로 HOLD로 가지 않게 한다. 넘으면 HOLD
+    startup_grace_sec: 30.0
+    # 이 시간 안에 주입이 끝나는 작업장을 먼저 차단한다 (s, phase1 문서 기준 15)
+    priority_window_sec: 15.0
+    # 정상 작업 명령 한 건의 마감 (s)
+    command_timeout_sec: 300.0
+    # 로봇 정지 확인 대기 시간 (s). 배정기와 누출 대응 감독기가 같이 쓴다. 넘으면 비상정지 격상
+    stop_timeout_sec: 5.0
+    # 유출 영역 유효 시간, 차체 여유, 미래 시각 허용 오차 (s, m, s)
+    spill_region_max_age_sec: 5.0
+    spill_clearance_m: 0.1
+    future_tolerance_sec: 0.5
+    # 청소 노즐 반경 (m). 툴 사양 확정 전 잠정값
+    nozzle_radius_m: 0.1
+    # CV 감지로 사건을 시작할 때의 원인 (UNKNOWN, SUPPLY_LINE, IBC_VALVE, TRANSPORT).
+    # IBC_VALVE면 누출원 확인 단계에서 유출에 가장 가까운 IBC의 하부 밸브 잠금을 요청한다.
+    default_leak_cause: IBC_VALVE
+    # IBC 밸브 폐쇄 확인 방법.
+    #   robot_report (1차): CloseValve 액션을 보내지 않는다. safety_actions의 CLOSE_IBC_VALVE
+    #     (target = IBC ID)를 받은 마스터 로봇이 IBC 위치 범위에 들어가 밸브를 닫고(로봇 쪽 약속,
+    #     TM은 위치를 확인하지 않음) 누출원 해결(kind 1)을
+    #     보고하면 밸브가 닫힌 것으로 본다.
+    #   action: /amr_control/close_valve 액션 결과(밸브 각도 확인)로 판단한다.
+    valve_close_by: robot_report
+    # robot_report에서 밸브 대상 IBC를 고를 때 유출 영역 중심에서 허용하는 최대 거리 (m).
+    # 이 안에 액체가 든 IBC가 없으면 대상을 정하지 않고 운영자 확인을 요청한다. 시설 배치 기준 잠정값
+    valve_target_max_distance_m: 3.0
+    # 밸브 폐쇄 요청 후 이 시간 전에 온 누출원 해결 보고는 받지 않는다 (s).
+    # 요청을 받기도 전에 보낸 보고(이전 단계 보고의 재전송 등)를 밸브 폐쇄로 오인하지 않기 위해서다
+    valve_report_min_delay_sec: 3.0
+    # 밸브 대상 후보 중 가장 가까운 두 IBC의 거리 차이가 이보다 작으면 단정하지 않고
+    # 운영자 확인으로 넘긴다 (m). 유출 위치 오차(CV 점 ± 영역 반경)보다 크게 둔다. 잠정값
+    valve_target_ambiguity_m: 0.5
+    # 닫힌 사건의 event_id가 같은 자리에서 다시 오면 이 시간 동안은 재발행으로 보고 무시한다 (s).
+    # 지나면 새 유출로 받는다(같은 ID를 다시 쓰는 CV·Mock 재시작 대비). 잠정값
+    closed_event_memory_sec: 120.0
+    # IBC 한 기의 주입 목표량 (L). 시설 FillOperation의 target_l로 보낸다
+    target_fill_l: 900.0

@@ -1,0 +1,17 @@
+# 유출 대응 단계 보고 (로봇·CV·운영자 → Task Manager). Task Manager가 받는 창구다.
+uint8 KIND_SOURCE_RESOLVED=1    # 누출원 해결 확인
+uint8 KIND_SOURCE_ONGOING=2     # 누출 지속 (HOLD)
+uint8 KIND_TOOL_READY=3         # 청소 도구 장착 완료
+uint8 KIND_CLEAN_RESULT=4       # 청소 후 재확인 결과
+uint8 kind
+string incident_id
+uint8 attempt                   # CLEAN_RESULT일 때 청소 시도 번호 (1부터)
+uint8 VERDICT_UNKNOWN=0
+uint8 VERDICT_CLEAN=1
+uint8 VERDICT_REMAIN=2
+uint8 verdict
+std_msgs/Header header          # 재확인 관측 시각과 remaining의 frame_id
+SpillRegion[] remaining         # REMAIN일 때 남은 영역
+---
+bool accepted
+string message

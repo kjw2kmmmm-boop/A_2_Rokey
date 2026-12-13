@@ -1,0 +1,19 @@
+# 손목 카메라 누출 확인 노드 설정 (wrist_inspector_node.py)
+wrist_inspector:
+  ros__parameters:
+    # 로봇 에셋 ridgeback_m0609 가 내보내는 이름 (isaac_sim/assets/ridgeback_m0609/README.md)
+    color_topic: '/rgb'
+    depth_topic: '/depth'
+    info_topic: '/camera_info'
+    # 카메라 광학 프레임 (z 앞, x 오른쪽, y 아래). 비우면 영상의 header.frame_id 를 쓴다
+    camera_frame: ''
+
+    request_timeout_sec: 5.0      # 이 안에 새 영상·좌표가 안 오면 UNKNOWN
+    sync_tolerance_sec: 0.05      # RGB 와 깊이의 시각 차이 허용
+
+    max_residual_m2: 0.002        # 이보다 작은 얼룩은 무시하고 CLEAN (⚠ 임시값, 팀 합의 필요)
+    min_coverage: 0.98            # 요청 구역을 이 비율 이상 봐야 CLEAN, 아니면 UNKNOWN
+    search_margin_m: 0.2          # 요청 구역 바깥 이만큼까지 누출을 찾는다 (오는 동안 퍼짐)
+    floor_z_m: 0.0                # map 에서 바닥 높이
+    # 색 판정 기준 detector.* 는 코드 기본값(FloorLeakParams, leak_inspect.yaml 과 같음)을 쓴다.
+    # 바꾸려면 여기에 detector: {dark_value_max: ...} 처럼 적는다

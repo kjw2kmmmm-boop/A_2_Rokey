@@ -1,0 +1,18 @@
+# 손목 카메라로 지정한 바닥 구역에 누출이 있는지 확인한다 (청소 전·후 같은 서비스를 쓴다)
+# 받는 쪽: wrist_inspector (/vision/verify_area). 팔이 구역을 내려다보는 자세로 멈춘 뒤에 부른다
+# 요청 이후에 찍힌 영상만 쓴다
+string incident_id          # 누출 사건 ID (로그용)
+uint8 attempt               # 몇 번째 확인인지
+std_msgs/Header header      # frame_id: regions 의 좌표 기준. 비우면 map
+SpillRegion[] regions       # 확인할 구역 (m). 하나 이상 필요
+---
+bool success                # 영상을 받아 판정까지 했으면 true. false 면 verdict 는 항상 UNKNOWN
+string message              # 실패 이유 또는 결과 설명
+uint8 UNKNOWN=0             # 모름: 가림·영상 없음·좌표 없음. 누출이 없다는 뜻이 아니다 → 다시 확인
+uint8 CLEAN=1               # 누출 없음
+uint8 REMAIN=2              # 누출 있음
+uint8 verdict
+SpillRegion[] remaining     # 누출이 보이는 범위 (m)
+float64 residual_area_m2    # 보이는 누출 넓이 (m^2)
+float64 coverage            # 요청 구역 중 실제로 보인 비율 0~1
+std_msgs/Header header      # stamp: 판정에 쓴 영상 시각, frame_id: remaining 의 좌표 기준

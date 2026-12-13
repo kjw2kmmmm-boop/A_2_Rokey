@@ -1,0 +1,9 @@
+# 마스터 로봇 팔 노드(arm_control_node)에만 있는 값.
+# 팔·그리퍼·밸브 값은 amr_control.yaml, 확인 자세 값은 leak_inspect.yaml 을 그대로 쓴다 (launch 가 합친다)
+arm_control_node:
+  ros__parameters:
+    # link_6 → D455 컬러 카메라 광학 프레임 (z 앞, x 오른쪽, y 아래). ridgeback_m0609.usd 에서 읽은 값
+    wrist_camera_xyz_m: [-0.0115, 0.045, 0.0526]
+    wrist_camera_wxyz: [0.0, 0.0, 0.0, 1.0]
+    plan_timeout_sec: 20.0               # 확인 자세를 이 안에 못 찾으면 실패 (실제 시간)
+    floor_z_m: 0.0                       # map 에서 바닥 높이

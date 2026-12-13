@@ -1,0 +1,23 @@
+phase1_b:
+  ros__parameters:
+    use_sim_time: true
+    enable_motion: false
+    max_detection_age_sec: 3.0
+    uncertainty_m: 0.01
+    action_timeout_sec: 120.0
+    cleaning_timeout_sec: 180.0
+    # Explicit operator attestation; leave false until single-master TF, arm safety,
+    # map/World alignment, spill stopped, isolated control and scene are verified.
+    simulation_preflight_confirmed: false
+
+phase1_b_nav_server:
+  ros__parameters:
+    use_sim_time: true
+    uncertainty_m: 0.01
+    # Stopped spill map observation retained across arm folding, not re-stamped.
+    target_snapshot_max_age_sec: 120.0
+phase1_b_clean_server:
+  ros__parameters:
+    use_sim_time: true
+    target_snapshot_max_age_sec: 120.0
+    cleaning_timeout_sec: 180.0

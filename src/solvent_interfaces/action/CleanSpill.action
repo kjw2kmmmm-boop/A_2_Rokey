@@ -1,0 +1,9 @@
+string incident_id
+std_msgs/Header header
+SpillRegion[] regions
+geometry_msgs/PoseStamped actual_pose
+---
+bool success
+string message
+---
+string stage

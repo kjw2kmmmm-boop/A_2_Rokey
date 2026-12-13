@@ -31,6 +31,17 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'phase1_b_tf_check = solvent.phase1_b.tf_check:main',
+            'phase1_b_clean = solvent.phase1_b.action_servers:clean_main',
+            'phase1_b_nav = solvent.phase1_b.action_servers:nav_main',
+            'phase1_b_gate = solvent.phase1_b.control_gate:main',
+            'phase1_b = solvent.phase1_b.ros_node:main',
+            'mock_world = solvent.facility.mock_world_node:main',
+            'task_manager = solvent.task_manager.task_manager_node:main',
+            'amr_control = solvent.arm.amr_control_node:main',
+            'arm_control = solvent.arm.arm_control_node:main',
+            'wrist_inspector = solvent.vision.wrist_inspector_node:main',
+            'leak_detector = solvent.vision.leak_detector_node:main',
             'ridgeback_drive = solvent.nav.ridgeback_drive_node:main',
             'ridgeback_patrol = solvent.nav.patrol_manager:main',
             'ridgeback_scan_adapter = solvent.nav.scan_adapter_node:main',

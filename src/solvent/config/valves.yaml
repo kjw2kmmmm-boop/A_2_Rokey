@@ -1,0 +1,246 @@
+# 밸브 위치·잡는 방법·AMR 정지점 (map 기준, m). amr_control_node 와 Isaac valve_sim_setup.py 가 같이 읽는다.
+#
+# 지금은 비전(YOLO) 대신 이 값을 "인식 결과"로 쓴다. 값은 창고 씬(isaac_sim/scenes/solvent_warehouse.usda,
+# assets/solvent-facility-v3 브랜치)의 에셋 치수에서 계산했다 (map = Isaac 월드 좌표라고 가정).
+#   pivot_m        회전축 위 한 점
+#   axis           회전축 방향. 오른손 법칙으로 + 회전이 잠그는 쪽
+#   grasp_m        잡는 점 = 손잡이 무게중심
+#   approach       그리퍼가 들어가는 방향 (TCP z), jaw: 손가락이 닫히는 방향 (TCP x)
+#   close_angle_deg 잠글 때 돌리는 각도
+#   stop           AMR 정지점 (x_m, y_m, yaw_deg). 팔이 닿고 몸체·바닥에 부딪히지 않는 자리를 계산으로 골랐다
+#                  (TCP 0.19 m 기준). AMR 정지 위치가 정해지면 이 값만 바꾼다. null = 닿는 자리를 못 찾음
+#   sim            Isaac 전용: 손잡이를 물리 강체 + 회전 관절로 바꿀 때 쓴다 (원래 에셋 파일은 고치지 않는다)
+#
+# ⚠ 주변 물체(케이지·배관)와 팔의 충돌은 계산하지 않았다. Isaac 에서 처음 돌려 볼 때 확인한다.
+
+sim_defaults:
+  joint_damping: 0.02        # 회전 관절 감쇠 (N·m·s/deg). 손잡이가 저절로 돌지 않고 약간 뻑뻑하게
+  joint_friction: 0.05       # PhysX 관절 마찰 계수
+  static_friction: 0.9       # 손잡이 표면 마찰 (그리퍼 패드와)
+  dynamic_friction: 0.8
+
+valves:
+  IBC_North_1_Outlet:
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m: [3.100, 5.551, 0.364]
+    axis: [0.000, 0.000, -1.000]
+    grasp_m: [3.134, 5.551, 0.364]
+    approach: [0.000, 0.500, -0.866]
+    jaw: [0.000, -0.866, -0.500]
+    close_angle_deg: 90.0
+    stop: {x_m: 3.100, y_m: 4.701, yaw_deg: 90.0}
+    sim:
+      prim: /World/IBC/Storage/North_1/ibc_tank/Outlet
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/North_1"
+      handle_mass_kg: 0.25
+  IBC_North_2_Outlet:
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m: [4.800, 5.551, 0.364]
+    axis: [0.000, 0.000, -1.000]
+    grasp_m: [4.834, 5.551, 0.364]
+    approach: [0.000, 0.500, -0.866]
+    jaw: [0.000, -0.866, -0.500]
+    close_angle_deg: 90.0
+    stop: {x_m: 4.800, y_m: 4.701, yaw_deg: 90.0}
+    sim:
+      prim: /World/IBC/Storage/North_2/ibc_tank/Outlet
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/North_2"
+      handle_mass_kg: 0.25
+  IBC_North_3_Outlet:
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m: [6.500, 5.551, 0.364]
+    axis: [0.000, 0.000, -1.000]
+    grasp_m: [6.534, 5.551, 0.364]
+    approach: [0.000, 0.500, -0.866]
+    jaw: [0.000, -0.866, -0.500]
+    close_angle_deg: 90.0
+    stop: {x_m: 6.500, y_m: 4.701, yaw_deg: 90.0}
+    sim:
+      prim: /World/IBC/Storage/North_3/ibc_tank/Outlet
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/North_3"
+      handle_mass_kg: 0.25
+  IBC_South_1_Outlet:
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m: [3.100, 1.449, 0.364]
+    axis: [0.000, 0.000, -1.000]
+    grasp_m: [3.066, 1.449, 0.364]
+    approach: [0.000, -0.500, -0.866]
+    jaw: [0.000, 0.866, -0.500]
+    close_angle_deg: 90.0
+    stop: {x_m: 3.100, y_m: 2.299, yaw_deg: -90.0}
+    sim:
+      prim: /World/IBC/Storage/South_1/ibc_tank/Outlet
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/South_1"
+      handle_mass_kg: 0.25
+  IBC_South_2_Outlet:
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m: [4.800, 1.449, 0.364]
+    axis: [0.000, 0.000, -1.000]
+    grasp_m: [4.766, 1.449, 0.364]
+    approach: [0.000, -0.500, -0.866]
+    jaw: [0.000, 0.866, -0.500]
+    close_angle_deg: 90.0
+    stop: {x_m: 4.800, y_m: 2.299, yaw_deg: -90.0}
+    sim:
+      prim: /World/IBC/Storage/South_2/ibc_tank/Outlet
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/South_2"
+      handle_mass_kg: 0.25
+  IBC_South_3_Outlet:
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m: [6.500, 1.449, 0.364]
+    axis: [0.000, 0.000, -1.000]
+    grasp_m: [6.466, 1.449, 0.364]
+    approach: [0.000, -0.500, -0.866]
+    jaw: [0.000, 0.866, -0.500]
+    close_angle_deg: 90.0
+    stop: {x_m: 6.500, y_m: 2.299, yaw_deg: -90.0}
+    sim:
+      prim: /World/IBC/Storage/South_3/ibc_tank/Outlet
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/South_3"
+      handle_mass_kg: 0.25
+  IBC_North_1_Top:
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 팔이 닿지 않음 (가장 가까운 정지점에서도 9 cm 모자람)
+    pivot_m: [3.135, 6.000, 1.224]
+    axis: [1.000, 0.000, 0.000]
+    grasp_m: [3.151, 6.044, 1.224]
+    approach: [0.000, 0.000, -1.000]
+    jaw: [1.000, 0.000, 0.000]
+    close_angle_deg: 90.0
+    stop: null
+    sim:
+      prim: /World/IBC/Storage/North_1/ibc_tank/TopValve
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/North_1"
+      handle_mass_kg: 0.2
+  IBC_North_2_Top:
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 팔이 닿지 않음 (가장 가까운 정지점에서도 9 cm 모자람)
+    pivot_m: [4.835, 6.000, 1.224]
+    axis: [1.000, 0.000, 0.000]
+    grasp_m: [4.851, 6.044, 1.224]
+    approach: [0.000, 0.000, -1.000]
+    jaw: [1.000, 0.000, 0.000]
+    close_angle_deg: 90.0
+    stop: null
+    sim:
+      prim: /World/IBC/Storage/North_2/ibc_tank/TopValve
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/North_2"
+      handle_mass_kg: 0.2
+  IBC_North_3_Top:
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 팔이 닿지 않음 (가장 가까운 정지점에서도 9 cm 모자람)
+    pivot_m: [6.535, 6.000, 1.224]
+    axis: [1.000, 0.000, 0.000]
+    grasp_m: [6.551, 6.044, 1.224]
+    approach: [0.000, 0.000, -1.000]
+    jaw: [1.000, 0.000, 0.000]
+    close_angle_deg: 90.0
+    stop: null
+    sim:
+      prim: /World/IBC/Storage/North_3/ibc_tank/TopValve
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/North_3"
+      handle_mass_kg: 0.2
+  IBC_South_1_Top:
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 팔이 닿지 않음 (가장 가까운 정지점에서도 9 cm 모자람)
+    pivot_m: [3.065, 1.000, 1.224]
+    axis: [-1.000, 0.000, 0.000]
+    grasp_m: [3.049, 0.956, 1.224]
+    approach: [0.000, 0.000, -1.000]
+    jaw: [-1.000, 0.000, 0.000]
+    close_angle_deg: 90.0
+    stop: null
+    sim:
+      prim: /World/IBC/Storage/South_1/ibc_tank/TopValve
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/South_1"
+      handle_mass_kg: 0.2
+  IBC_South_2_Top:
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 팔이 닿지 않음 (가장 가까운 정지점에서도 9 cm 모자람)
+    pivot_m: [4.765, 1.000, 1.224]
+    axis: [-1.000, 0.000, 0.000]
+    grasp_m: [4.749, 0.956, 1.224]
+    approach: [0.000, 0.000, -1.000]
+    jaw: [-1.000, 0.000, 0.000]
+    close_angle_deg: 90.0
+    stop: null
+    sim:
+      prim: /World/IBC/Storage/South_2/ibc_tank/TopValve
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/South_2"
+      handle_mass_kg: 0.2
+  IBC_South_3_Top:
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 팔이 닿지 않음 (가장 가까운 정지점에서도 9 cm 모자람)
+    pivot_m: [6.465, 1.000, 1.224]
+    axis: [-1.000, 0.000, 0.000]
+    grasp_m: [6.449, 0.956, 1.224]
+    approach: [0.000, 0.000, -1.000]
+    jaw: [-1.000, 0.000, 0.000]
+    close_angle_deg: 90.0
+    stop: null
+    sim:
+      prim: /World/IBC/Storage/South_3/ibc_tank/TopValve
+      parts: [Lever, Stem]
+      body0: "/World/IBC/Storage/South_3"
+      handle_mass_kg: 0.2
+  Pipe_North_01:
+    note: 벽 배관 밸브 (높이 1.5 m). 가로 축, 레버를 아래로 90°
+    pivot_m: [11.579, 5.920, 1.500]
+    axis: [1.000, 0.000, 0.000]
+    grasp_m: [11.579, 5.807, 1.500]
+    approach: [1.000, 0.000, 0.000]
+    jaw: [0.000, 0.000, 1.000]
+    close_angle_deg: 90.0
+    stop: {x_m: 10.729, y_m: 5.920, yaw_deg: 0.0}
+    sim:
+      prim: /World/Valves/North_01/Actuator
+      parts: [Stem, StemNut, Lever, Grip]
+      body0: ""
+      handle_mass_kg: 0.65
+  Pipe_South_01:
+    note: 벽 배관 밸브 (높이 1.5 m). 가로 축, 레버를 아래로 90°
+    pivot_m: [10.210, 0.421, 1.500]
+    axis: [0.000, -1.000, 0.000]
+    grasp_m: [10.097, 0.421, 1.500]
+    approach: [0.000, -1.000, 0.000]
+    jaw: [0.000, 0.000, 1.000]
+    close_angle_deg: 90.0
+    stop: {x_m: 10.210, y_m: 1.271, yaw_deg: -90.0}
+    sim:
+      prim: /World/Valves/South_01/Actuator
+      parts: [Stem, StemNut, Lever, Grip]
+      body0: ""
+      handle_mass_kg: 0.65
+  Pipe_South_02:
+    note: 벽 배관 밸브 (높이 1.5 m). 가로 축, 레버를 아래로 90°
+    pivot_m: [11.579, 1.080, 1.500]
+    axis: [-1.000, 0.000, 0.000]
+    grasp_m: [11.579, 1.193, 1.500]
+    approach: [1.000, 0.000, 0.000]
+    jaw: [0.000, 0.000, -1.000]
+    close_angle_deg: 90.0
+    stop: {x_m: 10.729, y_m: 1.080, yaw_deg: 0.0}
+    sim:
+      prim: /World/Valves/South_02/Actuator
+      parts: [Stem, StemNut, Lever, Grip]
+      body0: ""
+      handle_mass_kg: 0.65
+  Pipe_North_02:
+    note: 벽 배관 밸브 (높이 1.5 m). 가로 축, 레버를 아래로 90°
+    pivot_m: [10.210, 6.579, 1.500]
+    axis: [0.000, 1.000, 0.000]
+    grasp_m: [10.323, 6.579, 1.500]
+    approach: [0.000, 1.000, 0.000]
+    jaw: [0.000, 0.000, 1.000]
+    close_angle_deg: 90.0
+    stop: {x_m: 10.210, y_m: 5.729, yaw_deg: 90.0}
+    sim:
+      prim: /World/Valves/North_02/Actuator
+      parts: [Stem, StemNut, Lever, Grip]
+      body0: ""
+      handle_mass_kg: 0.65

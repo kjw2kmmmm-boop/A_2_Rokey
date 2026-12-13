@@ -1,0 +1,8 @@
+# 작업장 공급 차단 요청 (Task Manager → 시설). 응답은 접수일 뿐 정지 확인이 아니다.
+# 실제 정지는 StationState.supply_flow == FLOW_STOPPED 로 확인한다.
+CommandKey command
+string station_id
+string reason
+---
+bool accepted
+string message
