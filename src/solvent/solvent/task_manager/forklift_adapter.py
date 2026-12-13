@@ -119,6 +119,7 @@ def load_facility_slots(path: Union[str, Path]) -> dict[str, SlotLocation]:
 
 
 LIFT_ACTION = 'lift'
+LOWER_ACTION = 'lower'
 
 
 def slot_location(slots: Mapping[str, SlotLocation], name: str) -> SlotLocation:
@@ -182,7 +183,7 @@ def steps_for_assignment(
             (LIFT_ACTION, source),
             ('drive', destination),
             ('align_dropoff', destination),
-            ('lower', destination),
+            (LOWER_ACTION, destination),
             ('withdraw_forks', destination),
         ))
     )
@@ -237,6 +238,29 @@ class ForkliftSequence:
     def reason(self) -> str:
         """마지막 상태 전이 사유."""
         return self._machine.last_reason
+
+    @property
+    def carrying(self) -> bool:
+        """
+        IBC를 들어 올린 채인지. 인양이 끝났고 하강이 아직 끝나지 않았으면 True.
+
+        유출 대응 중 지게차가 멈추면 IBC가 포크 위에 남아 있을 수 있다. 이때 복구 승인으로
+        같은 단계를 다시 보내면 실제 위치와 단계가 어긋날 수 있어 코어가 막는 데 쓴다.
+        """
+        lower_index = next(index for index, step in enumerate(self.steps)
+                           if step.action == LOWER_ACTION)
+        return self._lift_index < self._index <= lower_index
+
+    @property
+    def possible_locations(self) -> tuple[SlotLocation, ...]:
+        """
+        지게차가 지금 있을 수 있는 칸 좌표: 마지막으로 끝낸 단계와 지금 단계의 목표 칸.
+
+        실제 위치가 아니라 어림값이다. 이동 단계 중에는 두 칸 사이 어딘가에 있다.
+        """
+        last = len(self.steps) - 1
+        indexes = {max(min(self._index - 1, last), 0), min(self._index, last)}
+        return tuple(self.steps[index].location for index in sorted(indexes))
 
     @property
     def active_step(self) -> Optional[ForkliftStep]:
