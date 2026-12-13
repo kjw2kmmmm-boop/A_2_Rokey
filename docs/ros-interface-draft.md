@@ -154,11 +154,17 @@ string reason               # 마지막 전이 사유
 | `/facility/cutoff_supply` | `CutoffSupply.srv` | `CommandKey command, string station_id, string reason` → `bool accepted, string message` | **응답은 정지가 아님.** 정지는 `StationState.supply_flow`로 확인 |
 | `/{robot}/stop` | `StopRobot.srv` | `CommandKey command, uint8 mode(SAFE=0, EMERGENCY=1)` → `bool accepted, string message` | 실제 정지는 `RobotStatus.motion` |
 | `/vision/verify_area` | `VerifyArea.srv` | `string incident_id, uint8 attempt` → `bool success, string message, uint8 verdict(UNKNOWN=0, CLEAN=1, REMAIN=2), SpillRegion[] remaining, std_msgs/Header header` | 임계값 미정. `apply_clean_verdict`로 적용 |
-| `/db/get_history` | `GetHistory.srv` | `string from, string to, string zone, string type` → `bool success, string message, HistoryRecord[] records` | 프런트 `{from,to,zone,type}` / `records[{time,zone,type,result}]`에 맞춤. 최신순 최대 100건 |
+| `/db/get_history` | `GetHistory.srv` | `string from_time, string to, string zone, string type` → `bool success, string message, HistoryRecord[<=100] records` | ROS Python 예약어 때문에 시작일 필드는 `from_time`. 최신순 최대 100건 |
 
 `HistoryRecord.msg` 후보 필드는 `time`(UTC ISO-8601), `zone`, `type`, `result`다. 기존 UI의 `누출·주입·청소·적재` 필터를 유지하고 밸브·에러는 `전체`에서 표시한다. 조회 조건을 먼저 적용한 뒤 최신순 최대 100건을 반환한다. 현재 조회 코드는 UTC 날짜 경계와 누출 행의 구역 필터를 사용한다. 주입·청소·적재의 실제 `task_type` 값은 팀 확인 후 연결한다.
 
 `GetHistory`는 프런트 설정과 기존 공용 상수에서 참조한다. 현재 브랜치와 승인된 `origin/feat/db-history`에는 서비스 및 행 메시지 정의가 없다. `history_store.handle_history_request`가 요청 검증과 응답 생성을 처리하며, 인터페이스 파일과 ROS 서비스 등록은 승인 후 연결한다.
+
+`HistoryRecord.msg` 필드는 `time`(UTC ISO-8601), `zone`, `type`, `result`다. 기존 UI의 `누출·주입·청소·적재` 필터를 유지하고 밸브·에러는 `전체`에서 표시한다. 조회 조건을 먼저 적용한 뒤 최신순 최대 100건을 반환한다. 현재 조회 코드는 UTC 날짜 경계와 누출 행의 구역 필터를 사용한다. 주입·청소·적재의 실제 `task_type` 값은 팀 확인 후 연결한다.
+
+이력 조회 노드는 `history_store.handle_history_request`를 호출한다. 빌드 환경을 적용한 뒤 `ros2 run solvent history_query --ros-args -p db_path:=/절대경로/history.sqlite`로 실행한다. 노드는 기존 SQLite 파일을 읽기 전용으로 연다.
+
+사용자가 `GetHistory` 계약과 구현 진행을 승인했다. 기존 화면 필터와 최대 100건 규칙을 적용하며, `주입·청소·적재`의 실제 작업 코드와 DB 쓰기 이벤트는 담당 코드와 대조해 매핑한다.
 
 ## 4. 액션 (action) 후보
 

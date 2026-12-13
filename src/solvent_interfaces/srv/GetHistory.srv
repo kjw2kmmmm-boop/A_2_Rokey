@@ -1,0 +1,8 @@
+string from_time  # UTC 조회 시작일 또는 시각, 빈 문자열이면 제한 없음
+string to  # UTC 조회 종료일 또는 시각, 빈 문자열이면 제한 없음
+string zone  # 구역 ID, 빈 문자열이면 제한 없음
+string type  # 화면의 이벤트 필터, 빈 문자열이면 전체
+---
+bool success  # 조회 성공 여부
+string message  # 실패 사유
+HistoryRecord[<=100] records  # 최신순, 최대 100건
