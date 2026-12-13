@@ -34,6 +34,7 @@ setup(
             'ridgeback_drive = solvent.nav.ridgeback_drive_node:main',
             'ridgeback_patrol = solvent.nav.patrol_manager:main',
             'ridgeback_scan_adapter = solvent.nav.scan_adapter_node:main',
+            'spill_navigation = solvent.nav.spill_navigation_node:main',
         ],
     },
 )
