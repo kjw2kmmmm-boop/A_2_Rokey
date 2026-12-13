@@ -1,0 +1,54 @@
+# 저장 칸(N_1~S_3)과 작업장(A, B)의 배치 기준 좌표.
+#
+# 출처: isaac_sim/scenes/solvent_warehouse.usda (metersPerUnit = 1, upAxis = Z)
+#   x_m, y_m  = /World/IBC 아래 각 Xform의 xformOp:translate (m)
+#   yaw_deg   = xformOp:rotateZ (deg, 없으면 0). 코드에서 rad로 변환한다.
+#   A, B      = Filling 프림의 station:id 속성으로 확인
+#
+# 주의
+# - IBC·팔레트 조립체의 배치 원점이며, 지게차 접근·정렬 경유점이 아니다.
+# - USD /World와 ROS map 프레임의 정합은 아직 확인되지 않았으므로 map 좌표로 쓰지 않는다.
+# - 에셋 좌표가 바뀌면 이 파일도 같이 고친다. 이름(name)은 normal_scheduler의
+#   TANK_ORDER, STATIONS와 같아야 하며, 하나라도 빠지면 로드 단계에서 거부한다.
+frame_id: isaac_usd_world
+slots:
+- name: N_1
+  usd_prim_path: /World/IBC/Storage/North_1
+  x_m: 3.1
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: N_2
+  usd_prim_path: /World/IBC/Storage/North_2
+  x_m: 4.8
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: N_3
+  usd_prim_path: /World/IBC/Storage/North_3
+  x_m: 6.5
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: S_1
+  usd_prim_path: /World/IBC/Storage/South_1
+  x_m: 3.1
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: S_2
+  usd_prim_path: /World/IBC/Storage/South_2
+  x_m: 4.8
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: S_3
+  usd_prim_path: /World/IBC/Storage/South_3
+  x_m: 6.5
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: A
+  usd_prim_path: /World/IBC/Filling/North_4
+  x_m: 10.9
+  y_m: 6.0
+  yaw_deg: 0.0
+- name: B
+  usd_prim_path: /World/IBC/Filling/South_4
+  x_m: 10.9
+  y_m: 1.0
+  yaw_deg: 180.0

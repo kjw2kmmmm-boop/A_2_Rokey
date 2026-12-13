@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8" /><title>history bridge test</title></head>
+<body data-result="RUNNING">
+<pre id="result">RUNNING</pre>
+<div id="history"></div>
+<script type="module">
+import { categoryLabel, toHistoryRowsFromRecords, toHistoryServiceResponse } from '../js/history_bridge.js';
+import { createHistoryView } from '../js/views/history.js';
+import { CONFIG } from '../js/config.js';
+
+const failures = [];
+function check(name, ok, detail = '') {
+  if (!ok) failures.push(`${name}${detail ? ` (${detail})` : ''}`);
+}
+
+check('leak label', categoryLabel('leak') === '누출');
+check('task label', categoryLabel('task') === '작업');
+check('valve label', categoryLabel('valve') === '밸브');
+check('fault label', categoryLabel('fault') === '에러');
+check('unknown label kept', categoryLabel('other') === 'other');
+check('null label', categoryLabel(null) === '-');
+
+const records = [
+  { time: '2026-12-12T00:00:03.000000Z', zone: 'N1', category: 'leak', result: 'success' },
+  { time: '2026-12-12T00:00:02.000000Z', zone: null, category: 'task', result: 'failed' },
+  { time: '2026-12-12T00:00:01.000000Z', zone: null, category: 'valve', result: 'success' },
+  { time: '2026-12-12T00:00:00.000000Z', zone: null, category: 'fault', result: 'estop' },
+];
+
+const response = toHistoryServiceResponse(records);
+check('record count', response.records.length === 4);
+check('zone fallback', response.records[1].zone === '-', response.records[1].zone);
+check('type label', response.records[0].type === '누출', response.records[0].type);
+check('result kept', response.records[3].result === 'estop', response.records[3].result);
+
+const rows = toHistoryRowsFromRecords(records);
+check('adapter rows', rows.length === 4 && rows[0].type === '누출');
+check('missing array', toHistoryServiceResponse(null).records.length === 0);
+
+const root = document.getElementById('history');
+const fakeClient = { callService: async () => response };
+createHistoryView(root, CONFIG, fakeClient);
+const button = root.querySelector('button.btn-primary');
+check('search button', button !== null);
+button.click();
+await new Promise((resolve) => setTimeout(resolve, 50));
+
+const trs = root.querySelectorAll('tbody tr');
+check('table rows', trs.length === 4, String(trs.length));
+check('table leak', root.textContent.includes('누출'));
+check('table task', root.textContent.includes('작업'));
+check('table valve', root.textContent.includes('밸브'));
+check('table fault', root.textContent.includes('에러'));
+
+const text = failures.length ? `FAIL: ${failures.join(' | ')}` : 'PASS';
+document.getElementById('result').textContent = text;
+document.body.dataset.result = failures.length ? 'FAIL' : 'PASS';
+</script>
+</body>
+</html>
