@@ -45,7 +45,7 @@ class NormalController:
 
     def __init__(
         self, world: WorldState, observation_max_age_sec: float,
-        command_timeout_sec: float, stop_timeout_sec: float,
+        command_timeout_sec: float, stop_timeout_sec: float, *, n1_delivery_trial: bool = False,
     ) -> None:
         """세계 상태와 관측 유효기간, 명령 및 정지 확인 기한을 받는다."""
         for seconds in (observation_max_age_sec, command_timeout_sec, stop_timeout_sec):
@@ -65,6 +65,7 @@ class NormalController:
         self._active: dict[CommandKey, tuple[Assignment, CommandTracker]] = {}
         self._next_id = 1
         self._preferred_station = STATIONS[0]
+        self._n1_delivery_trial = n1_delivery_trial
 
     @property
     def state(self) -> RunState:
@@ -124,6 +125,12 @@ class NormalController:
         ):
             self._fsm.transition(RunState.COMPLETED, now_sec, '6기 원위치 확인')
             return ()
+        if self._n1_delivery_trial:
+            if self._active or not any(tank.tank_id == 'N_1' and tank.location == 'N_1'
+                                       and tank.phase == TankPhase.EMPTY for tank in snapshot):
+                return ()
+            available_stations = available_stations & {'A'}
+            fill_start_allowed = return_allowed = frozenset()
         proposals = propose_work(
             snapshot, available_stations, fill_start_allowed, return_allowed,
             frozenset(self._reservations.snapshot()), self._preferred_station,
@@ -197,6 +204,9 @@ class NormalController:
         if tracker.phase in (CommandPhase.FAILED, CommandPhase.STOPPED, CommandPhase.SUCCEEDED):
             self._reservations.release(key.command_id, assignment.work.resources())
             del self._active[key]
+            if (self._n1_delivery_trial and tracker.phase == CommandPhase.SUCCEEDED
+                    and self.state == RunState.RUNNING):
+                self._fsm.transition(RunState.COMPLETED, now_sec, 'N_1의 A 하역과 포크 인출 확인')
         return applied
 
     @staticmethod

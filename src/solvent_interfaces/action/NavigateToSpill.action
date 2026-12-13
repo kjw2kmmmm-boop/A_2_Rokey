@@ -1,0 +1,16 @@
+# 누출 앞까지 이동 (leak_response 가 보내고 spill_approach 가 받는다). 팔을 접은 뒤에 보낸다
+# 끝나면 로봇 앞이 누출 중심을 향하고 멈춰 있다
+uint8 MODE_APPROACH=1     # 멀리서 접근: 누출에서 안전거리를 두고 선다 (약 0.95 m, 누출이 크면 더 멀리)
+uint8 MODE_ADJUST=2       # 미세 조정: 회전 + 앞뒤 직진으로 distance_m 에 맞춘다
+uint8 mode
+string incident_id        # 누출 사건 ID (로그용)
+std_msgs/Header header    # frame_id: regions 의 좌표 기준. map 만 지원 (비우면 map)
+SpillRegion[] regions     # 누출 범위 (m). 하나 이상 필요
+float64 distance_m        # MODE_ADJUST: 로봇 중심(base_link) ↔ 누출 중심 목표 거리 (m)
+---
+bool success              # 목표 거리·방향에 도착해 멈췄으면 true
+bool stopped              # 실제 속도로 정지를 확인했으면 true. 실패했어도 안전하게 섰는지 알 수 있다
+string message            # 실패 이유 또는 결과 설명
+float64 distance_m        # 멈춘 자리에서 누출 중심까지 거리 (m). 모르면 NaN
+---
+string stage              # PREPARING, MOVING

@@ -209,6 +209,17 @@ main { flex: 1; min-height: 0; padding: var(--gap); overflow: auto; }
 .action-card p { margin: 0; font-size: 13px; }
 .action-card .btn { padding: 12px; font-size: 15px; }
 
+/* 누출 대응 패널 (leaktest.js) */
+.control-extra { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+.control-extra .filters { margin: 0; }
+.control-extra .panel { gap: 10px; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.range-row { display: flex; align-items: center; gap: 8px; color: var(--ink); min-height: 36px; }
+.safety-mode { font-size: 18px; }
+.safety-mode.mode-0 { color: var(--ok); }
+.safety-mode.mode-1, .safety-mode.mode-2 { color: var(--warn); }
+.safety-mode.mode-3, .safety-mode.mode-4 { color: var(--bad); }
+
 /* ── 이력 ────────────────────────────────────────────── */
 #history > .panel { height: 100%; }
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 12px; }
@@ -230,8 +241,8 @@ main { flex: 1; min-height: 0; padding: var(--gap); overflow: auto; }
 .leak-alert { position: fixed; top: 72px; right: 14px; z-index: 25; width: min(470px, calc(100vw - 28px)); max-height: calc(100vh - 86px); overflow: auto; }
 .leak-panel { background: var(--panel); border-radius: 14px; padding: 18px; border: 2px solid var(--bad); border-top-width: 6px; box-shadow: 0 18px 40px rgba(127, 29, 29, .28); }
 .leak-panel h2 { margin: 0 0 12px; color: var(--bad); font-size: 18px; }
-.stepper { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 12px; }
-.stepper li { flex: 1; text-align: center; padding: 7px 2px; border-radius: 8px; background: var(--soft); color: var(--muted); font-size: 12px; border: 1px solid var(--line); }
+.stepper { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 0 12px; }
+.stepper li { flex: 1 0 22%; text-align: center; padding: 7px 2px; border-radius: 8px; background: var(--soft); color: var(--muted); font-size: 12px; border: 1px solid var(--line); }
 .stepper li.done { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
 .stepper li.now { background: var(--warn-bg); color: var(--warn); font-weight: 700; border-color: var(--warn); }
 .leak-result.ok { color: var(--ok); font-weight: 700; }
@@ -252,5 +263,5 @@ main { flex: 1; min-height: 0; padding: var(--gap); overflow: auto; }
   .thumb-list .cam { aspect-ratio: 16 / 10; }
   .panel-map .map-box { height: 52vw; }
   .panel-cams { height: 200px; }
-  .control-grid { grid-template-columns: 1fr; }
+  .control-grid, .control-extra { grid-template-columns: 1fr; }
 }

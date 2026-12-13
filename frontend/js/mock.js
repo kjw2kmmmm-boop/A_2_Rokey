@@ -14,6 +14,18 @@ const CORRIDOR_Y = 3.5; // 중앙 통로 (m)
 const INJECT_PER_TICK = 1.0; // 주입 속도 (%/tick) → 약 10초에 가득
 const CUT_SEC = 6; // '신호 끊기' 버튼 한 번에 끊는 시간
 const LEAK_AT_SEC = 45;
+const LEAK_STAGE_SEC = 3;
+// [단계, 설명, 작업 관리자 mode(SafetyStatus.msg), leak_phase]
+const LEAK_STEPS = [
+  ['detected', '', 1, 'ISOLATING'],
+  ['approaching', '누출 앞으로 이동 중', 1, 'INSPECT_SOURCE'],
+  ['checking', '손목 카메라로 확인 중', 1, 'INSPECT_SOURCE'],
+  ['adjusting', '누출까지 정면 0.990 m, 청소 거리로 이동 중', 1, 'AWAIT_TOOL'],
+  ['cleaning', '1회차 청소 중', 1, 'CLEANING'],
+  ['rechecking', '1회차 청소 결과 확인 중', 1, 'CLEANING'],
+  ['done', '청소 완료, 운영자 복구 승인 대기', 2, 'DONE'],
+];
+const LEAK_DIAMETER = { min: 0.1, default: 0.3, max: 0.45 }; // m
 const MASTER_REST = [1, 6]; // 로봇 대기 구역
 const LIFT_STANDBY_X = 9.0; // 지게차가 주입 중에 비켜서 기다리는 통로 위치
 
@@ -41,6 +53,8 @@ export class MockRosClient extends EventTarget {
     this.injectAt = config.map.injectionBays;
     this.injectTurn = 0;
     this.leak = null;
+    this.leakCount = 0;
+    this.safety = { mode: 0, leak_phase: '', reason: '' };
     this.robots = {
       master: { x: MASTER_REST[0], y: MASTER_REST[1], yaw: -Math.PI / 2, queue: [], state: 'IDLE', task: '대기', battery: 86 },
       lift: { x: 11, y: CORRIDOR_Y, yaw: Math.PI, queue: [], state: 'IDLE', task: '대기', battery: 71 },
@@ -214,21 +228,38 @@ export class MockRosClient extends EventTarget {
       this._emit(T.tankStatus.name, { data: JSON.stringify({ tanks: this.tanks.map((x) => ({ ...x, fill: Math.round(x.fill) })) }) });
     }
 
-    // 누출: 보관 중인 통 하나에서 1회, 대응 단계가 3초마다 진행
-    const stages = ['detected', 'valve_closed', 'cleaning', 'rechecking', 'done'];
-    const k = Math.round((t - LEAK_AT_SEC) * 10);
-    if (k === 0) {
+    // 누출: 보관 중인 통 하나에서 1회 자동으로, 그 밖에는 '누출 시험' 버튼으로
+    if (Math.round((t - LEAK_AT_SEC) * 10) === 0 && !this.leak) {
       const tank = this.tanks.find((x) => x.state === 'STORED' && bayById[x.zone]);
-      if (tank) {
-        const [x, y] = approach(tank.zone);
-        this.leak = { event_id: 1, zone: tank.zone, x, y, source: 'cctv' };
-      }
+      if (tank) this._startLeak(tank.zone, LEAK_DIAMETER.default);
     }
-    if (this.leak && k >= 0 && k % 30 === 0 && k / 30 < stages.length) {
-      const stage = stages[k / 30];
-      this._emit(T.leakEvent.name, { data: JSON.stringify({ ...this.leak, stage }) });
-      if (stage === 'done') this.leak = null;
-    }
+    this._stepLeak();
+    this._emit(T.safetyStatus.name, { run_state: 'RUNNING', recovery_blocker: '', ...this.safety });
+    this._emit(T.leakScenario.name, {
+      data: JSON.stringify({
+        connected: true, diameter: LEAK_DIAMETER,
+        tanks: FACILITY_LAYOUT.bays.map((bay) => ({ id: bay.id, name: `${bay.id} 칸` })),
+        active: this.leak && { tank_id: this.leak.zone, leaking: false, x: this.leak.x, y: this.leak.y, diameter_m: this.leak.diameter },
+      }),
+    });
+  }
+
+  _startLeak(zone, diameter) {
+    const [x, y] = approach(zone);
+    this.leak = { event_id: ++this.leakCount, zone, x, y, source: 'cctv', diameter, startedAt: this.t, step: -1 };
+  }
+
+  /** 누출 대응 단계를 LEAK_STAGE_SEC 초마다 하나씩 진행한다 */
+  _stepLeak() {
+    if (!this.leak) return;
+    const step = Math.floor((this.t - this.leak.startedAt) / LEAK_STAGE_SEC);
+    if (step === this.leak.step || step >= LEAK_STEPS.length) return;
+    this.leak.step = step;
+    const { event_id, zone, x, y, source } = this.leak;
+    const [stage, message, mode, phase] = LEAK_STEPS[step];
+    this.safety = { mode, leak_phase: phase, reason: '누출 감지' };
+    this._emit(this.config.topics.leakEvent.name, { data: JSON.stringify({ event_id, zone, x, y, source, stage, message }) });
+    if (stage === 'done') this.leak = null;
   }
 
   callService(name, type, request, timeoutMs) {
@@ -245,7 +276,13 @@ export class MockRosClient extends EventTarget {
               { time: '2026-12-10 13:20', zone: 'S1', type: '적재', result: '완료' },
             ].filter((r) => (!request.zone || r.zone === request.zone) && (!request.type || r.type === request.type)),
           });
+        } else if (name === S.injectLeak.name) {
+          const ok = !this.leak && !!bayById[request.tank_id];
+          if (ok) this._startLeak(request.tank_id, request.diameter_m);
+          resolve({ success: ok, message: ok ? `${request.tank_id} 칸 앞에 누출 시작` : '이미 누출이 있거나 모르는 탱크입니다' });
         } else {
+          if (name === S.clearLeak.name) this.leak = null;
+          if ([S.clearLeak, S.approveRecovery, S.reset].some((x) => x.name === name)) this.safety = { mode: 0, leak_phase: '', reason: '' };
           resolve({ success: true, message: `MOCK: ${name} 처리됨` });
         }
       }, Math.min(400, timeoutMs));

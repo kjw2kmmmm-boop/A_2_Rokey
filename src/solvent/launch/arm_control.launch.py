@@ -1,5 +1,5 @@
 """
-마스터 로봇 팔 노드(arm_control) 실행: 누출 확인 자세, 접기, 밸브 잠그기.
+마스터 로봇 팔 노드(arm_control) 실행: 누출 확인 자세, 접기, 바닥 닦기, 밸브 잠그기.
 
     ros2 launch solvent arm_control.launch.py    # Isaac Sim (use_sim_time 기본 true)
 
@@ -30,6 +30,7 @@ def generate_launch_description() -> LaunchDescription:
         Node(package='solvent', executable='arm_control', name='arm_control_node', output='screen',
              parameters=[_parameters('amr_control.yaml', 'amr_control_node'),
                          _parameters('leak_inspect.yaml', 'leak_inspect'),
+                         _parameters('clean_area.yaml', 'clean_area'),
                          _parameters('arm_control.yaml', 'arm_control_node'),
                          {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'),
                                                          value_type=bool)}]),

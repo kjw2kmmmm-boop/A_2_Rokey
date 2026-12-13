@@ -1,0 +1,273 @@
+"""
+프론트엔드에서 고른 탱크 앞에 누출을 만들고, 팔이 닦은 자리를 지운다 (Isaac Sim 5.x).
+
+누출 모양·퍼짐·닦기는 팀 에셋 isaac_sim/assets/contamination/spill_live.py 를 그대로 쓴다.
+
+실행 (창고 + 마스터 로봇 씬을 연 상태에서)
+    Window → Script Editor → 이 파일 열기 → Run → ▶ Play
+    다시 실행하면 이전 것을 끄고 새로 시작한다.
+
+토픽 (std_msgs/String JSON. Isaac 의 Python 은 solvent_interfaces 를 못 읽는다)
+    구독 /sim/leak_command  {id, action: spawn | clear, x, y, diameter_m}   ← leak_scenario_node
+    발행 /sim/leak_state    {reply_id, success, message, active, leaking, x, y, diameter_m}
+
+동작
+    1. spawn: 바닥 바로 위에서 방울이 떨어져 웅덩이가 커진다. 요청한 지름이 되면 누출을 멈추고 웅덩이를 굳힌다
+       (그대로 두면 계속 퍼져서 '누출이 안 멈췄다'고 보이고, 닦은 자리로 다시 흘러든다)
+    2. 팔의 link_6 이 아래를 보고 헤드가 바닥에 닿을 높이면 그 자리를 닦고, 청소 도구 모양을 보여 준다
+       (도구는 보이기만 한다. 실제로 잡지 않는다)
+    3. 남은 양이 없으면 active=false
+
+주의: 씬 파일에 저장(Ctrl+S)하지 않는다. /World/LeakScenario 가 팀원 씬에 남는다.
+"""
+import json
+import math
+import os
+import sys
+
+
+def _add_isaac_scripts_to_path() -> None:
+    """isaac_common 이 있는 isaac_sim/scripts 를 sys.path 에 넣는다 (Script Editor 는 __file__ 이 없을 수 있다)."""
+    candidates = []
+    try:
+        candidates.append(os.path.dirname(os.path.abspath(__file__)))
+    except NameError:
+        pass
+    candidates += [os.environ.get('ISAAC_SCRIPTS_DIR', ''), os.getcwd(),
+                   '~/a2_merge/isaac_sim/scripts', '~/project3/A_2_Rokey/isaac_sim/scripts',
+                   '~/A_2_Rokey/isaac_sim/scripts']
+    for folder in (os.path.expanduser(c) for c in candidates if c):
+        if os.path.isfile(os.path.join(folder, 'isaac_common', '__init__.py')):
+            assets = os.path.normpath(os.path.join(folder, '..', 'assets', 'contamination'))
+            for path in (folder, assets):
+                if path not in sys.path:
+                    sys.path.insert(0, path)
+            return
+    raise RuntimeError('isaac_common 폴더를 찾지 못했습니다. ISAAC_SCRIPTS_DIR 환경변수에 '
+                       'isaac_sim/scripts 경로를 넣거나 sys.path 에 직접 추가하세요')
+
+
+_add_isaac_scripts_to_path()
+
+import numpy as np  # noqa: E402,I100
+
+ROOT_PATH = '/World/LeakScenario'
+SPILL_PATH = f'{ROOT_PATH}/Spill'
+TOOL_PATH = f'{ROOT_PATH}/Tool'
+COMMAND_TOPIC = '/sim/leak_command'          # solvent/common/constants.py SIM_LEAK_* 와 같다
+STATE_TOPIC = '/sim/leak_state'
+PUBLISH_PERIOD_SEC = 0.5
+
+DROP_HEIGHT_M = 0.05                          # 방울이 떨어지는 높이 (바닥 위)
+SEVERITY = 'Strong'
+GROW_SPEED = 3.0                              # 웅덩이가 커지는 속도 배율 (지름 0.3 m 까지 약 6초)
+MIN_AREA_M2 = 0.001                           # 남은 넓이가 이보다 작으면 다 닦인 것
+
+# 도구 치수: config/amr_control.yaml tcp_offset_m, config/clean_area.yaml 과 같다
+TCP_OFFSET_M = 0.19
+TOOL_LENGTH_M = 0.40
+HEAD_SIZE_M = (0.07, 0.24, 0.035)            # link_6 프레임 x, y, z
+CLEAN_HEIGHT_M = 0.04                         # 헤드 밑면이 바닥에서 이 안이면 닦는 중
+CLEAN_RADIUS_M = 0.12                         # 헤드 폭의 절반
+CLEAN_DEPTH_RATE_MPS = 0.05                   # 1초에 빨아들이는 깊이 (한 번 지나가면 없어지게)
+SHOW_TOOL_HEIGHT_M = 0.30                     # 이보다 높으면 도구를 숨긴다 (손목 카메라를 가리지 않게)
+MIN_DOWNWARD = 0.9                            # link_6 z 축이 아래를 보는 정도 (cos)
+
+
+def head_position(link6_world: np.ndarray) -> tuple:
+    """link_6 월드 4x4 → (헤드 밑면 가운데 위치 m, 아래를 보는 정도 0~1)."""
+    forward = link6_world[:3, 2]
+    return link6_world[:3, 3] + forward * (TCP_OFFSET_M + TOOL_LENGTH_M), -float(forward[2])
+
+
+def wet_size(model, threshold_m: float, cell_m: float) -> tuple:
+    """젖은 셀로 잰 (지름 m, 넓이 m^2)."""
+    rows, columns = np.nonzero(model.h >= threshold_m)
+    if not len(rows):
+        return 0.0, 0.0
+    span = max(np.ptp(rows), np.ptp(columns)) + 1
+    return float(span * cell_m), float(len(rows) * cell_m ** 2)
+
+
+class LeakScenario:
+    """누출 하나를 만들고 지운다."""
+
+    def __init__(self, stage):
+        """지금 열린 씬에 누출 에셋을 붙이고 ROS 토픽을 연다."""
+        from isaac_common import sim_loop
+        import spill_live
+        self.stage, self.spill_live = stage, spill_live
+        self.controller = None
+        self.center = (0.0, 0.0)
+        self.target_diameter = 0.0
+        self.growing = False
+        self.reply = None
+        self.since_publish = 0.0
+        self.link6_path = self._find_link6()
+        self.tool_op = self._make_tool()
+        self.node, self.publisher = self._start_ros()
+        self.loop = sim_loop.UpdateLoop(self._on_update, 'leak_scenario').start()
+        print(f'[누출] 준비 완료. 로봇 손목 {self.link6_path}')
+
+    def stop(self) -> None:
+        """루프와 ROS 노드를 끄고 만든 prim 을 지운다."""
+        from isaac_common import usd_utils
+        self.loop.stop()
+        self.node.destroy_node()
+        usd_utils.remove_prim_if_exists(self.stage, ROOT_PATH)
+
+    # ── 씬 ───────────────────────────────────────────────
+    def _find_link6(self) -> str:
+        from isaac_common import usd_utils
+        from pxr import UsdPhysics
+        found = usd_utils.find_prims(
+            self.stage, predicate=lambda p: p.GetName() == 'link_6'
+            and p.HasAPI(UsdPhysics.RigidBodyAPI))
+        if not found:
+            raise RuntimeError('link_6 강체를 찾지 못했습니다. 마스터 로봇이 있는 씬인지 확인하세요')
+        return found[0].GetPath().pathString
+
+    def _make_tool(self):
+        from isaac_common import usd_utils
+        from pxr import UsdGeom
+        usd_utils.remove_prim_if_exists(self.stage, ROOT_PATH)
+        UsdGeom.Xform.Define(self.stage, ROOT_PATH)
+        tool = UsdGeom.Xform.Define(self.stage, TOOL_PATH)
+        usd_utils.define_shape(self.stage, f'{TOOL_PATH}/Head', 'cube', HEAD_SIZE_M,
+                               (0.0, 0.0, -HEAD_SIZE_M[2] / 2.0), (0.15, 0.15, 0.17))
+        usd_utils.define_shape(self.stage, f'{TOOL_PATH}/Wand', 'cylinder', (0.016, TOOL_LENGTH_M),
+                               (0.0, 0.0, -TOOL_LENGTH_M / 2.0), (0.75, 0.75, 0.78))
+        UsdGeom.Imageable(tool).MakeInvisible()
+        return usd_utils.set_matrix_pose(tool.GetPrim(), np.eye(4))
+
+    def _spawn(self, x: float, y: float, diameter_m: float) -> None:
+        from pxr import Gf, UsdGeom
+        self._clear()
+        asset = os.path.join(os.path.dirname(self.spill_live.__file__), 'Viscous_Spill.usda')
+        prim = UsdGeom.Xform.Define(self.stage, SPILL_PATH).GetPrim()
+        prim.GetReferences().AddReference(asset)
+        translate = UsdGeom.Xformable(prim).AddTranslateOp()
+        self.controller = self.spill_live.SpillController(self.stage, SPILL_PATH)
+        translate.Set(Gf.Vec3d(x, y, self.controller.floor.z + DROP_HEIGHT_M))
+        self.controller.start(SEVERITY)
+        self.center, self.target_diameter, self.growing = (x, y), diameter_m, True
+
+    def _clear(self) -> None:
+        from isaac_common import usd_utils
+        self.controller, self.growing = None, False
+        usd_utils.remove_prim_if_exists(self.stage, SPILL_PATH)
+
+    # ── ROS ──────────────────────────────────────────────
+    def _start_ros(self) -> tuple:
+        from isaac_common import ros2_bridge
+        ros2_bridge.enable_extension()
+        import rclpy
+        from std_msgs.msg import String
+        self._rclpy, self._string = rclpy, String
+        if not rclpy.ok():
+            rclpy.init()
+        node = rclpy.create_node(f'leak_scenario_sim_{os.getpid()}')
+        node.create_subscription(String, COMMAND_TOPIC, self._on_command, 10)
+        return node, node.create_publisher(String, STATE_TOPIC, 10)
+
+    def _on_command(self, message) -> None:
+        request_id, success, text = None, True, ''
+        try:
+            data = json.loads(message.data)
+            request_id = data['id']
+            if data['action'] == 'spawn':
+                values = [float(data[key]) for key in ('x', 'y', 'diameter_m')]
+                if not all(map(math.isfinite, values)) or values[2] <= 0.0:
+                    raise ValueError(f'위치·지름이 잘못됨: {values}')
+                self._spawn(*values)
+            elif data['action'] == 'clear':
+                self._clear()
+            else:
+                raise ValueError(f'모르는 요청: {data["action"]}')
+        except (KeyError, TypeError, ValueError, RuntimeError) as error:
+            success, text = False, f'{type(error).__name__}: {error}'
+            print(f'[누출] 요청 실패: {text}')
+        if request_id is not None:
+            self._publish(request_id, success, text)
+
+    def _size(self) -> tuple:
+        if self.controller is None:
+            return 0.0, 0.0
+        return wet_size(self.controller.model, self.spill_live.THRESHOLD, self.spill_live.CELL)
+
+    def _publish(self, reply_id=None, success: bool = True, message: str = '') -> None:
+        diameter, _area = self._size()
+        state = {'reply_id': reply_id, 'success': success, 'message': message,
+                 'active': self.controller is not None, 'leaking': self.growing,
+                 'x': self.center[0], 'y': self.center[1], 'diameter_m': round(diameter, 3)}
+        self.publisher.publish(self._string(data=json.dumps(state, ensure_ascii=False)))
+
+    # ── 매 프레임 ────────────────────────────────────────
+    def _on_update(self, dt_sec: float) -> None:
+        self._rclpy.spin_once(self.node, timeout_sec=0.0)
+        head, downward = self._update_tool()
+        if self.controller is not None:
+            if self.growing:
+                self.controller.advance(dt_sec * GROW_SPEED)
+                self._check_grown()
+            else:
+                self._clean(head, downward, dt_sec)
+        self.since_publish += dt_sec
+        if self.since_publish >= PUBLISH_PERIOD_SEC:
+            self.since_publish = 0.0
+            self._publish()
+
+    def _check_grown(self) -> None:
+        if self._size()[0] < self.target_diameter:
+            return
+        self.controller.resolve()
+        self.controller.model.born.clear()               # 떨어지던 방울은 버린다
+        self.controller.model.mobility[:] = 0.0          # 더 퍼지지 않게 굳힌다
+        self.growing = False
+        print(f'[누출] 지름 {self._size()[0]:.2f} m 에서 멈춤')
+
+    def _clean(self, head: np.ndarray, downward: float, dt_sec: float) -> None:
+        self.controller.model.mobility[:] = 0.0          # 격자가 넓어지면 값이 되살아나 다시 굳힌다
+        height = float(head[2]) - self.controller.floor.z
+        if height > CLEAN_HEIGHT_M or downward < MIN_DOWNWARD:
+            self.controller.end_cleaning()
+            return
+        self.controller.begin_cleaning(float(head[0]), float(head[1]), CLEAN_RADIUS_M,
+                                       CLEAN_DEPTH_RATE_MPS)
+        self.controller.advance(dt_sec)
+        if self._size()[1] < MIN_AREA_M2:
+            print('[누출] 다 닦음')
+            self._clear()
+
+    def _update_tool(self) -> tuple:
+        """도구 모양을 손목에 맞추고 (헤드 위치, 아래를 보는 정도) 를 돌려준다."""
+        from isaac_common import usd_utils
+        from pxr import UsdGeom
+        link6 = usd_utils.world_transform(self.stage, self.link6_path)
+        link6[:3, :3] /= np.linalg.norm(link6[:3, :3], axis=0)
+        head, downward = head_position(link6)
+        pose = link6.copy()
+        pose[:3, 3] = head
+        self.tool_op.Set(usd_utils.numpy_to_gf_matrix(pose))
+        tool = UsdGeom.Imageable(self.stage.GetPrimAtPath(TOOL_PATH))
+        if downward > MIN_DOWNWARD and head[2] < SHOW_TOOL_HEIGHT_M:
+            tool.MakeVisible()
+        else:
+            tool.MakeInvisible()
+        return head, downward
+
+
+def start() -> 'LeakScenario':
+    """이전 실행을 끄고 새로 시작한다. 같은 Isaac 안에서 다시 Run 해도 하나만 돈다."""
+    import builtins
+    from isaac_common import usd_utils
+    previous = getattr(builtins, '_leak_scenario', None)
+    if previous is not None:
+        previous.stop()
+    builtins._leak_scenario = LeakScenario(usd_utils.get_stage())
+    return builtins._leak_scenario
+
+
+# Script Editor 는 __name__ 을 '__main__' 으로 두지 않을 수 있어, Isaac 안이면 바로 실행한다
+if __name__ == '__main__' or 'omni.kit.app' in sys.modules:
+    start()

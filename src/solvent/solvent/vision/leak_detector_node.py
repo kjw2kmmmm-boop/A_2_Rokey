@@ -23,7 +23,8 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     process_rate_hz, stale_sec, publish_ui_topics, snapshot_jpeg_quality, spill_publish_period_sec
     status_log_period_sec  이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     detector.* (LeakDetectorParams 와 같은 이름)
-    robot_mask.{enabled, robot_ids, stale_sec}, robot_mask.<id>.{topic, radius_m, height_m}
+    robot_mask.{enabled, robot_ids, stale_sec, startup_wait_sec},
+    robot_mask.<id>.{topic, radius_m, height_m}
     watch_area  고정 카메라 감시 범위: 'tank_areas'(탱크 자리 둘레, 기본) | 'full_frame'(화면 전체)
     tank_areas.{centers_m, size_m, height_m, ring_m, names}  고정 카메라에서 볼 '탱크 자리 둘레 바닥'
     tank_surface.{enabled, body_size_m, body_z_m, exclude_names, max_width_px, pad_px,
@@ -155,6 +156,10 @@ class LeakDetectorNode(Node):
     def _setup_robot_mask(self) -> None:
         self.robot_mask_enabled = bool(self.declare_parameter('robot_mask.enabled', True).value)
         self.robot_stale_sec = float(self.declare_parameter('robot_mask.stale_sec', 1.0).value)
+        # 첫 위치를 기다리는 최대 시간 (s). 0 이면 기다리지 않는다
+        self.robot_wait_sec = float(
+            self.declare_parameter('robot_mask.startup_wait_sec', 0.0).value)
+        self.robot_wait_until: Optional[float] = None
         self.robots: dict = {}
         if not self.robot_mask_enabled:
             self.get_logger().warn('로봇 가리기 꺼짐: 탱크 옆에 선 로봇이 누출로 잡힐 수 있습니다')
@@ -242,6 +247,23 @@ class LeakDetectorNode(Node):
         r['pose'] = (msg.pose.position.x, msg.pose.position.y)
         r['received'] = self._now()
 
+    def _waiting_for_robot_pose(self, now: float) -> bool:
+        """첫 로봇 위치가 오기 전이면 True. 로봇이 고정 카메라의 기준 화면에 들어가지 않게 한다."""
+        missing = [robot_id for robot_id, r in self.robots.items() if r['pose'] is None]
+        if self.robot_wait_sec <= 0.0 or not missing:
+            self.robot_wait_sec = 0.0      # 한 번 시작했으면 다시 기다리지 않는다
+            return False
+        if now <= 0.0:
+            return True                    # /clock 이 아직 안 왔다
+        if self.robot_wait_until is None:
+            self.robot_wait_until = now + self.robot_wait_sec
+            self.get_logger().info(f'로봇 위치를 기다리는 중 (최대 {self.robot_wait_sec:.0f}초): {missing}')
+        if now < self.robot_wait_until:
+            return True
+        self.get_logger().warn(f'로봇 위치가 안 와서 가리지 않고 감시 시작 (오탐 가능): {missing}')
+        self.robot_wait_sec = 0.0
+        return False
+
     def _robot_boxes(self, now: float) -> list:
         boxes = []
         for robot_id, r in self.robots.items():
@@ -316,6 +338,8 @@ class LeakDetectorNode(Node):
     # ── 주기 처리 ───────────────────────────────────────────
     def _process(self) -> None:
         now = self._now()
+        if self.robot_mask_enabled and self._waiting_for_robot_pose(now):
+            return
         boxes = self._robot_boxes(now) if self.robot_mask_enabled else []
         for c in self.channels.values():
             if c.latest is None or now - c.latest_received_sec > self.stale_sec:
