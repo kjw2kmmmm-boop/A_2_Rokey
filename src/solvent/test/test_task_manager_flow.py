@@ -30,7 +30,7 @@ from solvent.vision.spill_tracker import Box
 CONFIG_DIR = Path(__file__).resolve().parents[1] / 'config'
 STEP_SEC = 0.5
 MAX_STEPS = 20000
-SPILL = Box(10.6, 5.0, 11.0, 5.3)   # A 작업장(North_4, x=10.9) 앞 바닥
+SPILL = Box(10.6, 5.0, 11.0, 5.3)   # A 작업장(North_4, x=10.4) 앞 바닥
 
 
 def make_core(valve_close_by: Optional[str] = None) -> tuple[TaskManagerCore, MockWorld]:
