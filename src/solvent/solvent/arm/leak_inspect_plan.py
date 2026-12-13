@@ -13,7 +13,7 @@
 from dataclasses import dataclass, field
 import itertools
 import math
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -193,16 +193,24 @@ def _path_clear(model: ArmModel, a: np.ndarray, b: np.ndarray, floor_z: float,
                    for i in range(count + 1))
 
 
+def _reach(model: ArmModel) -> tuple:
+    """(joint_2 원점 base_link m, 거기서 TCP 까지 갈 수 있는 거리의 상한 m). 링크 길이를 모두 더한 값이다."""
+    points = [frame[:3, 3] for frame in model.link_frames(np.zeros(6))][2:]
+    return points[0], float(sum(np.linalg.norm(b - a) for a, b in zip(points, points[1:])))
+
+
 def plan_look(model: ArmModel, base_in_map: np.ndarray, leak_xy: Sequence[float],
               current_q: Sequence[float], seeds: Sequence[Sequence[float]],
               options: Optional[InspectOptions] = None, floor_z_m: float = 0.0,
-              leak_radius_m: float = 0.0) -> LookPlan:
+              leak_radius_m: float = 0.0,
+              checkpoint: Optional[Callable[[], None]] = None) -> LookPlan:
     """
     손목 카메라가 누출을 내려다보는 관절값과 경로 (지금 자세 → 그 자세, 관절 공간 직선).
 
     model 의 TCP 는 카메라 광학 프레임이어야 한다 (model.tcp = link_6 → 카메라 광학 4x4).
     leak_radius_m: 예상 웅덩이 반경. 이 원(+coverage_margin_m)이 영상에 다 들어오는 후보 중 가장 자세히 보이는 것부터.
     다 들어오는 자세가 없으면 가장 많이 들어오는 자세 (LookPlan.coverage < min_coverage 로 알 수 있다).
+    checkpoint: IK 를 풀기 전마다 부른다. 취소·시간 초과면 여기서 예외를 내서 계산을 끝낸다.
     닿는 자세가 없거나 몸체·바닥에 부딪히면 ValueError → 팔을 움직이지 않는다.
     """
     options = options or InspectOptions()
@@ -211,10 +219,15 @@ def plan_look(model: ArmModel, base_in_map: np.ndarray, leak_xy: Sequence[float]
     floor_base = float((to_base @ floor_point)[2])
     current = np.asarray(current_q, float)
     starts = [current] + [np.asarray(s, float) for s in seeds]
+    shoulder, reach = _reach(model)
     for coverage, mm_per_px, back, height, roll, camera in ranked_views(
             leak_xy, base_in_map, floor_z_m, options, leak_radius_m):
         target = to_base @ camera
+        if np.linalg.norm(target[:3, 3] - shoulder) > reach:
+            continue                       # 팔을 다 펴도 안 닿음: IK 를 풀어 볼 필요가 없다
         for seed in starts:
+            if checkpoint is not None:
+                checkpoint()
             q, pos_err, rot_err = model.ik(target, seed)
             if pos_err > IK_POS_TOL_M or rot_err > IK_ROT_TOL_RAD:
                 continue
@@ -225,3 +238,32 @@ def plan_look(model: ArmModel, base_in_map: np.ndarray, leak_xy: Sequence[float]
             return LookPlan(q, [current, q], camera, back, height, roll, coverage, mm_per_px)
     raise ValueError(f'누출 ({leak_xy[0]:.2f}, {leak_xy[1]:.2f}) 을 내려다볼 팔 자세가 없습니다 '
                      '(정지점이 너무 멀거나 카메라 후보가 닿지 않음: leak_inspect.yaml 확인)')
+
+
+def look_target(boxes: Sequence[Sequence[float]]) -> tuple:
+    """
+    누출 사각형들 [(x_min, y_min, x_max, y_max) m] 을 모두 감싸는 원 ((x, y), 반경 m).
+
+    손목 카메라 판정(wrist_verify)이 사각형 모서리까지 보여야 '없음'이라고 하므로 반경은 대각선의 절반이다.
+    비었거나, 유한하지 않거나, 최소값이 최대값보다 작지 않으면 ValueError.
+    """
+    values = np.asarray([list(box) for box in boxes], float)
+    if values.ndim != 2 or values.shape[1:] != (4,) or not np.isfinite(values).all():
+        raise ValueError('누출 구역(regions)이 비었거나 숫자가 아닙니다')
+    if (values[:, 0] >= values[:, 2]).any() or (values[:, 1] >= values[:, 3]).any():
+        raise ValueError('누출 구역(regions)의 최소값은 최대값보다 작아야 합니다')
+    low, high = values[:, :2].min(axis=0), values[:, 2:].max(axis=0)
+    center = (low + high) / 2.0
+    return (float(center[0]), float(center[1])), float(np.linalg.norm(high - low) / 2.0)
+
+
+def plan_direct(model: ArmModel, base_in_map: np.ndarray, current_q: Sequence[float],
+                goal_q: Sequence[float], options: Optional[PlanOptions] = None,
+                floor_z_m: float = 0.0) -> list:
+    """지금 자세 → goal_q 관절 공간 직선 경로 (rad). 몸체·바닥에 부딪히면 ValueError."""
+    floor_point = np.array([base_in_map[0, 3], base_in_map[1, 3], floor_z_m, 1.0])
+    floor_base = float((np.linalg.inv(base_in_map) @ floor_point)[2])
+    current, goal = np.asarray(current_q, float), np.asarray(goal_q, float)
+    if not _path_clear(model, current, goal, floor_base, options or PlanOptions()):
+        raise ValueError('[UNREACHABLE] 목표 자세로 가는 길에 팔이 몸체나 바닥에 닿습니다')
+    return [current, goal]

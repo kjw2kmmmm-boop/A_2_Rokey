@@ -8,6 +8,7 @@ leak_detector:
     stale_sec: 3.0                # 이 시간 넘게 영상이 안 오면 '감시 불가' 로그
     status_log_period_sec: 1.0    # 이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     publish_ui_topics: false      # false = 로그만 남김. true 로 바꾸면 프론트엔드용 토픽(/leak_event 등)도 보냄
+    spill_publish_period_sec: 1.0 # (publish_ui_topics 일 때) 확정된 바닥 누출 범위를 다시 보내는 주기 (/leak_detector/spill)
     snapshot_jpeg_quality: 70     # (publish_ui_topics 일 때) 되감기용 JPEG 화질
     snapshot_width_px: 640
 

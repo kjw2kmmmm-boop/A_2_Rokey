@@ -487,3 +487,20 @@ def floor_point_from_pixel(u_ratio: float, v_ratio: float, width_px: int, height
     t = -origin[2] / ray[2]
     p = origin + t * ray
     return (float(p[0]), float(p[1]))
+
+
+def floor_bounds_from_contour(contour: list, width_px: int, height_px: int,
+                              calibration: dict) -> Optional[tuple]:
+    """
+    화면 외곽선(비율 점 목록)을 바닥에 내려 감싸는 사각형 (x_min, y_min, x_max, y_max) map m.
+
+    점이 3개보다 적거나 하나라도 바닥을 안 보면 None (일부만으로 범위를 작게 말하지 않는다).
+    """
+    if len(contour) < 3:
+        return None
+    points = [floor_point_from_pixel(u, v, width_px, height_px, **calibration)
+              for u, v in contour]
+    if any(point is None for point in points):
+        return None
+    xs, ys = zip(*points)
+    return (min(xs), min(ys), max(xs), max(ys))

@@ -32,7 +32,9 @@ setup(
     entry_points={
         'console_scripts': [
             'leak_detector = solvent.vision.leak_detector_node:main',
+            'wrist_inspector = solvent.vision.wrist_inspector_node:main',
             'amr_control = solvent.arm.amr_control_node:main',
+            'arm_control = solvent.arm.arm_control_node:main',
         ],
     },
 )

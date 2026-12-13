@@ -71,9 +71,9 @@ class Canceled(RuntimeError):
 class AmrControlNode(Node):
     """CloseValve 액션 서버. 한 번에 한 작업만 받는다."""
 
-    def __init__(self):
+    def __init__(self, node_name: str = 'amr_control_node'):
         """파라미터·밸브 목록을 읽고 토픽·TF·액션을 연다. 설정이 잘못되면 ValueError (노드를 시작하지 않음)."""
-        super().__init__('amr_control_node')
+        super().__init__(node_name)
         self._read_parameters()
         self.valves = load_valves(self._load_valves_file())
         self.model = ArmModel(make_pose(self.arm_mount_xyz_m), tcp_offset_m=self.tcp_offset_m)

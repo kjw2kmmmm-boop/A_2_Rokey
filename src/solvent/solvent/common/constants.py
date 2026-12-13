@@ -40,3 +40,10 @@ ARM_JOINT_STATES_TOPIC = '/m0609/joint_states'     # sensor_msgs/JointState, 팔
 VALVE_STATES_TOPIC = '/valve_states'
 # solvent_interfaces/action/CloseValve (task_manager 가 보냄)
 CLOSE_VALVE_ACTION = '/amr_control/close_valve'
+# solvent_interfaces/action/MoveArm (마스터 로봇 arm_control 이 받음): 누출 확인 자세, 접기
+MOVE_ARM_ACTION = '/arm_control/move_arm'
+
+# 누출 범위 (solvent_interfaces/msg/SpillDetection). leak_detector 가 확정된 바닥 누출을 주기적으로 보낸다
+SPILL_DETECTION_TOPIC = '/leak_detector/spill'
+# 손목 카메라 누출 확인 (solvent_interfaces/srv/VerifyArea). wrist_inspector 가 제공한다
+VERIFY_AREA_SERVICE = '/vision/verify_area'

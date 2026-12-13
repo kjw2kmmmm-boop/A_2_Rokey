@@ -11,6 +11,8 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
 
 발행 (publish_ui_topics 가 true 일 때만)
     /leak_event                         std_msgs/String (JSON)  누출 확정 시 한 번
+    /leak_detector/spill                solvent_interfaces/SpillDetection  확정된 바닥 누출의 범위.
+                                        보이는 동안 spill_publish_period_sec 마다 (표면 누출은 범위가 없어 제외)
     /leak_detector/detections           std_msgs/String (JSON)  카메라별 처리 결과 (process_rate_hz)
     /leak_detector/<id>/snapshot        sensor_msgs/CompressedImage  분석한 프레임 (JPEG, 되감기용)
 
@@ -18,7 +20,7 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     camera_ids
     cameras.<id>.{topic, name, mode, position_m, orientation_wxyz,
                   focal_length_mm, horizontal_aperture_mm}
-    process_rate_hz, stale_sec, publish_ui_topics, snapshot_jpeg_quality
+    process_rate_hz, stale_sec, publish_ui_topics, snapshot_jpeg_quality, spill_publish_period_sec
     status_log_period_sec  이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     detector.* (LeakDetectorParams 와 같은 이름)
     robot_mask.{enabled, robot_ids, stale_sec}, robot_mask.<id>.{topic, radius_m, height_m}
@@ -46,16 +48,18 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, Image
 from solvent.common.constants import (
-    LEAK_DETECTIONS_TOPIC, LEAK_EVENT_TOPIC, LEAK_SNAPSHOT_TOPIC_FORMAT, ROBOT_POSE_TOPIC_FORMAT,
+    LEAK_DETECTIONS_TOPIC, LEAK_EVENT_TOPIC, LEAK_SNAPSHOT_TOPIC_FORMAT, MAP_FRAME,
+    ROBOT_POSE_TOPIC_FORMAT, SPILL_DETECTION_TOPIC,
 )
 from solvent.common.node_runner import run_node
 from solvent.common.payloads import leak_event, LEAK_STAGE_DETECTED
-from solvent.common.ros_msgs import to_json_string
+from solvent.common.ros_msgs import require_positive, to_json_string
 from solvent.vision.leak_color_detector import (
-    floor_point_from_pixel, LeakColorDetector, LeakDetectorParams, mask_bounding_box,
-    region_in_frame, robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK, STATE_OK, STATE_WARMING,
-    tank_area_mask, tank_surface_labels,
+    floor_bounds_from_contour, floor_point_from_pixel, LeakColorDetector, LeakDetectorParams,
+    mask_bounding_box, region_in_frame, robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK, STATE_OK,
+    STATE_WARMING, tank_area_mask, tank_surface_labels,
 )
+from solvent_interfaces.msg import SpillDetection, SpillRegion
 from std_msgs.msg import String
 
 STATE_STALE = 'stale'  # 영상이 안 옴 = 감시 불가
@@ -107,6 +111,9 @@ class LeakDetectorNode(Node):
         self.declare_parameter('snapshot_jpeg_quality', 70)
         self.declare_parameter('snapshot_width_px', 640)
         self.declare_parameter('status_log_period_sec', 1.0)
+        self.spill_period_sec = require_positive(
+            'spill_publish_period_sec',
+            self.declare_parameter('spill_publish_period_sec', 1.0).value)
 
         rate = self.get_parameter('process_rate_hz').value
         if not 0.2 <= rate <= 15.0:
@@ -129,9 +136,12 @@ class LeakDetectorNode(Node):
 
         self.event_pub = None
         self.detections_pub = None
+        self.spill_pub = None
+        self.spill_sent_sec: dict = {}   # event_id → 마지막으로 범위를 보낸 영상 시각
         if self.publish_ui:
             self.event_pub = self.create_publisher(String, LEAK_EVENT_TOPIC, 10)
             self.detections_pub = self.create_publisher(String, LEAK_DETECTIONS_TOPIC, 10)
+            self.spill_pub = self.create_publisher(SpillDetection, SPILL_DETECTION_TOPIC, 10)
         self.timer = self.create_timer(1.0 / rate, self._process)
         status_period = float(self.get_parameter('status_log_period_sec').value)
         self.status_timer = None
@@ -344,6 +354,7 @@ class LeakDetectorNode(Node):
                 regions += [(ZONE_SURFACE, r) for r in surface_regions]
             self._set_state(c, state)
             self._log_regions(c, regions, t, bgr.shape)
+            self._publish_spills(c, regions, t, bgr.shape)
             self._publish_detection(c, t, regions, bgr)
 
     def _update_surface(self, c: CameraChannel, bgr: np.ndarray, t: float,
@@ -458,7 +469,7 @@ class LeakDetectorNode(Node):
                     f'[cam={c.camera_id}][region={zone}-{r.region_id}] 누출 확정: '
                     f'처음 보인 시각 {first} ({t - r.first_seen_sec:.1f}초 전), '
                     f'면적 {r.area_ratio * 100:.2f}%, {where_text}')
-                self._publish_event(c, zone, r, where)
+                self._publish_event(c, zone, r, where, self._floor_bounds(c, zone, r, shape))
 
     def _surface_tank_name(self, label: int) -> str:
         """표면 라벨 번호(1부터) → 탱크 이름."""
@@ -486,14 +497,52 @@ class LeakDetectorNode(Node):
         u, v = r.floor_center()
         return floor_point_from_pixel(u, v, shape[1], shape[0], **c.calibration)
 
-    # ── 프론트엔드 토픽 (publish_ui_topics 일 때만) ─────────
-    def _publish_event(self, c: CameraChannel, zone: str, r, where: Optional[tuple]) -> None:
+    def _floor_bounds(self, c: CameraChannel, zone: str, r, shape: tuple) -> Optional[tuple]:
+        """바닥 누출의 map 사각형 (m). 표면 누출이거나 카메라 위치를 모르면 None."""
+        if zone != ZONE_FLOOR or not c.calibration:
+            return None
+        return floor_bounds_from_contour(r.contour, shape[1], shape[0], c.calibration)
+
+    @staticmethod
+    def _event_id(c: CameraChannel, zone: str, r) -> str:
+        return f'cv-{c.camera_id}-{zone}-{r.region_id}-{int(r.first_seen_sec)}'
+
+    # ── 토픽 (publish_ui_topics 일 때만) ────────────────────
+    def _publish_spills(self, c: CameraChannel, regions: list, t: float, shape: tuple) -> None:
+        """이번 영상에서 보인 확정 바닥 누출의 범위를 주기적으로 보낸다 (퍼지면 값이 커진다)."""
+        if not self.spill_pub:
+            return
+        for zone, r in regions:
+            # 잠깐 가려져 이번 영상에 없는 누출은 옛 범위를 새 시각으로 보내지 않는다
+            if zone != ZONE_FLOOR or not r.confirmed or r.last_seen_sec < t:
+                continue
+            event_id = self._event_id(c, zone, r)
+            if t - self.spill_sent_sec.get(event_id, float('-inf')) < self.spill_period_sec:
+                continue
+            bounds = self._floor_bounds(c, zone, r, shape)
+            if bounds is None:
+                self.get_logger().warn(f'[event={event_id}] 바닥 범위 계산 불가 → 범위를 보내지 않음',
+                                       throttle_duration_sec=10.0)
+                continue
+            self.spill_sent_sec[event_id] = t
+            msg = SpillDetection(event_id=event_id, camera_id=c.camera_id, zone=zone)
+            msg.header.stamp = c.latest.header.stamp
+            msg.header.frame_id = MAP_FRAME
+            msg.regions = [SpillRegion(x_min_m=bounds[0], y_min_m=bounds[1],
+                                       x_max_m=bounds[2], y_max_m=bounds[3])]
+            self.spill_pub.publish(msg)
+
+    def _publish_event(self, c: CameraChannel, zone: str, r, where: Optional[tuple],
+                       bounds: Optional[tuple]) -> None:
         if not self.event_pub:
             return
+        # 범위를 모르면 빈 목록. [[x_min, y_min, x_max, y_max]] map m
+        regions = [list(bounds)] if bounds else []
         data = leak_event(
-            f'cv-{c.camera_id}-{zone}-{r.region_id}-{int(r.first_seen_sec)}', zone,
+            self._event_id(c, zone, r), zone,
             LEAK_STAGE_DETECTED, 'cv', where[0] if where else None, where[1] if where else None,
-            camera_id=c.camera_id, first_seen=r.first_seen_sec, bbox=list(r.bbox))
+            camera_id=c.camera_id, first_seen=r.first_seen_sec, bbox=list(r.bbox),
+            regions=regions)
         self.event_pub.publish(to_json_string(data))
 
     def _publish_detection(self, c: CameraChannel, t: Optional[float], regions: list,
