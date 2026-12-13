@@ -32,11 +32,13 @@ export function createHistoryView(root, config, client) {
 
   search.addEventListener('click', async () => {
     const S = config.services.history;
-    const req = { from: from.value, to: to.value, zone: zone.value, type: type.value };
+    const req = { from_time: from.value, to: to.value, zone: zone.value, type: type.value };
     search.disabled = true;
     status.textContent = '조회 중...';
     try {
-      const rows = toHistoryRows(await client.callService(S.name, S.type, req, config.serviceTimeoutMs));
+      const response = await client.callService(S.name, S.type, req, config.serviceTimeoutMs);
+      if (response.success === false) throw new Error(response.message || '이력 조회에 실패했습니다.');
+      const rows = toHistoryRows(response);
       render(rows);
       status.textContent = `${rows.length}건`;
     } catch (e) {
