@@ -1,0 +1,62 @@
+#usda 1.0
+(
+    defaultPrim = "Spill"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Spill"
+{
+    custom bool spill:leaking = 0
+    custom token spill:severity = "Medium"
+
+    def Material "LiquidMaterial"
+    {
+        token outputs:surface.connect = </Spill/LiquidMaterial/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:clearcoat = 0.32
+            float inputs:clearcoatRoughness = 0.13
+            color3f inputs:diffuseColor = (0.008, 0.034, 0.014)
+            float inputs:ior = 1.46
+            float inputs:metallic = 0
+            float inputs:roughness = 0.16
+            token outputs:surface
+        }
+    }
+
+    def Mesh "Puddle" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = []
+        int[] faceVertexIndices = []
+        rel material:binding = </Spill/LiquidMaterial>
+        point3f[] points = []
+        color3f[] primvars:displayColor = [(0.008, 0.034, 0.014)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def PointInstancer "Droplets"
+    {
+        point3f[] positions = []
+        int[] protoIndices = []
+        rel prototypes = </Spill/Droplets/Prototypes/Drop>
+
+        def "Prototypes"
+        {
+            def Sphere "Drop" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.0035, -0.0035, -0.0035), (0.0035, 0.0035, 0.0035)]
+                rel material:binding = </Spill/LiquidMaterial>
+                double radius = 0.0035
+            }
+        }
+    }
+}
+

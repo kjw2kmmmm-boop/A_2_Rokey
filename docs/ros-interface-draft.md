@@ -1,0 +1,239 @@
+# ROS 2 인터페이스 초안 (팀 합의용)
+
+> **상태: 초안. 아직 `src/solvent_interfaces/`에 파일을 만들지 않았다.** 팀 합의 후 승인된 항목만 추가한다(AGENTS.md 2장).
+> 근거: MODULE_INTERFACE_SPEC I02~I08, SYSTEM_ARCHITECTURE A02/A05/A06, 현재 Mock 구현(`task_manager/`, `facility/`, `vision/`, `history/`).
+
+## 0. 원칙
+
+1. **기존 이름과 타입을 먼저 쓴다.** 프런트(`frontend/js/config.js`)와 팀 계획에 있는 이름은 그대로 둔다.
+2. 표준 메시지로 충분하면 새로 만들지 않는다(`std_srvs/Trigger`, `geometry_msgs/PoseStamped`, `geometry_msgs/Point`).
+3. **명령 응답과 실제 관측을 분리한다.** 서비스·액션 응답의 `accepted`는 "요청을 받았다"는 뜻이고, 완료는 상태 토픽의 관측으로 판단한다(PKG-03 감독기 규칙).
+4. **모르는 값을 표현할 수 있어야 한다.** ROS `bool`은 "모름"을 담지 못하므로 안전 판단에 쓰는 상태는 `uint8` 상수(`UNKNOWN=0`)로, 실수 값은 `NaN`을 "모름"으로 쓴다.
+5. 위치·시간이 있는 메시지는 `std_msgs/Header`(stamp, frame_id)를 넣는다. 단위는 SI이며 필드 이름에 단위를 붙인다.
+6. 명령에는 `CommandKey`(run/task/command ID)를 넣어 늦은·중복 결과를 거른다.
+7. 서비스 응답과 액션 결과에는 `bool success`, `string message`(+ `string failure_code`)를 넣는다.
+8. 로봇별 토픽은 namespace `/master`, `/lift`(프런트 임시값)로 구분한다. **namespace 확정 필요.**
+
+## 1. 기존 이름 (유지)
+
+| 이름 | 타입 | 비고 |
+|---|---|---|
+| `/task_manager/start` | `std_srvs/srv/Trigger` | 명시적 Start |
+| `/task_manager/stop` | `std_srvs/srv/Trigger` | 일반 정지 → 감독기 `request_stop` |
+| `/task_manager/emergency_stop` | `std_srvs/srv/Trigger` | 감독기 `emergency_stop`. 로컬 E-stop을 대체하지 않음 |
+| `/{robot}/robot_pose` | `geometry_msgs/msg/PoseStamped` | |
+| `/{robot}/robot_state` | `std_msgs/msg/String`(JSON) | 당분간 유지, §2의 `RobotStatus`와 병행 후 교체 검토 |
+| `/tank_status` | `std_msgs/msg/String`(JSON) | 당분간 유지, `TankState[]` 교체 검토 |
+| `/leak_event` | `std_msgs/msg/String`(JSON) | UI 단계 이벤트. 중앙 응답 분리(`/leak_response`) 여부 미정 |
+| `/db/get_history` | `solvent_interfaces/srv/GetHistory` | 프런트가 이미 이 이름·타입을 기대함 → §3에 정의 |
+| `/navigate_to_pose`, `/spin` | `nav2_msgs` | nav 노드가 사용 중 |
+
+## 2. 메시지 (msg) 후보
+
+### `CommandKey.msg`
+```
+string run_id      # 실행 ID
+string task_id     # 작업 ID
+string command_id  # 단위 명령 ID (지게차 단계는 <root>/a<시도>/s<순번>-<동작>)
+```
+
+### `StationState.msg` — 작업장 실제 상태 (`/facility/station_state`)
+```
+std_msgs/Header header      # stamp: 관측 시각
+string station_id           # A, B
+uint8 FLOW_UNKNOWN=0
+uint8 FLOW_STOPPED=1
+uint8 FLOW_FLOWING=2
+uint8 supply_flow           # 실제 공급 흐름 관측 (명령 응답 아님)
+uint8 PIPE_UNKNOWN=0
+uint8 PIPE_DISCONNECTED=1
+uint8 PIPE_CONNECTED=2
+uint8 pipe_state
+string tank_id              # 연결/위치한 IBC, 없으면 빈 문자열
+float32 volume_l            # 현재 실제량 (L), 모르면 NaN
+float32 remaining_fill_sec  # 종료까지 남은 시간 (s), 주입 중 아니면 NaN
+```
+→ 감독기 `StationObservation`에 전달한다. `UNKNOWN`은 관측 불가·누락·만료를 포함한다. 아래 공급 차단 판정은 합의되었으며 메시지 이름·형식은 후보다.
+
+#### 합의된 A/B 공급 차단 판정
+
+- 누출 사건이 접수되면 신규 배정을 차단하고, 누출 위치와 관계없이 A/B 모두에 IBC 주입 공급 차단을 요청한다. 90초는 모의 주입 시간이다. 차단 요청은 주입 완료를 기다리지 않으며, 청소 완료는 90초 경과로 판정하지 않는다.
+- 차단 명령 응답은 요청 수락 여부를 나타낸다. 시설이 관측한 Isaac Sim 작업장별 실제 주입 공급 상태로 정지를 판정한다. 동일 실행·작업장의 차단 요청 이후 최신 관측이 `STOPPED`일 때만 해당 작업장의 정지를 확인한다. `FLOWING`, `UNKNOWN`, 이전 실행이나 요청 이전 관측은 정지 미확인으로 처리한다.
+- 양쪽 공급 정지가 확인될 때까지 롤백을 시작하지 않는다. 이 시점까지 실제로 주입된 양은 보존한다. 누출원 상태와 청소 후 오염 상태는 별도로 확인하고, 기존 복구 조건이 충족된 경우에만 남은 양을 주입한다.
+- Isaac의 상태 발행 주기와 실제 출처를 확인한 뒤 관측 유효 시간을 확정한다. 실행 ID의 전달 방식, 기존 토픽 재사용 여부, 차단 명령 ID 대조 가능 여부는 ROS 전송 계약에서 확인한다.
+- 현재 창고 씬, 회전 배관 검토 씬과 V3 기준 소스에서 A/B 공급 흐름 발행 경로를 확인하지 못했다. `fill:volumeLiters`와 `fill:complete`는 IBC 주입량과 목표 도달 여부를 보여준다. 차단 상태의 출처는 Isaac 작업장별 공급 제어기의 실제 동작 상태로 정한다.
+
+### `RobotStatus.msg` — 로봇 실제 상태 (`/{robot}/status`)
+```
+std_msgs/Header header
+string robot_id             # master, lift
+uint8 MOTION_UNKNOWN=0
+uint8 MOTION_STOPPED=1
+uint8 MOTION_MOVING=2
+uint8 motion
+uint8 FORKS_UNKNOWN=0       # 지게차 외에는 UNKNOWN 고정
+uint8 FORKS_LOWERED=1
+uint8 FORKS_RAISED=2
+uint8 forks
+string load_tank_id         # 적재 중인 IBC, 없으면 빈 문자열
+CommandKey current_command  # 수행 중인 명령, 없으면 빈 값
+```
+→ 감독기 `RobotObservation`. 기존 JSON `robot_state`와 병행.
+
+### `TankState.msg`
+```
+std_msgs/Header header
+string tank_id              # N_1 ~ S_3
+string location             # 저장 칸 이름, A, B, 또는 carrier
+uint8 PHASE_UNKNOWN=0       # normal_scheduler.TankPhase + 모름
+uint8 PHASE_EMPTY=1
+uint8 PHASE_IN_TRANSIT=2
+uint8 PHASE_PLACED=3
+uint8 PHASE_FULL=4
+uint8 PHASE_DISCONNECTED=5
+uint8 PHASE_RETURNED=6
+uint8 phase
+float32 volume_l            # L
+float32 mass_kg             # kg
+```
+
+### `PreLiftCheck.msg` — 인양 직전 확인 (`/lift/pre_lift_check`)
+```
+std_msgs/Header header
+CommandKey step             # 인양 단계의 step_key
+string tank_id              # 인식한 IBC
+string location             # 인식한 위치 이름
+uint8 PIPE_UNKNOWN=0
+uint8 PIPE_DISCONNECTED=1
+uint8 PIPE_CONNECTED=2
+uint8 pipe_state
+```
+**보고 주체(지게차 인식/시설) 확정 필요.**
+
+### `SpillRegion.msg` / `SpillDetection.msg` — CV 감지 (`/leak_detector/spill`)
+```
+# SpillRegion.msg : header.frame_id 기준 축 정렬 사각형 (m)
+float64 x_min_m
+float64 y_min_m
+float64 x_max_m
+float64 y_max_m
+```
+```
+# SpillDetection.msg
+std_msgs/Header header      # frame_id 필수 (map 권장)
+string event_id             # 기존 형식 cv-{camera}-{zone}-{region}-{first_seen}
+string camera_id
+string zone
+SpillRegion[] regions
+```
+**CV 영역 형식(사각형/다각형/격자) 확정 필요.** 기존 `/leak_detector/detections`(JSON)는 유지.
+
+### `SafetyStatus.msg` — 감독기 상태 (`/task_manager/safety_status`)
+```
+std_msgs/Header header
+uint8 MODE_CLEAR=0
+uint8 MODE_LEAK_RESPONSE=1
+uint8 MODE_RECOVERING=2
+uint8 MODE_HOLD=3
+uint8 MODE_ESTOP=4
+uint8 mode
+string leak_phase           # ISOLATING / INSPECT_SOURCE / AWAIT_TOOL / CLEANING / DONE / 빈 값
+string incident_id
+bool dispatch_allowed
+bool safety_confirmed       # 공급·로봇 정지가 실제 관측으로 확인됨
+uint8 cleaning_attempt
+bool tie_unresolved         # 양쪽 15초 이내 동률
+string reason               # 마지막 전이 사유
+```
+→ 프런트 상태 표시와 DB 기록 원천.
+
+## 3. 서비스 (srv) 후보
+
+| 이름 | 파일 | 요청 → 응답 | 메모 |
+|---|---|---|---|
+| `/facility/cutoff_supply` | `CutoffSupply.srv` | `CommandKey command, string station_id, string reason` → `bool accepted, string message` | **응답은 정지가 아님.** 정지는 `StationState.supply_flow`로 확인 |
+| `/{robot}/stop` | `StopRobot.srv` | `CommandKey command, uint8 mode(SAFE=0, EMERGENCY=1)` → `bool accepted, string message` | 실제 정지는 `RobotStatus.motion` |
+| `/vision/verify_area` | `VerifyArea.srv` | `string incident_id, uint8 attempt` → `bool success, string message, uint8 verdict(UNKNOWN=0, CLEAN=1, REMAIN=2), SpillRegion[] remaining, std_msgs/Header header` | 임계값 미정. `apply_clean_verdict`로 적용 |
+| `/db/get_history` | `GetHistory.srv` | `string from, string to, string zone, string type` → `bool success, string message, HistoryRecord[] records` | 프런트 `{from,to,zone,type}` / `records[{time,zone,type,result}]`에 맞춤. 최신순 최대 100건 |
+
+`HistoryRecord.msg` 후보 필드는 `time`(UTC ISO-8601), `zone`, `type`, `result`다. 기존 UI의 `누출·주입·청소·적재` 필터를 유지하고 밸브·에러는 `전체`에서 표시한다. 조회 조건을 먼저 적용한 뒤 최신순 최대 100건을 반환한다. 현재 조회 코드는 UTC 날짜 경계와 누출 행의 구역 필터를 사용한다. 주입·청소·적재의 실제 `task_type` 값은 팀 확인 후 연결한다.
+
+`GetHistory`는 프런트 설정과 기존 공용 상수에서 참조한다. 현재 브랜치와 승인된 `origin/feat/db-history`에는 서비스 및 행 메시지 정의가 없다. `history_store.handle_history_request`가 요청 검증과 응답 생성을 처리하며, 인터페이스 파일과 ROS 서비스 등록은 승인 후 연결한다.
+
+## 4. 액션 (action) 후보
+
+### `ForkliftStep.action` — 지게차 단위 동작 (`/lift/step`)
+```
+# goal
+CommandKey step             # step_key
+string action               # drive, align_pickup, insert_forks, lift, drive, align_dropoff, lower, withdraw_forks
+string target               # 저장 칸 또는 A/B
+geometry_msgs/PoseStamped target_pose  # facility_slots.yaml 기준(map 정합 확정 후)
+---
+# result
+bool success
+string failure_code
+string message
+---
+# feedback
+float32 progress            # 0~1
+```
+중앙(`ForkliftSequence`)이 단계를 하나씩 보내고, 인양 전에는 `PreLiftCheck`를 기다린다. 기존 Isaac `forklift_workflow.py`의 이중 스케줄링 방지 협의 필요.
+
+### `FacilityOperation.action` — 배관·주입 (`/facility/operation`)
+```
+# goal
+CommandKey command
+uint8 OP_CONNECT=0
+uint8 OP_DISCONNECT=1
+uint8 OP_ROLLBACK=2
+uint8 OP_FILL=3
+uint8 operation
+string station_id
+string tank_id
+float32 target_l            # FILL만, L (잔량 재주입은 ResumePlan.remaining_l 기준 목표)
+---
+# result
+bool success
+string failure_code
+string message
+float32 final_volume_l      # L
+---
+# feedback
+float32 volume_l
+```
+주입 중단은 액션 취소가 아니라 `CutoffSupply` + `StationState` 관측으로 확인한다(취소 응답 ≠ 공급 정지).
+
+### `CleanArea.action` — 마스터 청소 (`/master/clean`)
+```
+# goal
+string incident_id
+uint8 attempt
+geometry_msgs/Point[] nozzle_targets   # cleaning_targets() 결과, frame은 header 기준
+float32 nozzle_radius_m
+std_msgs/Header header
+---
+# result
+bool success                # 수행 완료일 뿐 CLEAN 아님. 판정은 VerifyArea
+string failure_code
+string message
+---
+# feedback
+uint32 completed_targets
+```
+툴 장착, 실제 노즐 위치 연동, 흡입/닦기 방식 확정 필요.
+
+## 5. 팀에서 결정할 것
+
+| # | 질문 | 추천 | 이유 |
+|---|---|---|---|
+| 1 | 로봇 namespace | `/master`, `/lift` (프런트 임시값 그대로) | 이미 UI가 사용 |
+| 2 | JSON 토픽(`robot_state`, `tank_status`, `leak_event`)을 타입 메시지로 교체할지 | 병행 → 단계적 교체 | UI·DB 깨짐 방지 |
+| 3 | "모름" 표현 | `uint8` 상수 + `NaN` | 안전 판단에 필수 |
+| 4 | CV 영역 형식 | 1차는 사각형 목록 | Mock과 동일, 다각형은 확장 |
+| 5 | 인양 전 확인 보고 주체 | 지게차 인식 + 시설 배관 상태 결합 | 배관 해제는 시설이 실제로 앎 |
+| 6 | 독립 공급 차단 경로 | 시설 노드가 로봇과 무관하게 `CutoffSupply` 처리 | A05 "안전 차단 독립" |
+| 7 | 중앙 누출 응답 토픽 | `/leak_event`와 분리한 `/leak_response` | 자체 이벤트 재구독 방지 |
+| 8 | `GetHistory` 작업 코드 매핑 | 주입·청소·적재에 대응하는 실제 `task_type` 값 확인 | UI 분류 유지 및 최신순 최대 100건 합의, 현재 누출 필터 연결 |
+
+합의되면 `solvent_interfaces`에 승인된 파일만 추가하고, `solvent_interfaces`를 쓰는 노드·프런트(`config.js`, `adapters.js`)를 다시 빌드한다.

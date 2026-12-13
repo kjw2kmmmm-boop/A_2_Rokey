@@ -53,8 +53,8 @@ def test_rotation_vector_matches_axis_angle():
 
 def test_valve_file_has_all_valves_with_unit_axes():
     assert len(VALVES) == 16
-    assert sum(name.endswith('_Outlet') for name in VALVES) == 6
-    assert sum(name.startswith('Pipe_') for name in VALVES) == 4
+    assert sum(name.endswith('_Outlet') for name in VALVES) == 8
+    assert sum(name.endswith('_Top') for name in VALVES) == 8
     for spec in VALVES.values():
         assert np.isclose(np.linalg.norm(spec.axis), 1.0)
         assert abs(spec.approach @ spec.jaw) < 1e-3
@@ -83,7 +83,7 @@ def test_turned_frame_keeps_distance_to_axis_and_rotates_with_handle():
 
 
 def test_waypoints_go_straight_in_along_approach():
-    spec = VALVES['Pipe_South_01']
+    spec = VALVES['IBC_South_1_Outlet']
     points = tcp_waypoints(spec, PlanOptions())
     pre, last = points['approach'][0], points['approach'][-1]
     assert np.allclose(last[:3, 3], spec.grasp_m)

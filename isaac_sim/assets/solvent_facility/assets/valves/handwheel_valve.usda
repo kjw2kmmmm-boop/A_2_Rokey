@@ -1,0 +1,1259 @@
+#usda 1.0
+(
+    defaultPrim = "Valve"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Valve"
+{
+    def "Looks"
+    {
+        def Material "CastBody"
+        {
+            token outputs:surface.connect = </Valve/Looks/CastBody/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.19, 0.23, 0.26)
+                float inputs:metallic = 0.55
+                float inputs:roughness = 0.52
+                token outputs:surface
+            }
+        }
+
+        def Material "MachinedSteel"
+        {
+            token outputs:surface.connect = </Valve/Looks/MachinedSteel/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.59, 0.63, 0.67)
+                float inputs:metallic = 0.8
+                float inputs:roughness = 0.3
+                token outputs:surface
+            }
+        }
+
+        def Material "Fastener"
+        {
+            token outputs:surface.connect = </Valve/Looks/Fastener/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.32, 0.35, 0.39)
+                float inputs:metallic = 0.86
+                float inputs:roughness = 0.32
+                token outputs:surface
+            }
+        }
+
+        def Material "HandlePaint"
+        {
+            token outputs:surface.connect = </Valve/Looks/HandlePaint/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.76, 0.085, 0.055)
+                float inputs:metallic = 0.14
+                float inputs:roughness = 0.43
+                token outputs:surface
+            }
+        }
+
+        def Material "Seal"
+        {
+            token outputs:surface.connect = </Valve/Looks/Seal/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.09, 0.1, 0.11)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.7
+                token outputs:surface
+            }
+        }
+    }
+
+    def Xform "FixedBody" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = 1
+
+        def "Body"
+        {
+            def Cylinder "CastShell" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.0725, -0.131, -0.131), (0.0725, 0.131, 0.131)]
+                double height = 0.145
+                rel material:binding = </Valve/Looks/CastBody>
+                color3f[] primvars:displayColor = [(0.19, 0.23, 0.26)]
+                double radius = 0.131
+                double3 xformOp:translate = (0, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "JointRib_0" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.0075, -0.135, -0.135), (0.0075, 0.135, 0.135)]
+                double height = 0.015
+                rel material:binding = </Valve/Looks/CastBody>
+                color3f[] primvars:displayColor = [(0.19, 0.23, 0.26)]
+                double radius = 0.135
+                double3 xformOp:translate = (-0.058, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "JointRib_1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.0075, -0.135, -0.135), (0.0075, 0.135, 0.135)]
+                double height = 0.015
+                rel material:binding = </Valve/Looks/CastBody>
+                color3f[] primvars:displayColor = [(0.19, 0.23, 0.26)]
+                double radius = 0.135
+                double3 xformOp:translate = (0.058, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+
+        def "Inlet"
+        {
+            def Cylinder "Neck" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.034, -0.104, -0.104), (0.034, 0.104, 0.104)]
+                double height = 0.068
+                rel material:binding = </Valve/Looks/CastBody>
+                color3f[] primvars:displayColor = [(0.19, 0.23, 0.26)]
+                double radius = 0.104
+                double3 xformOp:translate = (-0.102, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Flange" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.014, -0.15, -0.15), (0.014, 0.15, 0.15)]
+                double height = 0.028
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.15
+                double3 xformOp:translate = (-0.129, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Gasket" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.004, -0.109, -0.109), (0.004, 0.109, 0.109)]
+                double height = 0.008
+                rel material:binding = </Valve/Looks/Seal>
+                color3f[] primvars:displayColor = [(0.09, 0.1, 0.11)]
+                double radius = 0.109
+                double3 xformOp:translate = (-0.146, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Washer_1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, 0.11456106203139955, 0.04745274561327113)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, 0.102561064, 0.03706044), (-0.143, 0.12656106, 0.05784505)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, 0.12656106, 0.047452744), (-0.157, 0.12056106, 0.05784505), (-0.157, 0.10856106, 0.05784505), (-0.157, 0.102561064, 0.047452744), (-0.157, 0.10856106, 0.03706044), (-0.157, 0.12056106, 0.03706044), (-0.143, 0.12656106, 0.047452744), (-0.143, 0.12056106, 0.05784505), (-0.143, 0.10856106, 0.05784505), (-0.143, 0.102561064, 0.047452744), (-0.143, 0.10856106, 0.03706044), (-0.143, 0.12056106, 0.03706044)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, 0.04745274561327114, 0.11456106203139955)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, 0.035452746, 0.10416876), (-0.143, 0.059452746, 0.12495337)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, 0.059452746, 0.11456106), (-0.157, 0.053452745, 0.12495337), (-0.157, 0.041452747, 0.12495337), (-0.157, 0.035452746, 0.11456106), (-0.157, 0.041452747, 0.10416876), (-0.157, 0.053452745, 0.10416876), (-0.143, 0.059452746, 0.11456106), (-0.143, 0.053452745, 0.12495337), (-0.143, 0.041452747, 0.12495337), (-0.143, 0.035452746, 0.11456106), (-0.143, 0.041452747, 0.10416876), (-0.143, 0.053452745, 0.10416876)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_3" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, -0.047452745613271126, 0.11456106203139955)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_3" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, -0.059452746, 0.10416876), (-0.143, -0.035452746, 0.12495337)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, -0.035452746, 0.11456106), (-0.157, -0.041452747, 0.12495337), (-0.157, -0.053452745, 0.12495337), (-0.157, -0.059452746, 0.11456106), (-0.157, -0.053452745, 0.10416876), (-0.157, -0.041452747, 0.10416876), (-0.143, -0.035452746, 0.11456106), (-0.143, -0.041452747, 0.12495337), (-0.143, -0.053452745, 0.12495337), (-0.143, -0.059452746, 0.11456106), (-0.143, -0.053452745, 0.10416876), (-0.143, -0.041452747, 0.10416876)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_4" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, -0.11456106203139955, 0.04745274561327115)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_4" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, -0.12656106, 0.03706044), (-0.143, -0.102561064, 0.05784505)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, -0.102561064, 0.047452744), (-0.157, -0.10856106, 0.05784505), (-0.157, -0.12056106, 0.05784505), (-0.157, -0.12656106, 0.047452744), (-0.157, -0.12056106, 0.03706044), (-0.157, -0.10856106, 0.03706044), (-0.143, -0.102561064, 0.047452744), (-0.143, -0.10856106, 0.05784505), (-0.143, -0.12056106, 0.05784505), (-0.143, -0.12656106, 0.047452744), (-0.143, -0.12056106, 0.03706044), (-0.143, -0.10856106, 0.03706044)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_5" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, -0.11456106203139957, -0.04745274561327112)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_5" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, -0.12656106, -0.05784505), (-0.143, -0.102561064, -0.03706044)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, -0.102561064, -0.047452744), (-0.157, -0.10856106, -0.03706044), (-0.157, -0.12056106, -0.03706044), (-0.157, -0.12656106, -0.047452744), (-0.157, -0.12056106, -0.05784505), (-0.157, -0.10856106, -0.05784505), (-0.143, -0.102561064, -0.047452744), (-0.143, -0.10856106, -0.03706044), (-0.143, -0.12056106, -0.03706044), (-0.143, -0.12656106, -0.047452744), (-0.143, -0.12056106, -0.05784505), (-0.143, -0.10856106, -0.05784505)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_6" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, -0.0474527456132712, -0.11456106203139953)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_6" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, -0.059452746, -0.12495337), (-0.143, -0.035452746, -0.10416876)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, -0.035452746, -0.11456106), (-0.157, -0.041452747, -0.10416876), (-0.157, -0.053452745, -0.10416876), (-0.157, -0.059452746, -0.11456106), (-0.157, -0.053452745, -0.12495337), (-0.157, -0.041452747, -0.12495337), (-0.143, -0.035452746, -0.11456106), (-0.143, -0.041452747, -0.10416876), (-0.143, -0.053452745, -0.10416876), (-0.143, -0.059452746, -0.11456106), (-0.143, -0.053452745, -0.12495337), (-0.143, -0.041452747, -0.12495337)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_7" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, 0.04745274561327116, -0.11456106203139954)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_7" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, 0.035452746, -0.12495337), (-0.143, 0.059452746, -0.10416876)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, 0.059452746, -0.11456106), (-0.157, 0.053452745, -0.10416876), (-0.157, 0.041452747, -0.10416876), (-0.157, 0.035452746, -0.11456106), (-0.157, 0.041452747, -0.12495337), (-0.157, 0.053452745, -0.12495337), (-0.143, 0.059452746, -0.11456106), (-0.143, 0.053452745, -0.10416876), (-0.143, 0.041452747, -0.10416876), (-0.143, 0.035452746, -0.11456106), (-0.143, 0.041452747, -0.12495337), (-0.143, 0.053452745, -0.12495337)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_8" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (-0.142, 0.11456106203139953, -0.04745274561327121)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_8" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.157, 0.102561064, -0.05784505), (-0.143, 0.12656106, -0.03706044)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(-0.157, 0.12656106, -0.047452744), (-0.157, 0.12056106, -0.03706044), (-0.157, 0.10856106, -0.03706044), (-0.157, 0.102561064, -0.047452744), (-0.157, 0.10856106, -0.05784505), (-0.157, 0.12056106, -0.05784505), (-0.143, 0.12656106, -0.047452744), (-0.143, 0.12056106, -0.03706044), (-0.143, 0.10856106, -0.03706044), (-0.143, 0.102561064, -0.047452744), (-0.143, 0.10856106, -0.05784505), (-0.143, 0.12056106, -0.05784505)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+        }
+
+        def "Outlet"
+        {
+            def Cylinder "Neck" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.034, -0.104, -0.104), (0.034, 0.104, 0.104)]
+                double height = 0.068
+                rel material:binding = </Valve/Looks/CastBody>
+                color3f[] primvars:displayColor = [(0.19, 0.23, 0.26)]
+                double radius = 0.104
+                double3 xformOp:translate = (0.102, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Flange" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.014, -0.15, -0.15), (0.014, 0.15, 0.15)]
+                double height = 0.028
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.15
+                double3 xformOp:translate = (0.129, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Gasket" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.004, -0.109, -0.109), (0.004, 0.109, 0.109)]
+                double height = 0.008
+                rel material:binding = </Valve/Looks/Seal>
+                color3f[] primvars:displayColor = [(0.09, 0.1, 0.11)]
+                double radius = 0.109
+                double3 xformOp:translate = (0.146, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Washer_1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, 0.11456106203139955, 0.04745274561327113)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_1" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, 0.102561064, 0.03706044), (0.157, 0.12656106, 0.05784505)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, 0.12656106, 0.047452744), (0.143, 0.12056106, 0.05784505), (0.143, 0.10856106, 0.05784505), (0.143, 0.102561064, 0.047452744), (0.143, 0.10856106, 0.03706044), (0.143, 0.12056106, 0.03706044), (0.157, 0.12656106, 0.047452744), (0.157, 0.12056106, 0.05784505), (0.157, 0.10856106, 0.05784505), (0.157, 0.102561064, 0.047452744), (0.157, 0.10856106, 0.03706044), (0.157, 0.12056106, 0.03706044)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, 0.04745274561327114, 0.11456106203139955)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_2" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, 0.035452746, 0.10416876), (0.157, 0.059452746, 0.12495337)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, 0.059452746, 0.11456106), (0.143, 0.053452745, 0.12495337), (0.143, 0.041452747, 0.12495337), (0.143, 0.035452746, 0.11456106), (0.143, 0.041452747, 0.10416876), (0.143, 0.053452745, 0.10416876), (0.157, 0.059452746, 0.11456106), (0.157, 0.053452745, 0.12495337), (0.157, 0.041452747, 0.12495337), (0.157, 0.035452746, 0.11456106), (0.157, 0.041452747, 0.10416876), (0.157, 0.053452745, 0.10416876)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_3" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, -0.047452745613271126, 0.11456106203139955)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_3" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, -0.059452746, 0.10416876), (0.157, -0.035452746, 0.12495337)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, -0.035452746, 0.11456106), (0.143, -0.041452747, 0.12495337), (0.143, -0.053452745, 0.12495337), (0.143, -0.059452746, 0.11456106), (0.143, -0.053452745, 0.10416876), (0.143, -0.041452747, 0.10416876), (0.157, -0.035452746, 0.11456106), (0.157, -0.041452747, 0.12495337), (0.157, -0.053452745, 0.12495337), (0.157, -0.059452746, 0.11456106), (0.157, -0.053452745, 0.10416876), (0.157, -0.041452747, 0.10416876)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_4" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, -0.11456106203139955, 0.04745274561327115)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_4" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, -0.12656106, 0.03706044), (0.157, -0.102561064, 0.05784505)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, -0.102561064, 0.047452744), (0.143, -0.10856106, 0.05784505), (0.143, -0.12056106, 0.05784505), (0.143, -0.12656106, 0.047452744), (0.143, -0.12056106, 0.03706044), (0.143, -0.10856106, 0.03706044), (0.157, -0.102561064, 0.047452744), (0.157, -0.10856106, 0.05784505), (0.157, -0.12056106, 0.05784505), (0.157, -0.12656106, 0.047452744), (0.157, -0.12056106, 0.03706044), (0.157, -0.10856106, 0.03706044)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_5" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, -0.11456106203139957, -0.04745274561327112)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_5" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, -0.12656106, -0.05784505), (0.157, -0.102561064, -0.03706044)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, -0.102561064, -0.047452744), (0.143, -0.10856106, -0.03706044), (0.143, -0.12056106, -0.03706044), (0.143, -0.12656106, -0.047452744), (0.143, -0.12056106, -0.05784505), (0.143, -0.10856106, -0.05784505), (0.157, -0.102561064, -0.047452744), (0.157, -0.10856106, -0.03706044), (0.157, -0.12056106, -0.03706044), (0.157, -0.12656106, -0.047452744), (0.157, -0.12056106, -0.05784505), (0.157, -0.10856106, -0.05784505)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_6" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, -0.0474527456132712, -0.11456106203139953)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_6" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, -0.059452746, -0.12495337), (0.157, -0.035452746, -0.10416876)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, -0.035452746, -0.11456106), (0.143, -0.041452747, -0.10416876), (0.143, -0.053452745, -0.10416876), (0.143, -0.059452746, -0.11456106), (0.143, -0.053452745, -0.12495337), (0.143, -0.041452747, -0.12495337), (0.157, -0.035452746, -0.11456106), (0.157, -0.041452747, -0.10416876), (0.157, -0.053452745, -0.10416876), (0.157, -0.059452746, -0.11456106), (0.157, -0.053452745, -0.12495337), (0.157, -0.041452747, -0.12495337)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_7" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, 0.04745274561327116, -0.11456106203139954)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_7" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, 0.035452746, -0.12495337), (0.157, 0.059452746, -0.10416876)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, 0.059452746, -0.11456106), (0.143, 0.053452745, -0.10416876), (0.143, 0.041452747, -0.10416876), (0.143, 0.035452746, -0.11456106), (0.143, 0.041452747, -0.12495337), (0.143, 0.053452745, -0.12495337), (0.157, 0.059452746, -0.11456106), (0.157, 0.053452745, -0.10416876), (0.157, 0.041452747, -0.10416876), (0.157, 0.035452746, -0.11456106), (0.157, 0.041452747, -0.12495337), (0.157, 0.053452745, -0.12495337)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Cylinder "Washer_8" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "X"
+                float3[] extent = [(-0.002, -0.014, -0.014), (0.002, 0.014, 0.014)]
+                double height = 0.004
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.014
+                double3 xformOp:translate = (0.142, 0.11456106203139953, -0.04745274561327121)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Mesh "Bolt_8" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(0.143, 0.102561064, -0.05784505), (0.157, 0.12656106, -0.03706044)]
+                int[] faceVertexCounts = [6, 6, 4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [5, 4, 3, 2, 1, 0, 6, 7, 8, 9, 10, 11, 0, 1, 7, 6, 1, 2, 8, 7, 2, 3, 9, 8, 3, 4, 10, 9, 4, 5, 11, 10, 5, 0, 6, 11]
+                rel material:binding = </Valve/Looks/Fastener>
+                point3f[] points = [(0.143, 0.12656106, -0.047452744), (0.143, 0.12056106, -0.03706044), (0.143, 0.10856106, -0.03706044), (0.143, 0.102561064, -0.047452744), (0.143, 0.10856106, -0.05784505), (0.143, 0.12056106, -0.05784505), (0.157, 0.12656106, -0.047452744), (0.157, 0.12056106, -0.03706044), (0.157, 0.10856106, -0.03706044), (0.157, 0.102561064, -0.047452744), (0.157, 0.10856106, -0.05784505), (0.157, 0.12056106, -0.05784505)]
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                uniform token subdivisionScheme = "none"
+            }
+        }
+
+        def "Actuator"
+        {
+            def Cylinder "Bonnet" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                uniform token axis = "Z"
+                float3[] extent = [(-0.061, -0.061, -0.021), (0.061, 0.061, 0.021)]
+                double height = 0.042
+                rel material:binding = </Valve/Looks/CastBody>
+                color3f[] primvars:displayColor = [(0.19, 0.23, 0.26)]
+                double radius = 0.061
+                double3 xformOp:translate = (0, 0, 0.135)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cylinder "Packing" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                uniform token axis = "Z"
+                float3[] extent = [(-0.036, -0.036, -0.014), (0.036, 0.036, 0.014)]
+                double height = 0.028
+                rel material:binding = </Valve/Looks/MachinedSteel>
+                color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+                double radius = 0.036
+                double3 xformOp:translate = (0, 0, 0.169)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Cube "StopPlate" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/Fastener>
+                color3f[] primvars:displayColor = [(0.32, 0.35, 0.39)]
+                double size = 1
+                float3 xformOp:scale = (0.104, 0.075, 0.012)
+                double3 xformOp:translate = (0, 0, 0.176)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            }
+        }
+    }
+
+    def Xform "Handle" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        float physics:mass = 1.05
+
+        def Cylinder "Stem" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.019, -0.019, -0.0235), (0.019, 0.019, 0.0235)]
+            double height = 0.047
+            rel material:binding = </Valve/Looks/MachinedSteel>
+            color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+            double radius = 0.019
+            double3 xformOp:translate = (0, 0, 0.196)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Cylinder "StemNut" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.02, -0.02, -0.007), (0.02, 0.02, 0.007)]
+            double height = 0.014
+            rel material:binding = </Valve/Looks/MachinedSteel>
+            color3f[] primvars:displayColor = [(0.59, 0.63, 0.67)]
+            double radius = 0.02
+            double3 xformOp:translate = (0, 0, 0.233)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "Rim"
+        {
+            def Cube "Segment_00" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 90
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.135, 0, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_01" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 101.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.13240601285443612, 0.026337193472177316, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_02" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 112.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.12472373688902372, 0.05166226336928712, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_03" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 123.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.11224839766084362, 0.0750019814576463, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_04" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 135
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.09545941546018392, 0.09545941546018391, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_05" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 146.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.07500198145764632, 0.11224839766084362, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_06" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 157.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.05166226336928713, 0.12472373688902372, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_07" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 168.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.026337193472177327, 0.13240601285443612, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_08" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 180
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (8.266365894244634e-18, 0.135, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_09" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 191.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.026337193472177306, 0.13240601285443612, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_10" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 202.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.051662263369287115, 0.12472373688902372, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_11" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 213.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.07500198145764626, 0.11224839766084364, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_12" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 225
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.09545941546018391, 0.09545941546018392, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_13" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 236.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.11224839766084363, 0.0750019814576463, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_14" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 247.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.12472373688902372, 0.051662263369287136, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_15" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 258.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.13240601285443612, 0.026337193472177365, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_16" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 270
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.135, 1.653273178848927e-17, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_17" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 281.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.13240601285443612, -0.02633719347217733, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_18" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 292.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.12472373688902373, -0.05166226336928711, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_19" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 303.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.11224839766084364, -0.07500198145764626, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_20" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 315
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.09545941546018394, -0.09545941546018391, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_21" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 326.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.0750019814576463, -0.11224839766084362, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_22" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 337.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.0516622633692872, -0.12472373688902369, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_23" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 348.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-0.026337193472177372, -0.1324060128544361, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_24" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 360
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (-2.4799097682733903e-17, -0.135, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_25" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 371.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.026337193472177323, -0.13240601285443612, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_26" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 382.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.051662263369287156, -0.1247237368890237, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_27" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 393.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.07500198145764625, -0.11224839766084364, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_28" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 405
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.0954594154601839, -0.09545941546018394, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_29" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 416.25
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.11224839766084362, -0.0750019814576463, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_30" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 427.5
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.12472373688902369, -0.051662263369287205, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Segment_31" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 438.75
+                float3 xformOp:scale = (0.030592678, 0.022, 0.022)
+                double3 xformOp:translate = (0.1324060128544361, -0.02633719347217738, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+        }
+
+        def "Spokes"
+        {
+            def Cube "Spoke_1" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 30
+                float3 xformOp:scale = (0.135, 0.018, 0.02)
+                double3 xformOp:translate = (0.057157676649772955, 0.032999999999999995, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Spoke_2" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 150
+                float3 xformOp:scale = (0.135, 0.018, 0.02)
+                double3 xformOp:translate = (-0.057157676649772955, 0.032999999999999995, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+
+            def Cube "Spoke_3" (
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+            )
+            {
+                rel material:binding = </Valve/Looks/HandlePaint>
+                color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+                double size = 1
+                float xformOp:rotateZ = 270
+                float3 xformOp:scale = (0.135, 0.018, 0.02)
+                double3 xformOp:translate = (-1.2124003311558796e-17, -0.066, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+            }
+        }
+
+        def Cylinder "Hub" (
+            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            float3[] extent = [(-0.028, -0.028, -0.022), (0.028, 0.028, 0.022)]
+            double height = 0.044
+            rel material:binding = </Valve/Looks/HandlePaint>
+            color3f[] primvars:displayColor = [(0.76, 0.085, 0.055)]
+            double radius = 0.028
+            double3 xformOp:translate = (0, 0, 0.239)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "GraspPoints"
+        {
+            def Xform "East" (
+                doc = "Nominal grasp frame: local X is grip span direction; approach from local +Z."
+            )
+            {
+                float xformOp:rotateZ = 0
+                double3 xformOp:translate = (0.135, 0, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "North" (
+                doc = "Nominal grasp frame: local X is grip span direction; approach from local +Z."
+            )
+            {
+                float xformOp:rotateZ = 90
+                double3 xformOp:translate = (8.266365894244634e-18, 0.135, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "West" (
+                doc = "Nominal grasp frame: local X is grip span direction; approach from local +Z."
+            )
+            {
+                float xformOp:rotateZ = 180
+                double3 xformOp:translate = (-0.135, 1.653273178848927e-17, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+
+            def Xform "South" (
+                doc = "Nominal grasp frame: local X is grip span direction; approach from local +Z."
+            )
+            {
+                float xformOp:rotateZ = 270
+                double3 xformOp:translate = (-2.4799097682733903e-17, -0.135, 0.253)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+            }
+        }
+    }
+
+    def PhysicsRevoluteJoint "Rotate"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </Valve/FixedBody>
+        rel physics:body1 = </Valve/Handle>
+        bool physics:collisionEnabled = 0
+        point3f physics:localPos0 = (0, 0, 0.2)
+        point3f physics:localPos1 = (0, 0, 0.2)
+    }
+}
+

@@ -1,0 +1,53 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+    def Xform "Spill" (
+        prepend references = @./Viscous_Spill.usda@
+    )
+    {
+        double3 xformOp:translate = (0, 0, 0.35)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Cube "Floor"
+    {
+        color3f[] primvars:displayColor = [(0.27, 0.29, 0.3)]
+        double size = 1
+        float3 xformOp:scale = (8, 8, 0.06)
+        double3 xformOp:translate = (0, 0, -0.03)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def RectLight "Light_0"
+    {
+        float inputs:height = 0.24
+        float inputs:intensity = 105
+        float inputs:width = 1.35
+        float3 xformOp:rotateXYZ = (15, 25, 20)
+        double3 xformOp:translate = (-0.45, 0.65, 1.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def RectLight "Light_1"
+    {
+        float inputs:height = 1
+        float inputs:intensity = 65
+        float inputs:width = 1
+        float3 xformOp:rotateXYZ = (-27, -25, 0)
+        double3 xformOp:translate = (0.6, -0.55, 1.25)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Camera "ReviewCamera"
+    {
+        matrix4d xformOp:transform = ( (0.8650311892618034, 0.5017180897718461, 2.7755575615628914e-17, 0), (-0.20581744954049247, 0.3548576716215387, 0.9119842160673545, -0), (0.4575589787873875, -0.7888947910127371, 0.4102252913266233, 0), (0.58, -1, 0.64, 1.0000000000000002) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}
+

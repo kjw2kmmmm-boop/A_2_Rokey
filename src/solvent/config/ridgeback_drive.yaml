@@ -1,0 +1,10 @@
+ridgeback_drive:
+  ros__parameters:
+    joint_names:
+    - dummy_base_prismatic_x_joint
+    - dummy_base_prismatic_y_joint
+    - dummy_base_revolute_z_joint
+    max_linear_speed: 0.3
+    max_angular_speed: 0.5
+    cmd_timeout: 0.5
+    odom_timeout: 0.5

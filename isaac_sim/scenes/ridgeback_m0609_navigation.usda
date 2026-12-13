@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @../assets/ridgeback_m0609/ridgeback_m0609.usd@,
+        @./solvent_warehouse.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "ridgeback"
+{
+    quatd xformOp:orient = (1, 0, 0, 0)
+    double3 xformOp:translate = (1, 6, 0.026)
+}
+
+over "FlatGrid" (
+    active = false
+)
+{
+}
+
+over "World"
+{
+    over "Physics" (
+        active = false
+    )
+    {
+    }
+}
+
