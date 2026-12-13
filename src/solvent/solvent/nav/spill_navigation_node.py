@@ -15,7 +15,7 @@ from nav2_msgs.msg import Costmap
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
+from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
@@ -23,8 +23,21 @@ from tf2_ros import Buffer, TransformListener
 
 from . import spill_names as names
 from .navigation_client import wrap, yaw
-from .spill_geometry import (Disk, candidates, clear_segment, clear_spills,
+from .timing_policy import ClockMonitor, timestamp_valid, yaw_progress_ok
+from .spill_geometry import (Disk, candidates, clear_segment, clear_spills, segment_distance,
                              rotation_adjustment, longitudinal_adjustment, parse_disks)
+
+
+class ReadinessError(RuntimeError):
+    """No motion issued because required observations/endpoints were unavailable."""
+
+
+class NoSafeApproach(RuntimeError):
+    """No safe candidate was found before issuing a motion goal."""
+
+
+class InputRejected(RuntimeError):
+    """Preflight rejected a request before issuing motion."""
 
 
 class NoPath(RuntimeError):
@@ -46,12 +59,12 @@ class SpillNavigationNode(Node):
 
     def __init__(self) -> None:
         super().__init__('spill_navigation_node')
-        defaults = dict(map_frame='map', base_frame='base_link', radius_m=.85,
+        defaults = dict(map_frame='map', base_frame='base_link', radius_m=.88, approach_radius_m=.95, approach_max_distance_m=1.0,
                         home_configured=False, home_pose=[0.,0.,0.],
                         max_reach_m=.9, footprint_radius_m=.68, spill_margin_m=.10,
-                        samples=72, fine_speed_mps=.05, max_adjustment_m=.35,
+                        samples=72, fine_speed_mps=.03, fine_clearance_buffer_m=.025, max_adjustment_m=.35,
                         max_rotation_rad=.785398, xy_tolerance_m=.04,
-                        yaw_tolerance_rad=.087266, fine_tolerance_m=.03,
+                        yaw_tolerance_rad=.087266, fine_tolerance_m=.02,
                         motion_timeout_sec=180., freshness_sec=1., grid_freshness_sec=3.,
                         stop_timeout_sec=15., settle_sec=2., max_recoveries=2,
                         scan_topic=names.SCAN, execute=False,
@@ -62,16 +75,25 @@ class SpillNavigationNode(Node):
                         lateral_tolerance_m=.05, min_translation_m=.01,
                         stationary_linear_mps=.025, stationary_angular_radps=.04,
                         behavior_timeout_sec=30, spin_timeout_sec=60,
-                        planner_id='GridBased',
+                        planner_id='GridBased', tf_future_tolerance_sec=1.,
+                        sensor_future_tolerance_sec=.1, clock_stall_sec=1.,
+                        yaw_max_attempts=3, yaw_min_progress_rad=.005,
                         odom_topic=names.ODOM, costmap_topic=names.COSTMAP)
         for key, val in defaults.items():
             setattr(self, key, self.declare_parameter(key, val).value)
         for key, val in defaults.items():
+            if key in ('tf_future_tolerance_sec', 'sensor_future_tolerance_sec'):
+                if not math.isfinite(getattr(self, key)) or not 0 <= getattr(self, key) <= 1.0:
+                    raise ValueError(f'Invalid {key}')
+                continue
             if type(val) in (float, int) and not (math.isfinite(getattr(self,key))
                                                        and getattr(self,key)>0):
                 raise ValueError(f'Invalid {key}')
-        if (self.radius_m+self.xy_tolerance_m>self.max_reach_m
-                or self.radius_m+self.fine_tolerance_m>self.max_reach_m
+        if not 1 <= self.yaw_max_attempts <= 3:
+            raise ValueError("yaw_max_attempts must be 1..3")
+        if (self.approach_radius_m+self.xy_tolerance_m>self.approach_max_distance_m
+                or self.approach_radius_m <= self.radius_m
+                or self.radius_m+self.fine_tolerance_m>self.max_reach_m+1e-9
                 or self.spill_margin_m<.1 or self.samples>360 or self.footprint_radius_m<.674
                 or len(self.home_pose)!=3 or not all(map(math.isfinite,self.home_pose))
                 or len(self.target_xy)!=2 or not all(map(math.isfinite,self.target_xy))
@@ -81,6 +103,9 @@ class SpillNavigationNode(Node):
         self.busy = False
         self.fault = False
         self.data = {}
+        self.clock_monitor = ClockMonitor()
+        self.motion_issued = False
+        sensor_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.home = tuple(self.home_pose) if self.home_configured else None
         self.disks = ()
         self.active = None
@@ -91,12 +116,24 @@ class SpillNavigationNode(Node):
                                 ('scan',LaserScan,self.scan_topic),
                                 ('grid',Costmap,self.costmap_topic)]:
             qos = (QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
-                   if key=='grid' else qos_profile_sensor_data)
+                   if key=='grid' else sensor_qos)
             self.create_subscription(typ,topic,lambda m,k=key:self.receive(k,m),qos)
-        self.clients = {k:ActionClient(self,t,n) for k,t,n in [
+        self.nav_clients = {k:ActionClient(self,t,n) for k,t,n in [
             ('nav',NavigateToPose,names.NAV),('plan',ComputePathToPose,names.PLAN),
             ('spin',Spin,names.SPIN),('forward',DriveOnHeading,names.FORWARD),
             ('back',BackUp,names.BACK)]}
+
+    def check_clock(self) -> None:
+        """Watch the existing ROS TimeSource using a monotonic timeout."""
+        if not self.get_parameter('use_sim_time').value:
+            raise RuntimeError('use_sim_time must be true')
+        problem = self.clock_monitor.observe(
+            self.get_clock().now().nanoseconds, time.monotonic(),
+            self.clock_stall_sec)
+        if self.clock_monitor.reset_detected:
+            self.fault = True
+        if problem:
+            raise RuntimeError(problem)
 
     def receive(self,key,msg):
         """Cache observation with monotonic reception time."""
@@ -107,12 +144,15 @@ class SpillNavigationNode(Node):
         limit=self.freshness_sec if limit is None else limit
         pair=self.data.get(key)
         if pair is None or time.monotonic()-pair[1]>limit:
-            raise RuntimeError(f'Stale {key}')
+            raise RuntimeError(f'Stale {key}: no data' if pair is None else
+                               f'Stale {key}: receive age={time.monotonic()-pair[1]:.2f}s, limit={limit:.2f}s')
         msg=pair[0]
         stamp=Time.from_msg(msg.header.stamp).nanoseconds
         now=self.get_clock().now().nanoseconds
-        if stamp<=0 or not 0<=now-stamp<=limit*1e9:
-            raise RuntimeError(f'Invalid timestamp: {key}')
+        if not timestamp_valid(stamp, now, limit, self.sensor_future_tolerance_sec):
+            raise RuntimeError(f'Invalid timestamp: {key}; now={now/1e9:.6f}, '
+                               f'stamp={stamp/1e9:.6f}, age={(now-stamp)/1e9:.6f}s, '
+                               f'allowed=[-{self.sensor_future_tolerance_sec}, {limit}]s')
         return msg
 
     def pose(self):
@@ -121,8 +161,10 @@ class SpillNavigationNode(Node):
         age=(self.get_clock().now().nanoseconds-Time.from_msg(t.header.stamp).nanoseconds)/1e9
         p=t.transform
         result=(p.translation.x,p.translation.y,yaw(p.rotation))
-        if not 0<=age<=self.freshness_sec or not all(map(math.isfinite,result)):
-            raise RuntimeError('Stale or invalid TF')
+        if (Time.from_msg(t.header.stamp).nanoseconds <= 0
+                or not -self.tf_future_tolerance_sec <= age <= self.freshness_sec
+                or not all(map(math.isfinite, result))):
+            raise RuntimeError(f'Stale or invalid TF: age={age:.6f}s')
         return result
 
     def pose_msg(self,p):
@@ -139,6 +181,10 @@ class SpillNavigationNode(Node):
         """Check Navigation-owned observations and operation deadline."""
         if not rclpy.ok() or time.monotonic() >= self.operation_deadline:
             raise RuntimeError('Operation deadline or ROS shutdown')
+        self.check_observations()
+
+    def check_observations(self):
+        self.check_clock()
         self.fresh('odom')
         scan = self.fresh('scan')
         if not scan.ranges or not any(
@@ -148,6 +194,14 @@ class SpillNavigationNode(Node):
             raise RuntimeError('No valid scan')
         self.grid()
         self.pose()
+
+    def readiness_problem(self):
+        try:
+            self.check_observations()
+            missing = [key for key, client in self.nav_clients.items() if not client.server_is_ready()]
+            return f'Action servers not ready: {missing}' if missing else None
+        except Exception as exc:
+            return str(exc) or type(exc).__name__
 
     def grid(self):
         """Return fresh global map in configured frame."""
@@ -159,6 +213,7 @@ class SpillNavigationNode(Node):
     def stopped(self):
         """Check observed speed, not merely action completion."""
         try:
+            self.check_clock()
             v=self.fresh('odom').twist.twist
             return (math.hypot(v.linear.x,v.linear.y)<self.stationary_linear_mps
                     and abs(v.angular.z)<self.stationary_angular_radps)
@@ -170,6 +225,7 @@ class SpillNavigationNode(Node):
         deadline = time.monotonic() + self.stop_timeout_sec
         start = None
         last_stamp = None
+        last_sample_wall = None
         while time.monotonic() < deadline and rclpy.ok():
             rclpy.spin_once(self, timeout_sec=.05)
             if monitor:
@@ -177,14 +233,18 @@ class SpillNavigationNode(Node):
             if not self.stopped():
                 start = None
                 last_stamp = None
+                last_sample_wall = None
                 continue
             stamp = Time.from_msg(self.fresh('odom').header.stamp).nanoseconds
             if stamp == last_stamp:
                 continue
-            if last_stamp is not None and stamp < last_stamp:
+            sample_wall = time.monotonic()
+            if (last_stamp is not None and (stamp < last_stamp
+                    or sample_wall - last_sample_wall > self.freshness_sec)):
                 start = None
             last_stamp = stamp
-            start = time.monotonic() if start is None else start
+            last_sample_wall = sample_wall
+            start = sample_wall if start is None else start
             if time.monotonic() - start >= self.settle_sec:
                 return True
         return False
@@ -218,8 +278,8 @@ class SpillNavigationNode(Node):
     def action(self, key, goal):
         """Execute child action; check health throughout acceptance and result."""
         self.interlock()
-        self.get_logger().info(f'Nav2 action: {key}')
-        client=self.clients[key]
+        self.get_logger().info(f'Nav2 action: {key}, goal={goal}')
+        client=self.nav_clients[key]
         if not client.server_is_ready():
             raise RuntimeError(f'Unavailable action {key}')
         deadline=min(self.operation_deadline,time.monotonic()+self.motion_timeout_sec)
@@ -227,6 +287,8 @@ class SpillNavigationNode(Node):
         def feedback(msg):
             recoveries[0]=max(recoveries[0],msg.feedback.number_of_recoveries)
         kwargs={'feedback_callback':feedback} if key=='nav' else {}
+        if key != "plan":
+            self.motion_issued = True
         self.pending=client.send_goal_async(goal,**kwargs)
         self.active=self.wait_future(self.pending,deadline,True)
         self.pending=None
@@ -241,8 +303,9 @@ class SpillNavigationNode(Node):
             # During any motion, stop before entering conservative spill clearance.
             if key!='plan':
                 p=self.pose()
-                if not self.clear(p,p):
-                    raise RuntimeError('Current footprint clearance violated')
+                problem = self.clearance_problem(p,p)
+                if problem:
+                    raise RuntimeError('Current footprint clearance violated: ' + problem)
             rclpy.spin_once(self, timeout_sec=.03)
         result=future.result()
         if result.status not in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED,
@@ -260,11 +323,19 @@ class SpillNavigationNode(Node):
         self.interlock()
         return result.result
 
+    def clearance_problem(self, a, b, extra=0.0):
+        """Check hard clearance, or an expanded preflight envelope when requested."""
+        if not clear_segment(self.grid(), a, b, self.footprint_radius_m + extra):
+            return 'Costmap obstacle/unknown/boundary'
+        for disk in self.disks:
+            if not clear_spills(a,b,self.footprint_radius_m,(disk,),self.spill_margin_m + extra):
+                d = segment_distance(disk.x,disk.y,a,b)
+                minimum = disk.radius+self.footprint_radius_m+self.spill_margin_m+extra
+                return f'spill clearance: center=({disk.x:.3f},{disk.y:.3f}), distance={d:.3f}m, required>{minimum:.3f}m'
+        return None
+
     def clear(self,a,b):
-        """Check walls and all retained spill bounding disks."""
-        return (clear_segment(self.grid(),a,b,self.footprint_radius_m)
-                and clear_spills(a,b,self.footprint_radius_m,self.disks,
-                                 self.spill_margin_m))
+        return self.clearance_problem(a,b) is None
 
     def plan(self, p):
         """Compute and validate a path, including swept spill clearance."""
@@ -286,27 +357,41 @@ class SpillNavigationNode(Node):
                 and all(self.clear(a,b) for a,b in zip(points,points[1:])))
 
     def rotate(self, heading, tolerance):
-        """Spin only with verified clearance and verify resulting yaw."""
-        p=self.pose()
-        error=wrap(heading-p[2])
-        if abs(error)>tolerance:
-            if not self.clear(p,p):
+        """Bounded residual correction; no blind retries without progress."""
+        previous = None
+        for attempt in range(self.yaw_max_attempts + 1):
+            self.interlock()
+            p = self.pose()
+            error = wrap(heading - p[2])
+            self.get_logger().info(
+                f'Yaw check {attempt}: target={math.degrees(heading):.2f} deg, '
+                f'actual={math.degrees(p[2]):.2f} deg, error={math.degrees(error):.2f} deg')
+            if abs(error) <= tolerance:
+                return
+            if attempt == self.yaw_max_attempts:
+                break
+            if previous is not None and not yaw_progress_ok(previous, error, self.yaw_min_progress_rad):
+                raise RuntimeError(f'Yaw correction not converging: residual={math.degrees(error):.2f} deg')
+            if not self.clear(p, p):
                 raise RuntimeError('Rotation clearance unavailable')
-            goal=Spin.Goal()
-            goal.target_yaw=error
-            goal.time_allowance.sec=self.spin_timeout_sec
-            self.action('spin',goal)
-        if abs(wrap(heading-self.pose()[2]))>tolerance:
-            raise RuntimeError('Yaw tolerance exceeded')
+            previous = error
+            goal = Spin.Goal()
+            goal.target_yaw = float(error)
+            goal.time_allowance.sec = self.spin_timeout_sec
+            self.action('spin', goal)
+        raise RuntimeError(f'Yaw tolerance exceeded: residual={math.degrees(error):.2f} deg, '
+                           f'tolerance={math.degrees(tolerance):.2f} deg')
 
     def navigate(self, p):
         """Navigate with existing Nav2 controller and validate final pose."""
         goal=NavigateToPose.Goal()
         goal.pose=self.pose_msg(p)
         self.action('nav',goal)
-        if math.dist(self.pose()[:2],p[:2])>self.xy_tolerance_m:
-            raise RuntimeError('Position tolerance exceeded')
-        self.rotate(p[2],self.yaw_tolerance_rad)
+        actual = self.pose()
+        error = math.dist(actual[:2], p[:2])
+        self.get_logger().info(f'Position check: target={p}, actual={actual}, error={error:.4f}m')
+        if error > self.xy_tolerance_m:
+            raise RuntimeError(f'Position tolerance exceeded: {error:.4f}m > {self.xy_tolerance_m:.4f}m')
 
     def perform(self, operation: str, target: tuple | None) -> None:
         """Execute one independent operation; no mission or Task state machine."""
@@ -314,54 +399,78 @@ class SpillNavigationNode(Node):
         if not self.settle():
             raise RuntimeError('Initial stop not confirmed')
         initial = self.pose()
-        if not self.clear(initial, initial):
-            raise RuntimeError('Initial footprint clearance unavailable')
+        problem = self.clearance_problem(initial,initial)
+        if problem:
+            raise InputRejected('Initial footprint clearance unavailable: ' + problem)
         if operation == 'return_home':
             if self.home is None:
                 raise RuntimeError('Home pose not configured')
             if not self.clear(self.home,self.home) or not self.plan(self.home):
-                raise RuntimeError('Home path blocked')
+                raise NoSafeApproach('Home path blocked; no motion issued')
             self.navigate(self.home)
+            self.rotate(self.home[2], self.yaw_tolerance_rad)
             if math.dist(self.pose()[:2], self.home[:2]) > self.xy_tolerance_m:
                 raise RuntimeError('Home position tolerance exceeded')
             return
         if target is None:
             raise ValueError('Target required')
         if operation == 'approach':
-            for xy in candidates(target,self.pose(),self.radius_m,self.samples):
+            for xy in candidates(target,self.pose(),self.approach_radius_m,self.samples):
                 self.interlock()
                 p=(*xy,math.atan2(target[1]-xy[1],target[0]-xy[0]))
-                if self.clear(p,p) and self.plan(p):
+                if (clear_segment(self.grid(),p,p,self.footprint_radius_m+self.xy_tolerance_m)
+                        and clear_spills(p,p,self.footprint_radius_m+self.xy_tolerance_m,self.disks,self.spill_margin_m)
+                        and self.plan(p)):
+                    self.get_logger().info(f'Selected approach pose: {p}')
                     self.navigate(p)
                     actual = self.pose()
                     self.rotate(math.atan2(target[1]-actual[1], target[0]-actual[0]),
                                 self.yaw_tolerance_rad)
                     break
             else:
-                raise RuntimeError('No safe reachable approach')
+                raise NoSafeApproach('No safe reachable approach')
         else:
-            heading,_=rotation_adjustment(self.pose(),target,self.radius_m,
-                                          self.max_rotation_rad,self.max_adjustment_m)
+            try:
+                heading, predicted_delta = rotation_adjustment(initial,target,self.radius_m,
+                                              self.max_rotation_rad,self.max_adjustment_m)
+            except ValueError as exc:
+                raise InputRejected(str(exc)) from exc
+            predicted_end = (initial[0]+predicted_delta*math.cos(heading),
+                             initial[1]+predicted_delta*math.sin(heading))
+            problem = self.clearance_problem(initial,predicted_end, self.fine_clearance_buffer_m if abs(predicted_delta)>self.min_translation_m else 0.0)
+            if problem:
+                raise InputRejected('Fine translation blocked before rotation: '+problem)
+            self.get_logger().info(f'Fine request: yaw={math.degrees(wrap(heading-initial[2])):.2f}deg, translation={predicted_delta:.3f}m')
             self.rotate(heading,self.fine_yaw_tolerance_rad)
             p=self.pose()
             delta=longitudinal_adjustment(p,target,self.radius_m,self.lateral_tolerance_m,self.max_adjustment_m)
             end=(p[0]+delta*math.cos(p[2]),p[1]+delta*math.sin(p[2]))
-            if not self.clear(p,end):
-                raise RuntimeError('Fine translation blocked')
+            problem = self.clearance_problem(p,end, self.fine_clearance_buffer_m if abs(delta)>self.min_translation_m else 0.0)
+            if problem:
+                raise InputRejected('Fine translation blocked: '+problem)
+            self.get_logger().info(f'Fine translation: {delta:+.3f}m; preflight buffer={self.fine_clearance_buffer_m:.3f}m')
             if abs(delta)>self.min_translation_m:
                 goal=DriveOnHeading.Goal() if delta>0 else BackUp.Goal()
                 goal.target.x=delta
                 goal.speed=self.fine_speed_mps
                 goal.time_allowance.sec=self.behavior_timeout_sec
                 self.action('forward' if delta>0 else 'back',goal)
-        p=self.pose()
-        if not self.clear(p,p):
-            raise RuntimeError('Final footprint clearance unavailable')
+            else:
+                self.get_logger().info('Fine translation skipped: within minimum motion threshold')
+        self.check_work_pose(self.pose(), target, operation)
+
+    def check_work_pose(self, p, target, operation):
+        problem = self.clearance_problem(p,p)
+        if problem:
+            raise RuntimeError('Final footprint clearance unavailable: '+problem)
         d=math.dist(p[:2],target)
         heading=math.atan2(target[1]-p[1],target[0]-p[0])
         tolerance=self.xy_tolerance_m if operation == 'approach' else self.fine_tolerance_m
-        if abs(d-self.radius_m)>tolerance or d>self.max_reach_m:
-            raise RuntimeError('Final reach tolerance exceeded')
+        desired = self.approach_radius_m if operation == 'approach' else self.radius_m
+        maximum = self.approach_max_distance_m if operation == 'approach' else self.max_reach_m
+        if abs(d-desired)>tolerance or d>maximum:
+            raise RuntimeError(f'Final distance tolerance exceeded: actual={d:.4f}m, target={desired:.4f}m, tolerance={tolerance:.4f}m, maximum={maximum:.4f}m')
+        self.get_logger().info(f'Final work pose={p}, distance={d:.4f}m, yaw_error={math.degrees(wrap(heading-p[2])):.2f}deg')
         if abs(wrap(heading-p[2]))>self.yaw_tolerance_rad:
             raise RuntimeError('Final heading tolerance exceeded')
 
@@ -369,6 +478,8 @@ class SpillNavigationNode(Node):
                       hazards: tuple[Disk, ...] = ()) -> MotionResult:
         """Local callable for a future adapter; call from a non-callback thread.
 
+        Caller supplies all current hazard disks, including independent spills.
+        No hazard is inferred, cleared or replaced by this node.
         Caller must ensure exclusive Nav2 ownership and arm travel posture.
         No operation may run concurrently with an executor spinning this node.
         """
@@ -386,27 +497,40 @@ class SpillNavigationNode(Node):
         if not self.execute:
             return MotionResult(False, False, 'Preview only; execution disabled')
         self.busy = True
+        self.motion_issued = False
         self.disks = tuple(hazards)
         self.operation_deadline = time.monotonic() + self.motion_timeout_sec
         try:
-            # Allow TF/sensors/action discovery to initialize without issuing motion.
+            # Report which prerequisite is missing, not just a generic timeout.
             ready_until = min(self.operation_deadline, time.monotonic() + self.readiness_timeout_sec)
+            previous_reason = None
+            last_report = 0.0
             while True:
-                rclpy.spin_once(self, timeout_sec=.1)
-                try:
-                    self.interlock()
-                    if all(client.server_is_ready() for client in self.clients.values()):
-                        break
-                except Exception as exc:
-                    self.get_logger().debug(str(exc))
+                if not rclpy.ok():
+                    raise RuntimeError('ROS shutdown during readiness')
+                rclpy.spin_once(self, timeout_sec=.05)
+                reason = self.readiness_problem()
+                if reason is None:
+                    self.get_logger().info('READY: clock, odom, scan, costmap, TF, Nav2 actions')
+                    break
+                if previous_reason is None or time.monotonic() - last_report > 2.0:
+                    self.get_logger().warn(f'Waiting for Navigation: {reason}')
+                    previous_reason, last_report = reason, time.monotonic()
                 if time.monotonic() >= ready_until:
-                    raise RuntimeError('Navigation readiness timeout')
+                    raise ReadinessError(f'Navigation readiness timeout: {reason}')
             self.perform(operation, target)
             if not self.settle():
                 raise RuntimeError('Stop unconfirmed')
             final_pose = self.pose()
-            if not self.clear(final_pose, final_pose):
-                raise RuntimeError('Final stop footprint clearance unavailable')
+            problem = self.clearance_problem(final_pose,final_pose)
+            if problem:
+                raise RuntimeError('Final stop footprint clearance unavailable: '+problem)
+            if operation == 'return_home':
+                if (math.dist(final_pose[:2],self.home[:2]) > self.xy_tolerance_m
+                        or abs(wrap(self.home[2]-final_pose[2])) > self.yaw_tolerance_rad):
+                    raise RuntimeError('Home pose drifted outside tolerance after settling')
+            else:
+                self.check_work_pose(final_pose,target,operation)
             return MotionResult(True, True, 'OK', final_pose)
         except (Exception, KeyboardInterrupt) as exc:
             self.get_logger().error(f'Operation failed: {exc or "interrupted"}')
@@ -416,8 +540,19 @@ class SpillNavigationNode(Node):
                 stopped = self.settle(monitor=False)
             except (Exception, KeyboardInterrupt) as stop_exc:
                 self.get_logger().error(f'Stop unconfirmed: {stop_exc}')
-            self.fault = True
-            return MotionResult(False, stopped, str(exc) or 'Interrupted')
+            actual_pose = None
+            if stopped:
+                try:
+                    actual_pose = self.pose()
+                except Exception as pose_exc:
+                    self.get_logger().warn(f'Final pose unavailable: {pose_exc}')
+            recoverable = (isinstance(exc, (ReadinessError, NoSafeApproach, InputRejected))
+                           and not self.motion_issued and stopped
+                           and not self.clock_monitor.reset_detected and not self.fault)
+            self.fault = not recoverable
+            if recoverable:
+                self.get_logger().warn('No motion issued and stop confirmed; retry only after prerequisites are fixed')
+            return MotionResult(False, stopped, str(exc) or 'Interrupted', actual_pose)
         finally:
             self.busy = False
 

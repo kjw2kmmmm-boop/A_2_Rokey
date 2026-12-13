@@ -16,17 +16,17 @@
     odom_topic: odom
     costmap_topic: global_costmap/costmap_raw
     planner_id: GridBased
-    radius_m: 0.85 # trial distance to target; not a verified tool reach
+    radius_m: 0.88 # fine target distance; not a verified tool reach
     max_reach_m: 0.90
     footprint_radius_m: 0.68 # conservative disk for current Nav2 footprint
     spill_margin_m: 0.10
     samples: 72
-    fine_speed_mps: 0.05
+    fine_speed_mps: 0.03
     max_adjustment_m: 0.35
     max_rotation_rad: 0.785398
     xy_tolerance_m: 0.04
     yaw_tolerance_rad: 0.087266
-    fine_tolerance_m: 0.03
+    fine_tolerance_m: 0.02
     fine_yaw_tolerance_rad: 0.0349066
     lateral_tolerance_m: 0.05
     min_translation_m: 0.01
@@ -41,3 +41,11 @@
     behavior_timeout_sec: 30
     spin_timeout_sec: 60
     max_recoveries: 2
+    approach_radius_m: 0.95
+    approach_max_distance_m: 1.0
+    fine_clearance_buffer_m: 0.025
+    tf_future_tolerance_sec: 1.0
+    sensor_future_tolerance_sec: 0.1
+    clock_stall_sec: 1.0
+    yaw_max_attempts: 3
+    yaw_min_progress_rad: 0.005
