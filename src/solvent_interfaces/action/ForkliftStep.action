@@ -1,0 +1,11 @@
+# 지게차 단위 동작 (Task Manager → 지게차). 인양 전 확인은 Task Manager가 관측으로 한다.
+CommandKey step             # 단계 고유 키
+string action               # drive, align_pickup, insert_forks, lift, align_dropoff, lower, withdraw_forks
+string target               # 저장 칸 이름 또는 A/B
+geometry_msgs/PoseStamped target_pose  # 대상 위치 (facility_slots.yaml 기준)
+---
+bool success
+string failure_code
+string message
+---
+float32 progress            # 0~1
