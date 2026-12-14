@@ -9,23 +9,32 @@ rosbridge(9090), web_video_server(8080), 프론트엔드(http://localhost:8000/#
 이 launch 는 주행 명령을 보내지 않는다. 화면에서 작업을 시작하기 전에 RViz 에서 라이다 점이 지도와 겹치는지 확인한다.
 
 인자
-  initial_x / initial_y / initial_yaw   로봇이 지금 있는 map 위치 (m, rad). 기본은 씬의 시작 위치.
-                                        로봇이 움직인 뒤 다시 켤 때는 지금 위치를 넣거나 RViz 2D Pose Estimate 로 고친다
+  initial_x / initial_y / initial_yaw   Isaac 을 재생할 때 로봇이 있던 map 위치 (m, rad). 기본은 씬의 시작 위치.
+                                        지금 위치는 여기에 /odom (재생 뒤 움직인 만큼) 을 더해 구한다.
+                                        /odom 이 안 오면 켜지 않는다 (틀린 위치로 주행하지 않게)
+  odom_timeout_sec   /odom 을 기다리는 시간
   repo_dir   maps/, rviz/, frontend/ 가 있는 저장소 폴더. 기본은 이 파일이 있는 저장소 (--symlink-install 빌드)
   rviz       true | false
   facility, leak_cause   leak_response.launch.py 로 그대로 넘긴다
 """
+import math
 import os
 from pathlib import Path
 import tempfile
+import time
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
-    DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction)
+    DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, LogInfo, OpaqueFunction)
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from nav_msgs.msg import Odometry
+import rclpy
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.qos import qos_profile_sensor_data
+from solvent.common.geometry import normalize_angle, quaternion_to_yaw, rotate_2d
 import yaml
 
 SHARE = Path(get_package_share_directory('solvent'))
@@ -33,6 +42,34 @@ SOURCE_REPO = Path(__file__).resolve().parents[3]
 MAP_FILE = 'maps/solvent_facility/solvent_facility_v2.yaml'
 RVIZ_FILE = 'rviz/ridgeback_navigation.rviz'
 FRONTEND_SERVER = 'frontend/tools/serve.py'
+ODOM_TOPIC = '/odom'
+
+
+def _pose_now(start: tuple, timeout_sec: float) -> tuple:
+    """재생할 때 위치 start (x, y, yaw) 에 /odom 을 더한 지금 map 위치. 안 오면 RuntimeError."""
+    context = rclpy.Context()
+    rclpy.init(context=context)
+    node = rclpy.create_node('leak_response_start_pose', context=context)
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(node)
+    received = []
+    node.create_subscription(Odometry, ODOM_TOPIC, received.append, qos_profile_sensor_data)
+    deadline = time.monotonic() + timeout_sec
+    try:
+        while not received and time.monotonic() < deadline:
+            executor.spin_once(timeout_sec=0.1)
+    finally:
+        executor.shutdown()
+        node.destroy_node()
+        rclpy.shutdown(context=context)
+    if not received:
+        raise RuntimeError(f'{ODOM_TOPIC} 이 {timeout_sec:.0f}초 동안 오지 않아 로봇 위치를 모릅니다. '
+                           'Isaac 이 재생 중인지, ROS_DOMAIN_ID 가 같은지 확인하세요')
+    pose = received[-1].pose.pose
+    turn = pose.orientation
+    dx, dy = rotate_2d(pose.position.x, pose.position.y, start[2])
+    yaw = normalize_angle(start[2] + quaternion_to_yaw(turn.x, turn.y, turn.z, turn.w))
+    return start[0] + dx, start[1] + dy, yaw
 
 
 def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
@@ -62,10 +99,12 @@ def _actions(context) -> list:
                if not (repo / name).is_file()]
     if missing:
         raise RuntimeError(f'{repo} 에 {missing} 가 없습니다. repo_dir:=<저장소 폴더> 를 넣으세요')
-    nav2_params = _nav2_params_with_start_pose(
-        *(float(value(name)) for name in ('initial_x', 'initial_y', 'initial_yaw')))
+    start = tuple(float(value(name)) for name in ('initial_x', 'initial_y', 'initial_yaw'))
+    x, y, yaw = _pose_now(start, float(value('odom_timeout_sec')))
+    nav2_params = _nav2_params_with_start_pose(x, y, yaw)
     sim_time = {'use_sim_time': True}
     actions = [
+        LogInfo(msg=f'로봇 지금 위치 (map): x={x:.2f} y={y:.2f} m, 방향 {math.degrees(yaw):.0f}도'),
         Node(package='solvent', executable='ridgeback_scan_adapter', output='screen',
              parameters=[sim_time]),
         Node(package='solvent', executable='ridgeback_drive', output='screen',
@@ -93,6 +132,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('initial_x', default_value='1.0', description='시작 x (map, m)'),
         DeclareLaunchArgument('initial_y', default_value='6.0', description='시작 y (map, m)'),
         DeclareLaunchArgument('initial_yaw', default_value='0.0', description='시작 방향 (map, rad)'),
+        DeclareLaunchArgument('odom_timeout_sec', default_value='10.0',
+                              description='/odom 을 기다리는 시간 (s)'),
         DeclareLaunchArgument('repo_dir', default_value=str(SOURCE_REPO), description='저장소 폴더'),
         DeclareLaunchArgument('rviz', default_value='true', description='true | false'),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),

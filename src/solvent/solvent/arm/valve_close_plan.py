@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
+from solvent.arm.arm_self_collision import self_clearance_m
 from solvent.arm.m0609_kinematics import ArmModel, axis_angle_matrix
 
 STAGE_APPROACHING = 'APPROACHING'
@@ -60,6 +61,7 @@ class PlanOptions:
     deck_top_m: float = 0.716
     body_margin_m: float = 0.06
     floor_margin_m: float = 0.08
+    self_margin_m: float = 0.01       # 팔 링크끼리(그리퍼·카메라 포함) 남겨야 하는 틈
 
 
 @dataclass
@@ -167,7 +169,11 @@ def tcp_waypoints(spec: ValveSpec, options: PlanOptions) -> dict:
 
 def arm_collides(model: ArmModel, q: Sequence[float], floor_z_m: float,
                  options: PlanOptions) -> bool:
-    """팔 중심선이 로봇 몸체(윗면 아래 상자)나 바닥에 닿는지 (base_link 기준, 링크 반경은 body_margin_m 으로 본다)."""
+    """
+    팔이 로봇 몸체(윗면 아래 상자)나 바닥, 또는 팔 자신에 닿는지 (base_link 기준).
+
+    몸체·바닥은 팔 중심선으로 보고 링크 반경은 body_margin_m, 팔끼리는 캡슐 모양으로 보고 틈은 self_margin_m.
+    """
     hx, hy = options.body_half_m
     margin = options.body_margin_m
     for point in model.centerline_points(q)[8:]:      # 받침 → joint_1 구간은 몸체 위에 고정이라 뺀다
@@ -176,7 +182,7 @@ def arm_collides(model: ArmModel, q: Sequence[float], floor_z_m: float,
             return True
         if point[2] < floor_z_m + options.floor_margin_m:
             return True
-    return False
+    return self_clearance_m(model, q) < options.self_margin_m
 
 
 def _solve_chain(model: ArmModel, targets: list, seed: np.ndarray) -> Optional[list]:
@@ -237,7 +243,7 @@ def plan_valve_close(model: ArmModel, spec: ValveSpec, base_in_map: np.ndarray,
         ]
         if all(_path_clear(model, path, floor_z, options) for _, path, _ in stages):
             return ValvePlan(stages, index)
-    raise ValueError(f'[{spec.valve_id}] 이 위치에서는 팔이 밸브에 닿지 않거나 몸체·바닥에 부딪힙니다 '
+    raise ValueError(f'[{spec.valve_id}] 이 위치에서는 팔이 밸브에 닿지 않거나 몸체·바닥·팔끼리 부딪힙니다 '
                      f'(정지점 확인: valves.yaml stop)')
 
 

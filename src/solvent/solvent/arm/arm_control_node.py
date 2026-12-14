@@ -12,7 +12,7 @@ amr_control_node 의 밸브 잠그기를 그대로 포함하므로 **둘 중 하
     ⚠ 청소 도구를 이미 잡고 있다고 본다. 꺼내기·넣기와 잡았는지 확인은 아직 없다
   /amr_control/close_valve (CloseValve): 밸브 잠그기 (amr_control_node 와 같은 동작, 이름 유지)
   한 번에 한 작업만 받는다. 작업 중이면 새 목표를 거절한다.
-구독·발행·TF: amr_control_node 와 같다
+구독·발행·TF: amr_control_node 와 같다. 추가로 TF base_link → wrist_camera_optical_frame 을 보낸다 (비전용)
 파라미터: amr_control.yaml + leak_inspect.yaml + clean_area.yaml + arm_control.yaml
   (launch/arm_control.launch.py 가 합친다)
 
@@ -22,9 +22,11 @@ amr_control_node 의 밸브 잠그기를 그대로 포함하므로 **둘 중 하
   - 자세를 바꿀 때 그리퍼 명령은 보내지 않는다 (들고 있는 도구를 떨어뜨리지 않게)
 """
 from dataclasses import fields
+import math
 import time
 from typing import Callable
 
+from geometry_msgs.msg import TransformStamped
 import numpy as np
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -35,13 +37,15 @@ from solvent.arm.amr_control_node import (
 )
 from solvent.arm.clean_area_plan import CleanOptions, plan_clean_via_home
 from solvent.arm.leak_inspect_plan import InspectOptions, look_target, plan_direct, plan_look
-from solvent.arm.m0609_kinematics import ArmModel, make_pose
+from solvent.arm.m0609_kinematics import ArmModel, make_pose, rotation_vector
 from solvent.common.constants import (
-    ARM_JOINT_STATES_TOPIC, CLEAN_AREA_ACTION, MAP_FRAME, MOVE_ARM_ACTION,
+    ARM_JOINT_STATES_TOPIC, BASE_FRAME, CLEAN_AREA_ACTION, MAP_FRAME, MOVE_ARM_ACTION,
+    WRIST_CAMERA_FRAME,
 )
 from solvent.common.node_runner import run_node
 from solvent.common.ros_msgs import require_positive
 from solvent_interfaces.action import CleanArea, MoveArm
+from tf2_ros import TransformBroadcaster
 
 STAGE_MOVING = 'MOVING'
 STAGE_SETTLING = 'SETTLING'
@@ -74,6 +78,10 @@ class ArmControlNode(AmrControlNode):
                              'settle_sec ≥ 0 이어야 합니다')
         self.camera_model = ArmModel(make_pose(self.arm_mount_xyz_m))
         self.camera_model.tcp = make_pose(camera_xyz, [v / norm for v in camera_quat])
+        self._camera_tf = TransformBroadcaster(self)
+        self._camera_tf_period_sec = 1.0 / require_positive(
+            'wrist_camera_tf_hz', self.declare_parameter('wrist_camera_tf_hz', 20.0).value)
+        self._camera_tf_sent_sec = -math.inf
         self.look_options = InspectOptions(plan=self.plan_options,
                                            **self._declare_options(InspectOptions))
         if not (self.look_options.view_backs_m and self.look_options.view_heights_m
@@ -90,6 +98,30 @@ class ArmControlNode(AmrControlNode):
             goal_callback=self._on_move_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
             callback_group=ReentrantCallbackGroup())
         self.get_logger().info(f'팔 액션 준비: {MOVE_ARM_ACTION}, {CLEAN_AREA_ACTION}')
+
+    def _on_joint_states(self, msg: JointState) -> None:
+        """관절값을 저장하고 손목 카메라 TF 를 보낸다 (비전이 영상 시각의 카메라 위치를 찾는다)."""
+        super()._on_joint_states(msg)
+        joints = dict(zip(msg.name, msg.position))
+        if any(name not in joints for name in self.arm_joint_names):
+            return
+        stamp_sec = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        since = stamp_sec - self._camera_tf_sent_sec
+        if 0.0 <= since < self._camera_tf_period_sec:      # 음수면 시뮬레이션을 다시 시작한 것
+            return
+        self._camera_tf_sent_sec = stamp_sec
+        camera = self.camera_model.fk([joints[name] for name in self.arm_joint_names])
+        turn = rotation_vector(camera[:3, :3])
+        angle = float(np.linalg.norm(turn))
+        axis = turn / angle * math.sin(angle / 2.0) if angle > 0.0 else turn
+        tf = TransformStamped()
+        tf.header.stamp = msg.header.stamp
+        tf.header.frame_id, tf.child_frame_id = BASE_FRAME, WRIST_CAMERA_FRAME
+        position, rotation = tf.transform.translation, tf.transform.rotation
+        position.x, position.y, position.z = (float(v) for v in camera[:3, 3])
+        rotation.x, rotation.y, rotation.z = (float(v) for v in axis)
+        rotation.w = math.cos(angle / 2.0)
+        self._camera_tf.sendTransform(tf)
 
     def _declare_options(self, options_type: type) -> dict:
         """설정 dataclass 의 항목을 파라미터로 선언하고 {이름: 값} 으로 돌려준다."""

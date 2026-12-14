@@ -7,7 +7,9 @@ const HOST = location.hostname || 'localhost';
 export const CONFIG = {
   rosbridgeUrl: `ws://${HOST}:9090`, // rosbridge_server (상태·명령·알림)
   videoServerUrl: `http://${HOST}:8080`, // web_video_server (카메라 영상)
-  videoQuery: 'type=mjpeg&width=640&height=480&quality=70', // 카메라가 많으니 해상도를 낮춰 받는다
+  // 카메라가 많으니 해상도를 낮춰 받는다.
+  // qos_profile: best effort 로 나오는 영상은 기본값(reliable)으로 받으면 한 장도 안 온다
+  videoQuery: 'type=mjpeg&qos_profile=sensor_data&width=640&height=480&quality=70',
 
   reconnectMs: 3000, // 연결이 끊기면 3초 후 재연결
   serviceTimeoutMs: 5000, // 서비스 응답 대기 한계
@@ -46,7 +48,7 @@ export const CONFIG = {
     { id: 'arm', name: 'AMR 손목 카메라', kind: 'robot', robot: 'master', zones: [], topic: '/rgb' },
     { id: 'lift_cam', name: '지게차 전방 카메라', kind: 'robot', robot: 'lift', zones: [], topic: '/lift/camera/image_raw' },
   ],
-  thumbQuery: 'type=mjpeg&width=320&height=240&quality=50', // 작은 화면(썸네일)은 더 낮은 화질로 받는다
+  thumbQuery: 'type=mjpeg&qos_profile=sensor_data&width=320&height=240&quality=50', // 작은 화면(썸네일)은 더 낮은 화질로 받는다
 
   // 공용 구독 토픽. std_msgs/String 은 인터페이스 확정 전 임시 형식 (data 에 JSON 문자열).
   topics: {

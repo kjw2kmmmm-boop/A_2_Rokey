@@ -52,3 +52,4 @@ amr_control_node:
     body_half_m: [0.466, 0.395]          # 로봇 몸체 반 크기 (팔이 몸체에 닿는지 확인)
     deck_top_m: 0.716                    # 몸체 윗면 높이 (base_link 기준)
     body_margin_m: 0.06                  # 팔 링크 반지름으로 보는 여유
+    self_margin_m: 0.01                  # 팔 링크끼리(그리퍼·카메라 포함) 남겨야 하는 틈. 이보다 좁은 자세·경로는 쓰지 않는다
