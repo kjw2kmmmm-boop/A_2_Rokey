@@ -15,6 +15,7 @@ LEAK_SNAPSHOT_TOPIC_FORMAT = '/leak_detector/{camera_id}/snapshot'
 MAP_FRAME = 'map'
 ODOM_FRAME = 'odom'
 BASE_FRAME = 'base_link'
+WRIST_CAMERA_FRAME = 'wrist_camera_optical_frame'   # 광학 프레임 (z 앞, x 오른쪽, y 아래). arm_control 발행
 
 # 로봇 (namespace 이름 = robot_id). frontend/js/config.js 의 robots[].id 와 같다
 ROBOT_IDS = ('master', 'lift')

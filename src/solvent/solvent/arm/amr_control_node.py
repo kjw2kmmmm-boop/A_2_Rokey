@@ -80,7 +80,8 @@ class AmrControlNode(Node):
         self.plan_options = PlanOptions(
             pre_grasp_m=self.pre_grasp_m, turn_steps=self.turn_steps,
             body_half_m=tuple(self.body_half_m),
-            deck_top_m=self.deck_top_m, body_margin_m=self.body_margin_m)
+            deck_top_m=self.deck_top_m, body_margin_m=self.body_margin_m,
+            self_margin_m=self.self_margin_m)
 
         self._lock = threading.Lock()
         self._busy = False
@@ -141,6 +142,7 @@ class AmrControlNode(Node):
         self.body_half_m = list(declare('body_half_m', [0.466, 0.395]).value)
         self.deck_top_m = declare('deck_top_m', 0.716).value
         self.body_margin_m = declare('body_margin_m', 0.06).value
+        self.self_margin_m = declare('self_margin_m', 0.01).value
         self._check_parameters()
 
     def _check_parameters(self) -> None:
@@ -148,6 +150,8 @@ class AmrControlNode(Node):
             raise ValueError('arm_joint_names, home_joints_rad 는 6개여야 합니다')
         if len(self.ik_seeds_rad) % 6 != 0:
             raise ValueError('ik_seeds_rad 는 6개씩 묶인 목록이어야 합니다')
+        if not self.self_margin_m >= 0.0:
+            raise ValueError(f'self_margin_m 는 0 이상이어야 합니다: {self.self_margin_m}')
         count = len(self.gripper_joint_names)
         lengths = {len(self.gripper_open_rad), len(self.gripper_closed_rad)}
         if count == 0 or lengths != {count}:

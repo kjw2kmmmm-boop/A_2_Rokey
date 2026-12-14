@@ -22,6 +22,7 @@ leak_inspect:
     coverage_margin_m: 0.05                   # 예상 반경에 더하는 여유 (팔이 움직이는 동안 더 퍼짐)
     min_coverage: 0.98                        # 이 비율 이상 들어오면 '다 보임'
     min_camera_distance_m: 0.6                # 카메라 ↔ 누출 중심 최소 거리 (D455 깊이 최소 약 0.5 m)
+    arm_view_radius_m: 0.09                   # 위팔·팔뚝 중심선에서 이 안을 지나는 시선은 가린 것 (손목이 접히면 팔뚝이 렌즈를 막는다)
 
     settle_sec: 1.0                           # 팔이 멈춘 뒤 영상을 쓰기 전 기다림 (흔들림·렌더 지연)
 

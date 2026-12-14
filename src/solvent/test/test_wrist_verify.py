@@ -69,8 +69,11 @@ def test_region_out_of_view_is_unknown():
 
 def test_config_matches_options():
     params = yaml.safe_load(CONFIG.read_text())['wrist_inspector']['ros__parameters']
-    default = VerifyOptions()
-    for name, value in default.__dict__.items():
+    arm = yaml.safe_load((CONFIG.parent / 'arm_control.yaml').read_text())[
+        'arm_control_node']['ros__parameters']
+    # 바닥 높이는 잰 값이라 코드 기본값이 아니라 팔 노드 설정과 같아야 한다
+    expected = dict(VerifyOptions().__dict__, floor_z_m=arm['floor_z_m'])
+    for name, value in expected.items():
         assert params[name] == value
 
 

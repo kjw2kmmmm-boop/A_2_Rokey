@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from solvent.arm.leak_inspect_plan import (
-    aim_pitch_rad, camera_matrix, inspect_stop, InspectOptions, look_at, plan_look, view_coverage,
+    aim_pitch_rad, arm_blocks_view, camera_matrix, inspect_stop,
+    InspectOptions, look_at, plan_look, view_coverage,
 )
 from solvent.arm.m0609_kinematics import ArmModel, make_pose, z_rotation
 from solvent.vision.floor_leak_check import (
@@ -267,3 +268,33 @@ def test_leak_larger_than_view_is_marked_cut():
     rgb, depth, k, optical = _render(camera, leak_radius=1.5)
     result = check_floor_leak(rgb, depth, k, optical)
     assert result.found and result.touches_edge
+
+
+def _wrist_camera_model():
+    amr = yaml.safe_load((CONFIG / 'amr_control.yaml').read_text())[
+        'amr_control_node']['ros__parameters']
+    arm = yaml.safe_load((CONFIG / 'arm_control.yaml').read_text())[
+        'arm_control_node']['ros__parameters']
+    model = ArmModel(make_pose(amr['arm_mount_xyz_m']))
+    model.tcp = make_pose(arm['wrist_camera_xyz_m'], arm['wrist_camera_wxyz'])
+    return model, amr
+
+
+def test_folded_wrist_pose_seen_in_isaac_is_blocked():
+    """2026-12-13 Isaac: 이 관절값에서 팔뚝이 렌즈 앞 2~6 cm 에 있어 누출이 안 보였다."""
+    model, _ = _wrist_camera_model()
+    folded = [-0.085, 1.309, -1.925, -0.024, -2.724, 1.507]
+    assert arm_blocks_view(model, folded, (1.06, 0.0, -0.026), 0.3, 0.09)
+
+
+@pytest.mark.parametrize('distance', [0.8, 0.95, 1.06])
+@pytest.mark.parametrize('side', [-0.1, 0.0, 0.1])
+@pytest.mark.parametrize('radius', [0.1, 0.2, 0.35])
+def test_look_pose_is_never_blocked_by_arm(distance, side, radius):
+    model, amr = _wrist_camera_model()
+    options = _options()
+    seeds = np.array(amr['ik_seeds_rad']).reshape(-1, 6)
+    plan = plan_look(model, np.eye(4), (distance, side), amr['home_joints_rad'], seeds, options,
+                     -0.026, radius)
+    assert not arm_blocks_view(model, plan.q, (distance, side, -0.026), radius, 0.09)
+    assert plan.coverage >= options.min_coverage
