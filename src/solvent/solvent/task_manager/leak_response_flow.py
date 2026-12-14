@@ -11,7 +11,7 @@
 한 번에 명령(Command) 하나만 나간다. 노드가 실행하고 on_result() 로 결과를 돌려준다.
 기다리던 명령이 아닌 결과(취소한 명령의 늦은 응답)는 command.number 로 걸러 무시한다.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import auto, Enum
 import math
 from typing import Callable, Optional
@@ -126,6 +126,10 @@ class Verdict(Enum):
     REMAIN = 2
 
 
+# 실패해도 로봇이 멈춘 채 끝나서 그대로 다시 해도 되는 동작 (밸브·청소는 중간 상태를 몰라 제외)
+_RETRYABLE = (Op.FOLD, Op.APPROACH, Op.ADJUST, Op.LOOK)
+
+
 @dataclass(frozen=True)
 class Command:
     """노드가 실행할 명령 하나."""
@@ -151,6 +155,7 @@ class Observation:
     area_m2: float = 0.0
     robot_pose: Optional[tuple] = None
     stamp: object = None
+    coverage: float = 0.0         # 확인할 구역 중 실제로 보인 비율 0~1
 
 
 @dataclass(frozen=True)
@@ -158,15 +163,18 @@ class FlowConfig:
     """판단 기준 (config/leak_response.yaml 과 같은 이름)."""
 
     clean_distance_m: float = 0.80          # 로봇 중심 ↔ 누출 중심
-    distance_tolerance_m: float = 0.03
-    lateral_tolerance_m: float = 0.06       # 누출이 로봇 정면에서 옆으로 벗어난 거리
+    distance_tolerance_m: float = 0.07
+    lateral_tolerance_m: float = 0.10       # 누출이 로봇 정면에서 옆으로 벗어난 거리
     max_adjustments: int = 2
-    max_clean_diameter_m: float = 0.50      # 이보다 큰 누출은 한 자리에서 다 못 닦는다
-    max_checks: int = 3                     # 비전이 '모름'일 때 다시 찍는 횟수 (처음 포함)
+    max_clean_diameter_m: float = 0.40      # 이보다 크면 가장 큰 덩어리의 가운데 이만큼만 닦는다
+    min_region_m2: float = 0.006            # 이보다 작은 덩어리는 잡티 (바닥선·그림자에서 2~8 cm 로 나온다)
+    min_clean_coverage: float = 0.90        # 잡티만 남았을 때 이 비율 이상 봤으면 깨끗한 것으로 본다
+    motion_retries: int = 1                 # 이동·팔 자세가 실패하면 같은 동작을 다시 하는 횟수
+    max_checks: int = 5                     # 비전이 '모름'일 때 다시 찍는 횟수 (처음 포함)
     recheck_wait_sec: float = 1.0           # 다시 찍기·다시 보고 전에 쉬는 시간
     verify_margin_m: float = 0.10           # 확인할 때 누출 범위에 더하는 여유
-    source_watch_sec: float = 5.0
-    growth_area_ratio: float = 0.15         # (1 + 이 값)배 + growth_area_m2 보다 커지면 누출 지속
+    source_watch_sec: float = 3.0
+    growth_area_ratio: float = 0.30         # (1 + 이 값)배 + growth_area_m2 보다 커지면 누출 지속
     growth_area_m2: float = 0.01
     valve_order_wait_sec: float = 1.0
     max_reports: int = 10
@@ -181,6 +189,10 @@ class FlowConfig:
                 raise ValueError(f'{name} 는 0 보다 커야 합니다: {value}')
         if min(self.growth_area_ratio, self.growth_area_m2, self.verify_margin_m) < 0.0:
             raise ValueError('growth_area_*, verify_margin_m 는 0 이상이어야 합니다')
+        if not (math.isfinite(self.min_region_m2) and self.min_region_m2 >= 0.0):
+            raise ValueError('min_region_m2 는 0 이상이어야 합니다')
+        if not 0.0 < self.min_clean_coverage <= 1.0 or self.motion_retries < 0:
+            raise ValueError('min_clean_coverage 는 0 초과 1 이하, motion_retries 는 0 이상이어야 합니다')
         if min(self.max_adjustments, self.max_checks, self.max_reports) < 1:
             raise ValueError('max_adjustments, max_checks, max_reports 는 1 이상이어야 합니다')
 
@@ -191,6 +203,31 @@ def bounding_box(regions: BoxTuple) -> Box:
         raise ValueError('누출 범위가 비었습니다')
     return Box(min(r.x_min_m for r in regions), min(r.y_min_m for r in regions),
                max(r.x_max_m for r in regions), max(r.y_max_m for r in regions))
+
+
+def _size(box: Box) -> tuple:
+    return box.x_max_m - box.x_min_m, box.y_max_m - box.y_min_m
+
+
+def drop_specks(seen: Observation, min_region_m2: float, min_coverage: float) -> Observation:
+    """잡티를 뺀 확인 결과. 남은 누출이 없으면 충분히 봤을 때만 CLEAN, 아니면 UNKNOWN."""
+    if seen.verdict == Verdict.CLEAN or (seen.verdict == Verdict.REMAIN and not seen.regions):
+        return seen
+    kept = tuple(box for box in seen.regions if math.prod(_size(box)) >= min_region_m2)
+    if kept:
+        return replace(seen, regions=kept)
+    verdict = Verdict.CLEAN if seen.coverage >= min_coverage else Verdict.UNKNOWN
+    return replace(seen, verdict=verdict, regions=())
+
+
+def cleanable(regions: BoxTuple, max_size_m: float) -> BoxTuple:
+    """한 자리에서 닦을 수 있는 범위. 전체가 크면 가장 큰 덩어리의 가운데만 남긴다."""
+    if max(_size(bounding_box(regions))) <= max_size_m:
+        return regions
+    largest = max(regions, key=lambda box: math.prod(_size(box)))
+    x, y = (largest.x_min_m + largest.x_max_m) / 2.0, (largest.y_min_m + largest.y_max_m) / 2.0
+    half_x, half_y = (min(size, max_size_m) / 2.0 for size in _size(largest))
+    return (Box(x - half_x, y - half_y, x + half_x, y + half_y),)
 
 
 def spill_offset(robot_pose: tuple, regions: BoxTuple) -> tuple:
@@ -215,6 +252,7 @@ class _Incident:
     cleaned_regions: BoxTuple = ()
     observation: Optional[Observation] = None
     source_report: Report = Report.SOURCE_RESOLVED
+    motion_failures: int = 0         # 지금 단계에서 이어서 실패한 횟수
     checks: RetryCounter = field(default_factory=lambda: RetryCounter(1))
     reports: RetryCounter = field(default_factory=lambda: RetryCounter(1))
 
@@ -336,10 +374,16 @@ class LeakResponseFlow:
             self._after_verify(success, message, observation)
         elif command.op == Op.REPORT:
             self._after_report(command, success, message)
-        elif not success:
-            self.fail(f'{self.state.name} 실패: {message}')
-        else:
+        elif success:
+            self._incident.motion_failures = 0
             self._after_motion()
+        elif (command.op in _RETRYABLE
+              and self._incident.motion_failures < self.config.motion_retries):
+            self._incident.motion_failures += 1
+            self._number += 1
+            self.command = replace(command, number=self._number)
+        else:
+            self.fail(f'{self.state.name} 실패: {message}')
 
     def _after_motion(self) -> None:
         item, state = self._incident, self.state
@@ -385,6 +429,8 @@ class LeakResponseFlow:
 
     def _after_verify(self, success: bool, message: str, seen: Optional[Observation]) -> None:
         item, recheck = self._incident, self.state == State.RECHECK
+        if success and seen is not None:
+            seen = drop_specks(seen, self.config.min_region_m2, self.config.min_clean_coverage)
         unusable = (not success or seen is None or seen.verdict == Verdict.UNKNOWN
                     or (seen.verdict == Verdict.REMAIN and not seen.regions))
         if recheck and not unusable:
@@ -407,13 +453,9 @@ class LeakResponseFlow:
     def _accept_measurement(self, seen: Observation) -> None:
         item, cfg = self._incident, self.config
         before = item.area_m2
-        item.regions, item.area_m2, item.robot_pose = seen.regions, seen.area_m2, seen.robot_pose
-        box = bounding_box(item.regions)
-        size = max(box.x_max_m - box.x_min_m, box.y_max_m - box.y_min_m)
-        if size > cfg.max_clean_diameter_m:
-            self.fail(f'누출이 너무 큼: {size:.2f} m > {cfg.max_clean_diameter_m:.2f} m '
-                      '(한 자리에서 닦을 수 없음)')
-        elif self.state == State.CHECK:
+        item.regions = cleanable(seen.regions, cfg.max_clean_diameter_m)
+        item.area_m2, item.robot_pose = seen.area_m2, seen.robot_pose
+        if self.state == State.CHECK:
             self._go(State.WATCH, f'누출 확인 {seen.area_m2:.3f} m2, 커지는지 관찰')
             self._issue(Op.WAIT, duration_sec=cfg.source_watch_sec)
         elif self.state == State.CHECK_GROWTH:
@@ -433,8 +475,9 @@ class LeakResponseFlow:
                 and abs(left) <= cfg.lateral_tolerance_m):
             self._begin_report(State.REPORT_TOOL, f'{text}: 청소 거리 맞음')
         elif item.adjustments >= cfg.max_adjustments:
-            self.fail(f'{text}: {cfg.max_adjustments}번 조정해도 청소 거리 '
-                      f'{cfg.clean_distance_m:.2f} m 를 못 맞춤')
+            # 닿는지, 몸체에 부딪히는지는 청소 경로를 만들 때 다시 검사한다
+            self._begin_report(State.REPORT_TOOL, f'{text}: {cfg.max_adjustments}번 조정함, '
+                               '지금 자리에서 청소')
         else:
             item.adjustments += 1
             self._go(State.FOLD_ADJUST, f'{text}: 목표 {cfg.clean_distance_m:.2f} m 로 조정 '
@@ -491,7 +534,8 @@ class LeakResponseFlow:
             self._issue(Op.FOLD)
         else:
             if command.verdict == Verdict.REMAIN:
-                item.regions = item.observation.regions
+                item.regions = cleanable(item.observation.regions,
+                                         self.config.max_clean_diameter_m)
             self._stage(LEAK_STAGE_REWORK, f'{command.attempt}회차 결과 {command.verdict.name}, '
                         '다시 청소')
             self._go(State.WAIT_CLEANING, '다음 회차 지시 대기')

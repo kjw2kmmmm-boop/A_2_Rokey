@@ -3,16 +3,19 @@ leak_response:
   ros__parameters:
     # ── 청소 거리 ──
     clean_distance_m: 0.80          # 청소할 때 로봇 중심(base_link) ↔ 누출 중심
-    distance_tolerance_m: 0.03      # 이 안이면 조정하지 않고 바로 청소 (더 가까우면 헤드가 차체에 닿는다)
-    lateral_tolerance_m: 0.06       # 누출이 로봇 정면에서 옆으로 벗어나도 되는 거리
-    max_adjustments: 2              # 거리 조정 최대 횟수. 넘으면 실패 → 매니저 정지
-    max_clean_diameter_m: 0.50      # 이보다 큰 누출은 한 자리에서 다 못 닦으므로 사람을 부른다
+    distance_tolerance_m: 0.07      # 이 안이면 조정하지 않고 바로 청소 (경로 계산: 0.3 m 누출은 0.70~0.90 m 가능)
+    lateral_tolerance_m: 0.10       # 누출이 로봇 정면에서 옆으로 벗어나도 되는 거리
+    max_adjustments: 2              # 거리 조정 최대 횟수. 다 쓰면 그 자리에서 청소한다 (충돌은 경로 만들 때 검사)
+    max_clean_diameter_m: 0.40      # 이보다 크면 가장 큰 덩어리의 가운데 이만큼만 닦는다
+    motion_retries: 1               # 이동·팔 자세가 실패하면 다시 하는 횟수
     # ── 비전 확인 ──
-    max_checks: 3                   # '모름'이면 다시 찍는 횟수 (처음 포함)
+    min_region_m2: 0.006            # 이보다 작은 덩어리(약 8 x 8 cm)는 잡티로 보고 무시
+    min_clean_coverage: 0.90        # 잡티만 남았을 때 이만큼 봤으면 깨끗한 것으로 본다
+    max_checks: 5                   # '모름'이면 다시 찍는 횟수 (처음 포함)
     recheck_wait_sec: 1.0           # 다시 찍기·다시 보고 전에 쉬는 시간
     verify_margin_m: 0.10           # 확인할 때 누출 범위에 더하는 여유
-    source_watch_sec: 5.0           # 웅덩이가 커지는지 보려고 기다리는 시간
-    growth_area_ratio: 0.15         # 넓이가 (1 + 이 값)배 + growth_area_m2 보다 커지면 '누출 지속'
+    source_watch_sec: 3.0           # 웅덩이가 커지는지 보려고 기다리는 시간
+    growth_area_ratio: 0.30         # 넓이가 (1 + 이 값)배 + growth_area_m2 보다 커지면 '누출 지속'
     growth_area_m2: 0.01
     default_spill_half_m: 0.25      # CCTV 가 범위 없이 위치만 줬을 때 쓰는 반 폭
     # ── 매니저와의 약속 ──

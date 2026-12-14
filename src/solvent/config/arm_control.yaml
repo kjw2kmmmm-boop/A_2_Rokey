@@ -6,5 +6,9 @@ arm_control_node:
     wrist_camera_xyz_m: [-0.0115, 0.045, 0.0526]
     wrist_camera_wxyz: [0.0, 0.0, 0.0, 1.0]
     plan_timeout_sec: 20.0               # 확인 자세를 이 안에 못 찾으면 실패 (실제 시간)
+    # 실제 도구로 닦기 (launch 인자 clean:=physical). 시간은 모두 실제 시간
+    physical_accept_timeout_sec: 5.0     # Isaac 이 요청을 받았다는 답까지
+    physical_state_timeout_sec: 15.0     # 상태가 이만큼 끊기면 실패. 도구를 붙이는 동안 Isaac 이 몇 초 멈춘다
+    physical_clean_timeout_sec: 850.0    # 집기~반납 전체. 시뮬레이션 시간 60~75초, 느린 PC 까지 본 값
     wrist_camera_tf_hz: 20.0             # base_link → wrist_camera_optical_frame TF 주기
     floor_z_m: -0.026                    # map 에서 바닥 높이. base_link 가 바닥보다 2.6 cm 위 (2026-12-13 깊이 영상으로 잼)

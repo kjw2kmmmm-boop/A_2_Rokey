@@ -295,3 +295,53 @@ def test_thin_streak_on_tank_wall_found_in_high_res_crop():
     small = LeakColorDetector(LeakDetectorParams(mode='static', warmup_frames=4, confirm_sec=2.0))
     run(small, [frame] * 4)
     assert run(small, [leaking] * 8, t0=2.0)[0] != STATE_LEAK
+
+
+def test_confirmed_leak_kept_while_occluded_by_ignore_mask():
+    """confirmed_clear_sec > 0 이어도 로봇 ignore_mask 가 가리는 동안은 경보가 꺼지지 않는다."""
+    det = static_detector(confirmed_clear_sec=2.0)
+    run(det, [scene()] * 4)
+    state, regions = run(det, [scene(leak=(320, 240))] * 8, t0=2.0)
+    assert state == STATE_LEAK
+    last_visible = regions[0].last_seen_sec
+
+    # 로봇이 누출 위를 4초(confirmed_clear_sec 2초 초과) 동안 가린다
+    occ_mask = np.zeros((H, W), np.uint8)
+    cv2.rectangle(occ_mask, (280, 215), (360, 265), 255, -1)
+    for i in range(9):
+        state, regions = det.update(scene(robot=(320, 240)), 6.0 + i * 0.5, ignore_mask=occ_mask)
+        assert state == STATE_LEAK
+        # 가려진 동안 실제로 본 시각(last_seen_sec)은 바뀌지 않아야 한다 (옛 범위 재발행 방지)
+        assert regions[0].last_seen_sec == pytest.approx(last_visible)
+
+    # 로봇이 비켜났는데 누출이 실제로 치워졌으면 그때부터 confirmed_clear_sec 뒤에 해제
+    state, regions = run(det, [scene()] * 6, t0=10.5)
+    assert state == STATE_OK and regions == []
+
+
+def test_candidate_not_forgotten_while_occluded_by_ignore_mask():
+    """확정 전 후보가 로봇 ignore_mask 에 forget_sec 이상 가려져도 리셋되지 않는다."""
+    det = static_detector(forget_sec=1.0)
+    run(det, [scene()] * 4)
+    assert det.update(scene(leak=(320, 240)), 2.0)[0] == STATE_CANDIDATE
+    occ_mask = np.zeros((H, W), np.uint8)
+    cv2.rectangle(occ_mask, (280, 215), (360, 265), 255, -1)
+    for i in range(4):
+        state, _ = det.update(scene(robot=(320, 240)), 2.5 + i * 0.5, ignore_mask=occ_mask)
+        assert state == STATE_CANDIDATE
+    # 로봇이 지나간 직후 다시 보이면 처음 시각(2.0s) 기준으로 3초 지나 바로 확정
+    state, _ = det.update(scene(leak=(320, 240)), 5.0)
+    assert state == STATE_LEAK
+
+
+def test_blur_kernel_validation_and_small_blur():
+    """blur_kernel_px 는 0 또는 양의 홀수만 허용하며 3 에서도 정상 동작한다."""
+    with pytest.raises(ValueError):
+        LeakDetectorParams(blur_kernel_px=4).validate()
+    with pytest.raises(ValueError):
+        LeakDetectorParams(blur_kernel_px=-1).validate()
+    params = LeakDetectorParams(mode='static', warmup_frames=4, confirm_sec=1.5, blur_kernel_px=3)
+    det = LeakColorDetector(params)
+    run(det, [scene()] * 4)
+    state, _ = run(det, [scene(leak=(320, 240))] * 5, t0=2.0)
+    assert state == STATE_LEAK

@@ -1,7 +1,8 @@
 """누출 대응 순서(leak_response_flow) 시험. ROS 없이 돈다."""
 import pytest
 from solvent.task_manager.leak_response_flow import (
-    FlowConfig, LeakResponseFlow, Observation, Op, Report, spill_offset, State, Verdict,
+    cleanable, drop_specks, FlowConfig, LeakResponseFlow, Observation, Op, Report, spill_offset,
+    State, Verdict,
 )
 from solvent.vision.spill_tracker import Box
 
@@ -162,21 +163,60 @@ def test_nothing_found_calls_operator():
     assert run.flow.state == State.FAILED
 
 
-def test_gives_up_when_distance_cannot_be_reached():
-    """거리를 정해진 횟수 안에 못 맞추면 실패."""
+def test_cleans_anyway_when_distance_stays_off():
+    """거리를 정해진 횟수 안에 못 맞춰도 멈추지 않고 그 자리에서 청소 준비를 보고한다."""
     run = Runner(max_adjustments=1)
     run.to_tool_phase(0.95)
     for op in (Op.FOLD, Op.ADJUST, Op.LOOK):
         run.expect(op)
     run.expect(Op.VERIFY, observation=seen(0.90))
+    assert run.expect(Op.REPORT).report == Report.TOOL_READY
+
+
+def test_too_big_spill_is_cleaned_at_its_center():
+    """한 자리에서 다 못 닦는 크기면 가운데만 닦는다."""
+    box = cleanable((Box(2.8, 4.85, 3.4, 5.45),), 0.5)[0]
+    assert (box.x_min_m, box.y_min_m, box.x_max_m, box.y_max_m) == pytest.approx(
+        (2.85, 4.9, 3.35, 5.4))
+
+
+# 2026-12-14 Isaac 에서 손목 카메라가 준 값. 첫 번째만 진짜 누출이다
+MEASURED = tuple(Box(*values) for values in (
+    (2.934, 1.737, 3.227, 2.049), (2.700, 2.146, 2.759, 2.166), (2.973, 2.185, 3.012, 2.263),
+    (3.012, 2.263, 3.032, 2.283), (3.129, 2.341, 3.149, 2.361)))
+
+
+def test_specks_do_not_make_the_spill_look_bigger():
+    """잡티는 빼고 진짜 누출만 남긴다."""
+    assert drop_specks(seen(regions=MEASURED), 0.006, 0.9).regions == MEASURED[:1]
+
+
+@pytest.mark.parametrize('coverage, expected', [(0.95, Verdict.CLEAN), (0.5, Verdict.UNKNOWN)])
+def test_only_specks_left_needs_enough_view(coverage, expected):
+    """잡티뿐이어도 구역을 충분히 못 봤으면 깨끗하다고 하지 않는다."""
+    result = Observation(Verdict.REMAIN, MEASURED[1:], 0.003, coverage=coverage)
+    assert drop_specks(result, 0.006, 0.9).verdict == expected
+    unseen = Observation(Verdict.UNKNOWN, coverage=coverage)
+    assert drop_specks(unseen, 0.006, 0.9).verdict == expected
+
+
+def test_failed_motion_is_tried_once_more_then_fails():
+    """이동이 실패하면 한 번 더 하고, 또 실패하면 멈춘다."""
+    run = Runner()
+    run.flow.on_phase('INSPECT_SOURCE')
+    run.expect(Op.WAIT)
+    run.expect(Op.FOLD)
+    first = run.expect(Op.APPROACH, success=False, message='막힘')
+    again = run.expect(Op.APPROACH, success=False, message='막힘')
+    assert again.number != first.number and again.regions == first.regions
     assert run.flow.state == State.FAILED
 
 
-def test_too_big_spill_is_refused():
-    """한 자리에서 닦을 수 없는 크기면 실패."""
+def test_failed_cleaning_is_not_repeated():
+    """청소는 도구 상태를 모르므로 다시 하지 않는다."""
     run = Runner()
-    run.to_source_check()
-    run.expect(Op.VERIFY, observation=seen(regions=(Box(2.8, 4.85, 3.4, 5.45),), area=0.28))
+    run.to_cleaning()
+    run.expect(Op.CLEAN, success=False, message='놓침')
     assert run.flow.state == State.FAILED
 
 

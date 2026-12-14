@@ -1,0 +1,149 @@
+"""
+[VS Code: Isaac Sim VS Code Edition → Run Remotely] PC 2 의 Isaac 에서 실행된다. 리모트로 돌릴 파일은 이것 하나다.
+
+노트북에서 start_all.py --remote 를 먼저 켜 둔다 (--remote 없이 켜면 이 파일도 자동으로 보낸다).
+코드 받기 → 공장 씬 열기 → 로봇팔·CCTV·누출·청소 ROS 연결 → 재생. 다시 실행해도 된다.
+실행할 때마다 씬을 새로 연다 (로봇 자리, 그리퍼, 도구, 누출이 모두 처음 상태로 돌아간다).
+PC 2 에는 ~/leak_response_run 폴더만 만든다.
+"""
+
+
+def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함수 안에 둔다
+    import builtins
+    import hashlib
+    import importlib
+    import io
+    import os
+    from pathlib import Path
+    import shutil
+    import socket
+    import sys
+    import tarfile
+    import tempfile
+    import traceback
+    import urllib.request
+
+    laptop = 'http://10.10.0.7:8765'
+    base = Path.home() / 'leak_response_run'
+    lines = []
+    # 사내 프록시 설정이 있어도 유선으로 바로 간다
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def say(text):
+        lines.append(str(text))
+        print(text)
+
+    def fetch_code():
+        try:
+            version = opener.open(laptop + '/version', timeout=5).read().decode()
+        except OSError as error:
+            raise RuntimeError('노트북에서 start_all.py --remote 를 먼저 켜세요') from error
+        # 열려 있는 USD 를 덮어쓰면 Isaac 이 죽을 수 있어 내용이 바뀔 때마다 새 폴더를 쓴다
+        folder = base / version[:12]
+        if folder.is_dir():
+            say(f'1) 코드: 이미 있음 {folder}')
+            return folder
+        data = opener.open(laptop + '/code.tar', timeout=60).read()
+        if hashlib.sha256(data).hexdigest() != version:
+            raise RuntimeError('코드가 덜 받아졌습니다. 다시 실행하세요')
+        base.mkdir(exist_ok=True)
+        temporary = tempfile.mkdtemp(dir=base)
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                tar.extractall(temporary, filter='data')
+            os.rename(temporary, folder)
+        finally:
+            shutil.rmtree(temporary, ignore_errors=True)
+        say(f'1) 코드: 받음 {folder}')
+        return folder
+
+    def stop_previous():
+        for name in ('_leak_clean_bridge', '_leak_scenario', '_leak_valve_sim'):
+            previous = getattr(builtins, name, None)
+            setattr(builtins, name, None)
+            if previous is not None:
+                try:
+                    previous.stop()
+                except Exception as error:   # 씬이 이미 바뀐 경우. 새로 시작하는 데는 지장 없다
+                    say(f'   (전에 켠 {name} 정리 중 오류: {error})')
+
+    def backup_edits(stage):
+        # 열려 있던 씬의 저장 안 한 변경은 원본을 건드리지 않고 사본으로 남긴 뒤 씬을 바꾼다
+        import time
+        target = base / time.strftime('unsaved_%m%d_%H%M%S')
+        target.mkdir(parents=True)
+        for index, layer in enumerate(stage.GetUsedLayers()):
+            if layer.dirty and not layer.Export(str(target / f'{index}_{Path(layer.identifier).stem}.usda')):
+                raise RuntimeError(f'저장 안 한 변경을 백업하지 못해 멈췄습니다: {layer.identifier}')
+        say(f'   열려 있던 씬의 저장 안 한 변경을 백업함: {target}')
+
+    def open_scene(folder):
+        import omni.timeline
+        import omni.usd
+        scene = str(folder / 'isaac_sim/scenes/ridgeback_m0609_navigation.usda')
+        context = omni.usd.get_context()
+        current = context.get_stage_url() or ''
+        mine = current.startswith(str(base))
+        if mine:
+            # 열린 채로 다시 시작하면 로봇이 전에 있던 자리에 남는데 /odom 만 0 이 되고 주행도 안 된다
+            omni.timeline.get_timeline_interface().stop()
+            context.close_stage()          # 저장하지 않고 닫는다
+        else:
+            if context.has_pending_edit() and not mine and not current.startswith('anon:'):
+                backup_edits(context.get_stage())
+            omni.timeline.get_timeline_interface().stop()
+        if not context.open_stage(scene):
+            raise RuntimeError(f'씬을 열지 못했습니다: {scene}')
+        for layer in context.get_stage().GetUsedLayers():
+            if layer.dirty and not layer.anonymous and layer.identifier.startswith(str(base)):
+                layer.Reload(True)         # 전에 고친 내용이 메모리에 남아 있으면 파일 내용으로 되돌린다
+        if not context.get_stage().GetPrimAtPath('/ridgeback').IsValid():
+            raise RuntimeError('씬에 로봇(/ridgeback)이 없습니다')
+        say('2) 공장 씬과 로봇: 열림')
+
+    def use_fixed_step():
+        # 화면이 느려도 한 프레임에 1/60 초씩만 나가게 한다. 안 하면 청소 동작이 물리보다 앞서간다
+        import omni.kit.loop._loop as omni_loop
+        runner = omni_loop.acquire_loop_interface()
+        runner.set_manual_step_size(1.0 / 60.0)
+        runner.set_manual_mode(True)
+
+    def start_parts(folder):
+        scripts = folder / 'isaac_sim/scripts'
+        assets = folder / 'isaac_sim/assets/contamination'
+        os.environ['ISAAC_SCRIPTS_DIR'] = str(scripts)
+        sys.path[:] = [p for p in sys.path if not str(p).startswith(str(base))]
+        sys.path[:0] = [str(scripts), str(assets)]
+        # 전에 읽은 같은 이름의 코드가 남아 있으면 새 코드가 안 쓰인다
+        ours = {p.stem for p in (*scripts.glob('*.py'), *assets.glob('*.py'))} | {'isaac_common'}
+        for name in [n for n in sys.modules if n.split('.')[0] in ours]:
+            del sys.modules[name]
+        importlib.invalidate_caches()
+        builtins._leak_valve_sim = importlib.import_module('valve_sim_setup').start()
+        say('3) 로봇팔·밸브 연결: 켜짐')
+        importlib.import_module('cctv_ros2_bridge')     # import 하면 바로 시작한다
+        say('4) CCTV 4대: 켜짐')
+        importlib.import_module('leak_scenario')        # import 하면 바로 시작한다
+        say('5) 누출 만들기: 켜짐')
+        importlib.import_module('leak_clean_bridge')    # import 하면 바로 시작한다
+        bridge = builtins._leak_clean_bridge
+        preview = bridge.stage.GetPrimAtPath(f'{bridge.base_path}/CleanToolPreview')
+        say(f'6) 실제 도구 청소: 켜짐 (로봇에 청소기 {"달림" if preview.IsValid() else "못 달음, Isaac 콘솔 확인"})')
+
+    say(f'PC {socket.gethostname()}, ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}')
+    try:
+        folder = fetch_code()
+        stop_previous()
+        open_scene(folder)
+        use_fixed_step()
+        start_parts(folder)
+        say('준비 완료')
+    except Exception:
+        say('실패\n' + traceback.format_exc()[-3000:])
+    try:
+        opener.open(laptop + '/report', data='\n'.join(lines).encode(), timeout=5).read()
+    except OSError as error:
+        print(f'노트북(10.10.0.7:8765)에 연결하지 못했습니다: {error}')
+
+
+run()

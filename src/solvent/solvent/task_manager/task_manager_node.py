@@ -164,6 +164,15 @@ def _finite_or_none(value: float) -> Optional[float]:
     return value if math.isfinite(value) else None
 
 
+def clamp_future_stamp(stamp_sec: float, now_sec: float, tolerance_sec: float) -> float:
+    """
+    발행 노드가 /clock 을 먼저 받아 조금 앞선 stamp 는 지금 시각으로 맞춘다 (모두 초).
+
+    그대로 두면 감독기가 방금 온 관측을 '관측 단절'로 보고 정지한다. 허용 범위를 넘게 앞선 값은 그대로 둔다.
+    """
+    return now_sec if now_sec < stamp_sec <= now_sec + tolerance_sec else stamp_sec
+
+
 class TaskManagerNode(Node):
     """TaskManagerCore를 ROS 2에 연결한다."""
 
@@ -275,7 +284,7 @@ class TaskManagerNode(Node):
                 f'관측 stamp({stamp:.1f}s)와 노드 시계({self._now():.1f}s)가 크게 다릅니다. '
                 'Isaac 연동이면 모든 노드를 use_sim_time:=true로 실행하세요.',
                 throttle_duration_sec=10.0)
-        return stamp
+        return clamp_future_stamp(stamp, self._now(), self._config.future_tolerance_sec)
 
     # ---- 예외 → 고장 잠금 ------------------------------------------------------
     def _guarded(self, name: str, callback: Callable, run_when_faulted: bool = False) -> Callable:

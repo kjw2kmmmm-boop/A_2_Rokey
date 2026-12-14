@@ -15,6 +15,7 @@ rosbridge(9090), web_video_server(8080), 프론트엔드(http://localhost:8000/#
   odom_timeout_sec   /odom 을 기다리는 시간
   repo_dir   maps/, rviz/, frontend/ 가 있는 저장소 폴더. 기본은 이 파일이 있는 저장소 (--symlink-install 빌드)
   rviz       true | false
+  clean      physical(기본) 은 도구를 실제로 집어 닦는다. sweep 은 닦는 동작만 한다
   facility, leak_cause   leak_response.launch.py 로 그대로 넘긴다
 """
 import math
@@ -35,6 +36,7 @@ import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import qos_profile_sensor_data
 from solvent.common.geometry import normalize_angle, quaternion_to_yaw, rotate_2d
+from solvent.common.slow_sim import parse_slow_sim, scaled_parameters
 import yaml
 
 SHARE = Path(get_package_share_directory('solvent'))
@@ -43,6 +45,9 @@ MAP_FILE = 'maps/solvent_facility/solvent_facility_v2.yaml'
 RVIZ_FILE = 'rviz/ridgeback_navigation.rviz'
 FRONTEND_SERVER = 'frontend/tools/serve.py'
 ODOM_TOPIC = '/odom'
+# Nav2 원본 값 20 ms 는 노트북이 잠깐 밀리기만 해도 넘어가, 도착 직전 이동을 실패로 끝냈다 (2026-12-14 Isaac)
+NAV_SERVER_TIMEOUT_MS = 1000
+SLOW_DRIVE = ('cmd_timeout', 'odom_timeout')      # slow_sim:=N 이면 N 배로 늘린다 (이름에 단위가 없지만 초)
 
 
 def _pose_now(start: tuple, timeout_sec: float) -> tuple:
@@ -73,11 +78,12 @@ def _pose_now(start: tuple, timeout_sec: float) -> tuple:
 
 
 def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
-    """Nav2 설정에 시작 위치만 더한 임시 파일을 만든다 (원본 yaml 은 네비 담당 파일이라 고치지 않는다)."""
+    """Nav2 설정에 시작 위치와 응답 제한을 넣은 임시 파일 (원본 yaml 은 네비 담당 파일이라 고치지 않는다)."""
     source = SHARE / 'config' / 'ridgeback_nav2_spill_test.yaml'
     params = yaml.safe_load(source.read_text(encoding='utf-8'))
     params['amcl']['ros__parameters'].update(
         set_initial_pose=True, initial_pose={'x': x, 'y': y, 'z': 0.0, 'yaw': yaw})
+    params['bt_navigator']['ros__parameters']['default_server_timeout'] = NAV_SERVER_TIMEOUT_MS
     handle, path = tempfile.mkstemp(prefix='nav2_start_pose_', suffix='.yaml')
     with os.fdopen(handle, 'w', encoding='utf-8') as file:
         yaml.safe_dump(params, file)
@@ -100,6 +106,8 @@ def _actions(context) -> list:
     if missing:
         raise RuntimeError(f'{repo} 에 {missing} 가 없습니다. repo_dir:=<저장소 폴더> 를 넣으세요')
     start = tuple(float(value(name)) for name in ('initial_x', 'initial_y', 'initial_yaw'))
+    slow = parse_slow_sim(value('slow_sim'))
+    drive = scaled_parameters(SHARE / 'config' / 'ridgeback_drive.yaml', SLOW_DRIVE, slow)
     x, y, yaw = _pose_now(start, float(value('odom_timeout_sec')))
     nav2_params = _nav2_params_with_start_pose(x, y, yaw)
     sim_time = {'use_sim_time': True}
@@ -108,13 +116,15 @@ def _actions(context) -> list:
         Node(package='solvent', executable='ridgeback_scan_adapter', output='screen',
              parameters=[sim_time]),
         Node(package='solvent', executable='ridgeback_drive', output='screen',
-             parameters=[str(SHARE / 'config' / 'ridgeback_drive.yaml'), sim_time]),
+             parameters=[str(SHARE / 'config' / 'ridgeback_drive.yaml'), sim_time,
+                         *([drive] if drive else [])]),
         # slam 은 Nav2 가 파이썬 식으로 읽어 대문자 False 여야 한다
         _include('nav2_bringup', 'bringup_launch.py', {
             'map': str(repo / MAP_FILE), 'params_file': nav2_params,
             'use_sim_time': 'true', 'autostart': 'true', 'slam': 'False'}),
         _include('solvent', 'leak_response.launch.py', {
-            'robot': 'real', 'facility': value('facility'), 'leak_cause': value('leak_cause')}),
+            'robot': 'real', 'clean': value('clean'), 'facility': value('facility'),
+            'leak_cause': value('leak_cause'), 'slow_sim': str(slow)}),
         _include('rosbridge_server', 'rosbridge_websocket_launch.xml', {}),
         Node(package='web_video_server', executable='web_video_server', output='screen'),
         ExecuteProcess(cmd=['python3', '-u', str(repo / FRONTEND_SERVER)], output='screen'),
@@ -137,7 +147,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('repo_dir', default_value=str(SOURCE_REPO), description='저장소 폴더'),
         DeclareLaunchArgument('rviz', default_value='true', description='true | false'),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
+        DeclareLaunchArgument('clean', default_value='physical', choices=['sweep', 'physical'],
+                              description='청소 방식'),
         DeclareLaunchArgument('leak_cause', default_value='UNKNOWN',
                               description='UNKNOWN | IBC_VALVE | SUPPLY_LINE | TRANSPORT'),
+        DeclareLaunchArgument('slow_sim', default_value='1.0',
+                              description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
         OpaqueFunction(function=_actions),
     ])

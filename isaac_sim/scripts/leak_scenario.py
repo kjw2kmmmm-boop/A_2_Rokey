@@ -16,6 +16,7 @@
        (그대로 두면 계속 퍼져서 '누출이 안 멈췄다'고 보이고, 닦은 자리로 다시 흘러든다)
     2. 팔의 link_6 이 아래를 보고 헤드가 바닥에 닿을 높이면 그 자리를 닦고, 청소 도구 모양을 보여 준다
        (도구는 보이기만 한다. 실제로 잡지 않는다)
+       leak_clean_bridge.py 를 켜면 실제로 잡은 도구가 닦으므로 이 동작은 하지 않는다
     3. 남은 양이 없으면 active=false
 
 주의: 씬 파일에 저장(Ctrl+S)하지 않는다. /World/LeakScenario 가 팀원 씬에 남는다.
@@ -24,6 +25,7 @@ import json
 import math
 import os
 import sys
+import time
 
 
 def _add_isaac_scripts_to_path() -> None:
@@ -56,7 +58,7 @@ SPILL_PATH = f'{ROOT_PATH}/Spill'
 TOOL_PATH = f'{ROOT_PATH}/Tool'
 COMMAND_TOPIC = '/sim/leak_command'          # solvent/common/constants.py SIM_LEAK_* 와 같다
 STATE_TOPIC = '/sim/leak_state'
-PUBLISH_PERIOD_SEC = 0.5
+PUBLISH_PERIOD_SEC = 0.5                      # 실제 시간. 느린 시뮬레이션에서도 연결이 끊긴 것으로 보이지 않게
 
 DROP_HEIGHT_M = 0.05                          # 방울이 떨어지는 높이 (바닥 위)
 SEVERITY = 'Strong'
@@ -89,6 +91,25 @@ def wet_size(model, threshold_m: float, cell_m: float) -> tuple:
     return float(span * cell_m), float(len(rows) * cell_m ** 2)
 
 
+class CleanerSpill:
+    """실제 도구(spill_physical_clean)가 닦는 위치를 LeakScenario 로 넘긴다."""
+
+    def __init__(self, scenario: 'LeakScenario'):
+        """누출이 다 닦여 없어진 뒤에도 쓸 수 있게 바닥 정보는 미리 잡아 둔다."""
+        self._scenario = scenario
+        self.floor = scenario.controller.floor
+
+    def begin_cleaning(self, x: float, y: float, radius: float, depth_rate: float) -> None:
+        """헤드가 (x, y) 월드 m 에 있다. 범위와 빠는 속도는 이 파일의 값을 쓴다."""
+        if self._scenario.controller is not None:
+            self._scenario.controller.begin_cleaning(x, y, CLEAN_RADIUS_M, CLEAN_DEPTH_RATE_MPS)
+
+    def end_cleaning(self) -> None:
+        """헤드가 바닥에서 떨어졌다."""
+        if self._scenario.controller is not None:
+            self._scenario.controller.end_cleaning()
+
+
 class LeakScenario:
     """누출 하나를 만들고 지운다."""
 
@@ -101,8 +122,9 @@ class LeakScenario:
         self.center = (0.0, 0.0)
         self.target_diameter = 0.0
         self.growing = False
+        self.external_cleaner = False     # True: leak_clean_bridge 가 실제 도구로 닦는다
         self.reply = None
-        self.since_publish = 0.0
+        self.published_sec = 0.0
         self.link6_path = self._find_link6()
         self.tool_op = self._make_tool()
         self.node, self.publisher = self._start_ros()
@@ -115,6 +137,10 @@ class LeakScenario:
         self.loop.stop()
         self.node.destroy_node()
         usd_utils.remove_prim_if_exists(self.stage, ROOT_PATH)
+
+    def spill_for_cleaner(self) -> CleanerSpill:
+        """실제 도구에 넘길 누출. 누출이 있을 때만 부른다."""
+        return CleanerSpill(self)
 
     # ── 씬 ───────────────────────────────────────────────
     def _find_link6(self) -> str:
@@ -212,9 +238,8 @@ class LeakScenario:
                 self._check_grown()
             else:
                 self._clean(head, downward, dt_sec)
-        self.since_publish += dt_sec
-        if self.since_publish >= PUBLISH_PERIOD_SEC:
-            self.since_publish = 0.0
+        if time.monotonic() - self.published_sec >= PUBLISH_PERIOD_SEC:
+            self.published_sec = time.monotonic()
             self._publish()
 
     def _check_grown(self) -> None:
@@ -228,12 +253,15 @@ class LeakScenario:
 
     def _clean(self, head: np.ndarray, downward: float, dt_sec: float) -> None:
         self.controller.model.mobility[:] = 0.0          # 격자가 넓어지면 값이 되살아나 다시 굳힌다
-        height = float(head[2]) - self.controller.floor.z
-        if height > CLEAN_HEIGHT_M or downward < MIN_DOWNWARD:
-            self.controller.end_cleaning()
+        if not self.external_cleaner:
+            height = float(head[2]) - self.controller.floor.z
+            if height > CLEAN_HEIGHT_M or downward < MIN_DOWNWARD:
+                self.controller.end_cleaning()
+                return
+            self.controller.begin_cleaning(float(head[0]), float(head[1]), CLEAN_RADIUS_M,
+                                           CLEAN_DEPTH_RATE_MPS)
+        elif self.controller.model.cleaning is None:
             return
-        self.controller.begin_cleaning(float(head[0]), float(head[1]), CLEAN_RADIUS_M,
-                                       CLEAN_DEPTH_RATE_MPS)
         self.controller.advance(dt_sec)
         if self._size()[1] < MIN_AREA_M2:
             print('[누출] 다 닦음')
@@ -250,7 +278,8 @@ class LeakScenario:
         pose[:3, 3] = head
         self.tool_op.Set(usd_utils.numpy_to_gf_matrix(pose))
         tool = UsdGeom.Imageable(self.stage.GetPrimAtPath(TOOL_PATH))
-        if downward > MIN_DOWNWARD and head[2] < SHOW_TOOL_HEIGHT_M:
+        if (not self.external_cleaner and downward > MIN_DOWNWARD
+                and head[2] < SHOW_TOOL_HEIGHT_M):
             tool.MakeVisible()
         else:
             tool.MakeInvisible()

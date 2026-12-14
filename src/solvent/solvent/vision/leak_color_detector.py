@@ -55,6 +55,7 @@ class LeakDetectorParams:
     max_shift_ratio: float = 0.05        # 같은 후보로 볼 중심 이동 한계 (이미지 폭 대비)
     warmup_frames: int = 6               # static: 배경 학습에 쓸 프레임 수
     background_learning_rate: float = 0.02  # static: 이상 없는 곳의 배경을 천천히 따라간다 (조명 변화 대응)
+    blur_kernel_px: int = 5              # 전처리 가우시안 블러 커널 크기 (0 = 끔, 홀수)
 
     def validate(self) -> None:
         """범위를 벗어난 값이면 ValueError."""
@@ -70,6 +71,8 @@ class LeakDetectorParams:
             raise ValueError('background_learning_rate 는 0~1 이어야 합니다')
         if self.warmup_frames < 1:
             raise ValueError('warmup_frames 는 1 이상이어야 합니다')
+        if self.blur_kernel_px < 0 or (self.blur_kernel_px > 0 and self.blur_kernel_px % 2 == 0):
+            raise ValueError('blur_kernel_px 는 0 또는 양의 홀수여야 합니다')
 
 
 @dataclass
@@ -84,6 +87,7 @@ class Region:
     last_seen_sec: float
     confirmed: bool = False
     anchor: tuple = (0.0, 0.0)  # 처음 보인 자리 (중심, 비율). 여기서 멀어지면 '움직이는 물체'로 보고 시간을 다시 잰다
+    last_occluded_sec: float = float('-inf')  # 로봇 마스크(ignore)에 가려져 만료를 보류한 마지막 시각
 
     def center(self) -> tuple:
         """박스 중심 (비율)."""
@@ -217,7 +221,7 @@ class LeakColorDetector:
                 return STATE_WARMING, []
         else:
             found = self._moving_candidates(hsv, ignore)
-        self._track(found, time_sec)
+        self._track(found, time_sec, ignore)
         if any(r.confirmed for r in self._regions):
             return STATE_LEAK, self.regions
         if self._regions:
@@ -232,8 +236,14 @@ class LeakColorDetector:
         if self._size is not None and self._size != size:
             self.reset()   # 해상도가 바뀌면 배경을 다시 배운다
         self._size = size
-        small = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA) if scale != 1 else bgr
-        return cv2.GaussianBlur(small, (5, 5), 0)
+        if scale < 1:
+            small = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA)
+        elif scale > 1:
+            small = cv2.resize(bgr, size, interpolation=cv2.INTER_LINEAR)
+        else:
+            small = bgr
+        k = self.params.blur_kernel_px
+        return cv2.GaussianBlur(small, (k, k), 0) if k >= 3 else small
 
     def _static_candidates(self, small: np.ndarray, hsv: np.ndarray,
                            ignore: Optional[np.ndarray]) -> Optional[list]:
@@ -296,7 +306,24 @@ class LeakColorDetector:
                                 np.ones((3, 3), np.uint8))
         return components(mask, self.params.min_region_px)
 
-    def _track(self, found: list, time_sec: float) -> None:
+    @staticmethod
+    def _occluded_by_mask(region: Region, ignore: np.ndarray) -> bool:
+        """Region 이 로봇 마스킹(ignore)에 가려져 안 보이는 상태인지 판정한다."""
+        h, w = ignore.shape[:2]
+        cx, cy = region.center()
+        ix = min(max(int(cx * w), 0), w - 1)
+        iy = min(max(int(cy * h), 0), h - 1)
+        if ignore[iy, ix]:
+            return True
+        x, y, bw, bh = region.bbox
+        x0, x1 = max(int(x * w), 0), min(int(math.ceil((x + bw) * w)), w)
+        y0, y1 = max(int(y * h), 0), min(int(math.ceil((y + bh) * h)), h)
+        if x1 <= x0 or y1 <= y0:
+            return False
+        return float(ignore[y0:y1, x0:x1].mean()) >= 0.5
+
+    def _track(self, found: list, time_sec: float,
+               ignore: Optional[np.ndarray] = None) -> None:
         w, h = self._size
         max_shift = self.params.max_shift_ratio
         # 움직이는 카메라는 화면 속 위치가 계속 바뀌므로 '연속으로 보였는지'만 본다
@@ -327,13 +354,18 @@ class LeakColorDetector:
                     match.anchor, match.first_seen_sec = center, time_sec
             if time_sec - match.first_seen_sec >= self.params.confirm_sec:
                 match.confirmed = True
+        if ignore is not None:
+            for r in unmatched:
+                if self._occluded_by_mask(r, ignore):
+                    # 로봇에 가려진 프레임은 만료 타이머를 진행하지 않는다 (last_seen_sec 는 유지)
+                    r.last_occluded_sec = time_sec
         # 안 보이는 후보는 지운다. 확정된 누출은 confirmed_clear_sec 가 0 이면 reset() 전까지 유지
         # (가려져도 경보가 꺼지지 않게), 0 보다 크면 그 시간 동안 계속 안 보일 때 지운다
         clear = self.params.confirmed_clear_sec
         keep_confirmed_sec = clear if clear > 0 else float('inf')
         self._regions = [
             r for r in self._regions
-            if time_sec - r.last_seen_sec
+            if time_sec - max(r.last_seen_sec, r.last_occluded_sec)
             <= (keep_confirmed_sec if r.confirmed else self.params.forget_sec)]
 
 

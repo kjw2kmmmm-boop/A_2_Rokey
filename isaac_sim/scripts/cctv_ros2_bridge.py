@@ -58,12 +58,11 @@ CCTV_CAMERAS = {
     'cctv/sw': '/World/CCTV/CCTV_SW/Camera',
     'cctv/se': '/World/CCTV/CCTV_SE/Camera',
 }
-# 씬 카메라의 aperture 가 36 x 20.25 (16:9) 라서 같은 비율로 맞춘다. 감지 노드 검증도 640x360 으로 했다.
-IMAGE_WIDTH_PX = 640
-IMAGE_HEIGHT_PX = 360
+# 씬 카메라의 aperture 가 36 x 20.25 (16:9) 라서 같은 비율로 맞춘다. 초기 소형 누출 감지를 위해 1280x720 사용.
+IMAGE_WIDTH_PX = 1280
+IMAGE_HEIGHT_PX = 720
 # N 프레임 건너뛰고 한 번 보낸다 (Isaac 30~60 FPS 기준 14 → 약 2~4 Hz).
-# 감지 노드는 카메라당 2 Hz 로만 분석한다. 다른 PC 로 보낼 때 4대 x 640x360 영상이
-# 10 Hz 면 약 220 Mbps 라 와이파이에서 끊긴다 → 2~4 Hz(약 45~90 Mbps)로 줄였다.
+# 감지 노드는 카메라당 2 Hz 로만 분석한다. 4대 x 1280x720 2 Hz 는 약 177 Mbps (유선 1 Gbps 환경 기준).
 FRAME_SKIP_COUNT = 14
 
 

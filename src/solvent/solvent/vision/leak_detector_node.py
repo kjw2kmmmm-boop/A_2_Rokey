@@ -21,9 +21,10 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     cameras.<id>.{topic, name, mode, position_m, orientation_wxyz,
                   focal_length_mm, horizontal_aperture_mm}
     process_rate_hz, stale_sec, publish_ui_topics, snapshot_jpeg_quality, spill_publish_period_sec
+    multi_camera_merge_distance_m  map 기준 이 거리(m) 안의 다른 CCTV 감지는 같은 event_id 로 병합
     status_log_period_sec  이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     detector.* (LeakDetectorParams 와 같은 이름)
-    robot_mask.{enabled, robot_ids, stale_sec, startup_wait_sec},
+    robot_mask.{enabled, robot_ids, stale_sec, startup_wait_sec, margin_px},
     robot_mask.<id>.{topic, radius_m, height_m}
     watch_area  고정 카메라 감시 범위: 'tank_areas'(탱크 자리 둘레, 기본) | 'full_frame'(화면 전체)
     tank_areas.{centers_m, size_m, height_m, ring_m, names}  고정 카메라에서 볼 '탱크 자리 둘레 바닥'
@@ -60,6 +61,7 @@ from solvent.vision.leak_color_detector import (
     mask_bounding_box, region_in_frame, robot_ignore_mask, STATE_CANDIDATE, STATE_LEAK, STATE_OK,
     STATE_WARMING, tank_area_mask, tank_surface_labels,
 )
+from solvent.vision.leak_event_merger import MultiCameraLeakMerger
 from solvent_interfaces.msg import SpillDetection, SpillRegion
 from std_msgs.msg import String
 
@@ -115,6 +117,13 @@ class LeakDetectorNode(Node):
         self.spill_period_sec = require_positive(
             'spill_publish_period_sec',
             self.declare_parameter('spill_publish_period_sec', 1.0).value)
+        merge_dist = float(self.declare_parameter('multi_camera_merge_distance_m', 1.2).value)
+        try:
+            self.merger = MultiCameraLeakMerger(
+                merge_distance_m=merge_dist,
+                floor_union_window_sec=max(2.0, self.spill_period_sec * 2.0))
+        except ValueError as e:
+            raise RuntimeError(f'multi_camera_merge_distance_m 오류: {e}') from e
 
         rate = self.get_parameter('process_rate_hz').value
         if not 0.2 <= rate <= 15.0:
@@ -138,7 +147,6 @@ class LeakDetectorNode(Node):
         self.event_pub = None
         self.detections_pub = None
         self.spill_pub = None
-        self.spill_sent_sec: dict = {}   # event_id → 마지막으로 범위를 보낸 영상 시각
         if self.publish_ui:
             self.event_pub = self.create_publisher(String, LEAK_EVENT_TOPIC, 10)
             self.detections_pub = self.create_publisher(String, LEAK_DETECTIONS_TOPIC, 10)
@@ -156,6 +164,9 @@ class LeakDetectorNode(Node):
     def _setup_robot_mask(self) -> None:
         self.robot_mask_enabled = bool(self.declare_parameter('robot_mask.enabled', True).value)
         self.robot_stale_sec = float(self.declare_parameter('robot_mask.stale_sec', 1.0).value)
+        self.robot_margin_px = int(self.declare_parameter('robot_mask.margin_px', 12).value)
+        if self.robot_margin_px < 0:
+            raise RuntimeError('robot_mask.margin_px 는 0 이상이어야 합니다')
         # 첫 위치를 기다리는 최대 시간 (s). 0 이면 기다리지 않는다
         self.robot_wait_sec = float(
             self.declare_parameter('robot_mask.startup_wait_sec', 0.0).value)
@@ -369,7 +380,9 @@ class LeakDetectorNode(Node):
                     self.tank_ring, self.tank_height))
             ignore = None
             if boxes and c.calibration:
-                ignore = robot_ignore_mask(bgr.shape[1], bgr.shape[0], boxes, c.calibration)
+                ignore = robot_ignore_mask(
+                    bgr.shape[1], bgr.shape[0], boxes, c.calibration,
+                    margin_px=self.robot_margin_px)
             state, floor_regions = c.detector.update(bgr, t, ignore_mask=ignore)
             regions = [(ZONE_FLOOR, r) for r in floor_regions]
             surface_state, surface_regions = self._update_surface(c, bgr, t, ignore)
@@ -378,8 +391,9 @@ class LeakDetectorNode(Node):
                 regions += [(ZONE_SURFACE, r) for r in surface_regions]
             self._set_state(c, state)
             self._log_regions(c, regions, t, bgr.shape)
-            self._publish_spills(c, regions, t, bgr.shape)
+            self._sync_merger(c, regions, t, bgr.shape)
             self._publish_detection(c, t, regions, bgr)
+        self._publish_merged_spills()
 
     def _update_surface(self, c: CameraChannel, bgr: np.ndarray, t: float,
                         ignore: Optional[np.ndarray]) -> tuple:
@@ -489,11 +503,23 @@ class LeakDetectorNode(Node):
                     first = time.strftime('%H:%M:%S', time.localtime(r.first_seen_sec))
                 else:                        # 시뮬레이션 시각 (시작 후 초)
                     first = f'{r.first_seen_sec:.1f}s'
-                self.get_logger().error(
-                    f'[cam={c.camera_id}][region={zone}-{r.region_id}] 누출 확정: '
-                    f'처음 보인 시각 {first} ({t - r.first_seen_sec:.1f}초 전), '
-                    f'면적 {r.area_ratio * 100:.2f}%, {where_text}')
-                self._publish_event(c, zone, r, where, self._floor_bounds(c, zone, r, shape))
+                bounds = self._floor_bounds(c, zone, r, shape)
+                source_key = (c.camera_id, zone, r.region_id)
+                decision = self.merger.register_confirmed(
+                    source_key, self._event_id(c, zone, r), where, bounds)
+                if decision.is_new_event:
+                    self.get_logger().error(
+                        f'[cam={c.camera_id}][region={zone}-{r.region_id}] 누출 확정: '
+                        f'처음 보인 시각 {first} ({t - r.first_seen_sec:.1f}초 전), '
+                        f'면적 {r.area_ratio * 100:.2f}%, {where_text}')
+                    self._publish_event(c, zone, r, where, bounds, decision.event_id)
+                else:
+                    dist_text = (f'거리 {decision.distance_m:.2f} m'
+                                 if decision.distance_m is not None else '범위 겹침')
+                    self.get_logger().info(
+                        f'[cam={c.camera_id}][region={zone}-{r.region_id}] 기존 누출 '
+                        f'[event={decision.event_id}]과 동일 위치 병합 ({dist_text}) '
+                        f'→ 중복 /leak_event 생략 ({where_text})')
 
     def _surface_tank_name(self, label: int) -> str:
         """표면 라벨 번호(1부터) → 탱크 이름."""
@@ -531,39 +557,47 @@ class LeakDetectorNode(Node):
     def _event_id(c: CameraChannel, zone: str, r) -> str:
         return f'cv-{c.camera_id}-{zone}-{r.region_id}-{int(r.first_seen_sec)}'
 
-    # ── 토픽 (publish_ui_topics 일 때만) ────────────────────
-    def _publish_spills(self, c: CameraChannel, regions: list, t: float, shape: tuple) -> None:
-        """이번 영상에서 보인 확정 바닥 누출의 범위를 주기적으로 보낸다 (퍼지면 값이 커진다)."""
-        if not self.spill_pub:
-            return
+    # ── 멀티-CCTV 병합 & 토픽 (publish_ui_topics 일 때만) ────
+    def _sync_merger(self, c: CameraChannel, regions: list, t: float, shape: tuple) -> None:
+        """이 카메라의 활성 확정 영역과 바닥 범위를 전역 병합기에 반영한다."""
+        active_keys = {(c.camera_id, zone, r.region_id) for zone, r in regions if r.confirmed}
+        for closed_id in self.merger.sync_camera_sources(c.camera_id, active_keys):
+            self.get_logger().info(
+                f'[event={closed_id}] 모든 카메라에서 누출 해제 → 활성 누출 목록에서 제거')
         for zone, r in regions:
             # 잠깐 가려져 이번 영상에 없는 누출은 옛 범위를 새 시각으로 보내지 않는다
             if zone != ZONE_FLOOR or not r.confirmed or r.last_seen_sec < t:
                 continue
-            event_id = self._event_id(c, zone, r)
-            if t - self.spill_sent_sec.get(event_id, float('-inf')) < self.spill_period_sec:
-                continue
+            source_key = (c.camera_id, zone, r.region_id)
             bounds = self._floor_bounds(c, zone, r, shape)
             if bounds is None:
+                event_id = self.merger.event_id_for(source_key) or self._event_id(c, zone, r)
                 self.get_logger().warn(f'[event={event_id}] 바닥 범위 계산 불가 → 범위를 보내지 않음',
                                        throttle_duration_sec=10.0)
                 continue
-            self.spill_sent_sec[event_id] = t
-            msg = SpillDetection(event_id=event_id, camera_id=c.camera_id, zone=zone)
-            msg.header.stamp = c.latest.header.stamp
+            self.merger.update_floor_bounds(source_key, bounds, t, c.latest.header.stamp)
+
+    def _publish_merged_spills(self) -> None:
+        """이번 주기에 보인 확정 바닥 누출을 대표 event_id 로 합집합 발행한다."""
+        if not self.spill_pub:
+            return
+        for spill in self.merger.due_spills(self.spill_period_sec):
+            msg = SpillDetection(event_id=spill.event_id, camera_id=spill.camera_id,
+                                 zone=ZONE_FLOOR)
+            msg.header.stamp = spill.stamp_msg
             msg.header.frame_id = MAP_FRAME
-            msg.regions = [SpillRegion(x_min_m=bounds[0], y_min_m=bounds[1],
-                                       x_max_m=bounds[2], y_max_m=bounds[3])]
+            msg.regions = [SpillRegion(x_min_m=spill.bounds[0], y_min_m=spill.bounds[1],
+                                       x_max_m=spill.bounds[2], y_max_m=spill.bounds[3])]
             self.spill_pub.publish(msg)
 
     def _publish_event(self, c: CameraChannel, zone: str, r, where: Optional[tuple],
-                       bounds: Optional[tuple]) -> None:
+                       bounds: Optional[tuple], event_id: Optional[str] = None) -> None:
         if not self.event_pub:
             return
         # 범위를 모르면 빈 목록. [[x_min, y_min, x_max, y_max]] map m
         regions = [list(bounds)] if bounds else []
         data = leak_event(
-            self._event_id(c, zone, r), zone,
+            event_id or self._event_id(c, zone, r), zone,
             LEAK_STAGE_DETECTED, 'cv', where[0] if where else None, where[1] if where else None,
             camera_id=c.camera_id, first_seen=r.first_seen_sec, bbox=list(r.bbox),
             regions=regions)

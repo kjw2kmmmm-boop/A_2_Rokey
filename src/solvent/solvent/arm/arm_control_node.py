@@ -9,22 +9,27 @@ amr_control_node 의 밸브 잠그기를 그대로 포함하므로 **둘 중 하
     POSE_HOME: 이동할 때 자세로 접기
   /arm_control/clean_area (solvent_interfaces/action/CleanArea)
     누출 범위를 지그재그로 닦고 (clean_area_plan), 같은 자리를 내려다보는 자세로 끝낸다.
-    ⚠ 청소 도구를 이미 잡고 있다고 본다. 꺼내기·넣기와 잡았는지 확인은 아직 없다
+    clean_backend 파라미터
+      sweep: 이 노드가 닦는다. ⚠ 청소 도구를 이미 잡고 있다고 본다 (꺼내기·넣기 없음)
+      physical: Isaac 의 leak_clean_bridge.py 가 도구를 집어 닦고 돌려놓는다. 이 노드는 닦을 범위를 보내고 감시한다
   /amr_control/close_valve (CloseValve): 밸브 잠그기 (amr_control_node 와 같은 동작, 이름 유지)
   한 번에 한 작업만 받는다. 작업 중이면 새 목표를 거절한다.
 구독·발행·TF: amr_control_node 와 같다. 추가로 TF base_link → wrist_camera_optical_frame 을 보낸다 (비전용)
 파라미터: amr_control.yaml + leak_inspect.yaml + clean_area.yaml + arm_control.yaml
   (launch/arm_control.launch.py 가 합친다)
+physical 일 때만: 발행 /sim/clean_command, 구독 /sim/clean_state (std_msgs/String JSON)
 
 안전
   - 닿지 않거나 몸체·바닥에 부딪히는 경로면 팔을 움직이지 않고 실패로 끝낸다
   - 취소·관절 상태 끊김·시간 초과·종료 때 지금 자세에 멈춘다
+  - physical 청소가 도중에 멈추면 도구를 들고 있을 수 있어 새 팔·밸브 작업을 모두 거절한다 (씬을 새로 열 때까지)
   - 자세를 바꿀 때 그리퍼 명령은 보내지 않는다 (들고 있는 도구를 떨어뜨리지 않게)
 """
 from dataclasses import fields
 import math
 import time
-from typing import Callable
+from typing import Callable, Optional
+import uuid
 
 from geometry_msgs.msg import TransformStamped
 import numpy as np
@@ -38,13 +43,15 @@ from solvent.arm.amr_control_node import (
 from solvent.arm.clean_area_plan import CleanOptions, plan_clean_via_home
 from solvent.arm.leak_inspect_plan import InspectOptions, look_target, plan_direct, plan_look
 from solvent.arm.m0609_kinematics import ArmModel, make_pose, rotation_vector
+from solvent.arm.physical_clean import head_center_area, parse_state, PhysicalCleanJob
 from solvent.common.constants import (
     ARM_JOINT_STATES_TOPIC, BASE_FRAME, CLEAN_AREA_ACTION, MAP_FRAME, MOVE_ARM_ACTION,
-    WRIST_CAMERA_FRAME,
+    SIM_CLEAN_COMMAND_TOPIC, SIM_CLEAN_STATE_TOPIC, WRIST_CAMERA_FRAME,
 )
 from solvent.common.node_runner import run_node
 from solvent.common.ros_msgs import require_positive
 from solvent_interfaces.action import CleanArea, MoveArm
+from std_msgs.msg import String
 from tf2_ros import TransformBroadcaster
 
 STAGE_MOVING = 'MOVING'
@@ -52,6 +59,9 @@ STAGE_SETTLING = 'SETTLING'
 STAGE_APPROACHING = 'APPROACHING'
 STAGE_CLEANING = 'CLEANING'
 STAGE_LOOKING = 'LOOKING'
+CLEAN_SWEEP, CLEAN_PHYSICAL = 'sweep', 'physical'
+CLEAN_POLL_SEC = 0.2       # Isaac 은 명령이 3초 끊기면 멈추므로 그보다 훨씬 자주 보낸다
+CLEAN_STOP_WAIT_SEC = 5.0  # 멈춤 명령을 보낸 뒤 멈췄다는 답을 기다리는 시간
 SMOOTHSTEP_PEAK = 1.5      # StagePath 의 최고 속도 ÷ 평균 속도
 # 정지점 계산용(주행 담당)이거나 다른 설정에서 오는 값이라 파라미터로 받지 않는다
 NOT_PARAMETERS = ('plan', 'standoff_m', 'body_front_m')
@@ -89,6 +99,7 @@ class ArmControlNode(AmrControlNode):
             raise ValueError('view_backs_m, view_heights_m, view_rolls_deg 는 비울 수 없습니다')
         self.clean_options = CleanOptions(plan=self.plan_options,
                                           **self._declare_options(CleanOptions))
+        self._connect_physical_clean()
         self.move_server = ActionServer(
             self, MoveArm, MOVE_ARM_ACTION, execute_callback=self._execute_move,
             goal_callback=self._on_move_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
@@ -97,7 +108,38 @@ class ArmControlNode(AmrControlNode):
             self, CleanArea, CLEAN_AREA_ACTION, execute_callback=self._execute_clean,
             goal_callback=self._on_move_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
             callback_group=ReentrantCallbackGroup())
-        self.get_logger().info(f'팔 액션 준비: {MOVE_ARM_ACTION}, {CLEAN_AREA_ACTION}')
+        self.get_logger().info(f'팔 액션 준비: {MOVE_ARM_ACTION}, {CLEAN_AREA_ACTION} '
+                               f'(청소 방식 {self.clean_backend})')
+
+    def _connect_physical_clean(self) -> None:
+        """청소 방식을 정하고, physical 이면 Isaac 과 주고받는 토픽을 연다."""
+        self.clean_backend = str(self.declare_parameter('clean_backend', CLEAN_SWEEP).value)
+        if self.clean_backend not in (CLEAN_SWEEP, CLEAN_PHYSICAL):
+            raise ValueError(f'clean_backend 는 {CLEAN_SWEEP} 나 {CLEAN_PHYSICAL}: '
+                             f'{self.clean_backend}')
+        self._clean_limits = [
+            require_positive(name, self.declare_parameter(name, default).value)
+            for name, default in (('physical_accept_timeout_sec', 5.0),
+                                  ('physical_state_timeout_sec', 15.0),
+                                  ('physical_clean_timeout_sec', 850.0))]
+        self._clean_job: Optional[PhysicalCleanJob] = None
+        self._tool_stowed = True           # Isaac 이 '도구가 나와 있다'고 하면 False
+        if self.clean_backend == CLEAN_PHYSICAL:
+            self._clean_pub = self.create_publisher(String, SIM_CLEAN_COMMAND_TOPIC, 10)
+            self.create_subscription(String, SIM_CLEAN_STATE_TOPIC, self._on_clean_state, 10,
+                                     callback_group=ReentrantCallbackGroup())
+
+    def _on_clean_state(self, msg: String) -> None:
+        try:
+            state = parse_state(msg.data)
+        except (TypeError, ValueError) as error:
+            self.get_logger().warn(f'{SIM_CLEAN_STATE_TOPIC} 형식 오류: {error}',
+                                   throttle_duration_sec=5.0)
+            return
+        self._tool_stowed = state['safe_to_move']
+        job = self._clean_job
+        if job is not None:
+            job.on_state(state, time.monotonic())
 
     def _on_joint_states(self, msg: JointState) -> None:
         """관절값을 저장하고 손목 카메라 TF 를 보낸다 (비전이 영상 시각의 카메라 위치를 찾는다)."""
@@ -136,8 +178,20 @@ class ArmControlNode(AmrControlNode):
         return values
 
     # ── 액션 ─────────────────────────────────────────────
+    def _on_goal(self, goal) -> GoalResponse:
+        """밸브 작업: 도구가 거치대에 없으면 받지 않는다."""
+        if not self._tool_stowed:
+            self.get_logger().error(f'[valve={goal.valve_id}] 청소가 도중에 멈춰 거절 '
+                                    '(Isaac 씬을 새로 여세요)')
+            return GoalResponse.REJECT
+        return super()._on_goal(goal)
+
     def _on_move_goal(self, goal) -> GoalResponse:
         """MoveArm, CleanArea 공통: 팔은 하나라 한 번에 한 작업만 받는다."""
+        if not self._tool_stowed:
+            self.get_logger().error(f'[incident={goal.incident_id}] 청소가 도중에 멈춰 거절 '
+                                    '(Isaac 씬을 새로 여세요)')
+            return GoalResponse.REJECT
         with self._lock:
             if self._busy or self._shutting_down:
                 self.get_logger().warn(f'[incident={goal.incident_id}] 다른 작업 중이라 거절')
@@ -173,19 +227,69 @@ class ArmControlNode(AmrControlNode):
 
         def work() -> str:
             feedback(STAGE_PLANNING, 0.0)
-            plan = self._plan_clean(goal_handle)
-            feedback(STAGE_APPROACHING, 0.1)
-            self._follow(goal_handle, plan.approach)
-            feedback(STAGE_CLEANING, 0.2)
-            self._follow(goal_handle, plan.sweep, self._sweep_joint_speed(plan))
-            self._follow(goal_handle, plan.lift)
+            if self.clean_backend == CLEAN_PHYSICAL:
+                done = self._clean_physically(goal_handle, feedback)
+            else:
+                done = self._clean_by_sweep(goal_handle, feedback)
             feedback(STAGE_LOOKING, 0.8)
             path, result.coverage, text = self._plan_look(goal_handle)
             self._follow(goal_handle, path)
             self._settle(goal_handle)
-            return f'{plan.sweep_length_m:.1f} m 를 닦음, {text}'
+            return f'{done}, {text}'
 
         return self._run_work(goal_handle, label, result, work)
+
+    def _clean_by_sweep(self, goal_handle, feedback: Callable[[str, float], None]) -> str:
+        """이 노드가 직접 닦는다 (도구를 이미 잡고 있다고 본다)."""
+        plan = self._plan_clean(goal_handle)
+        feedback(STAGE_APPROACHING, 0.1)
+        self._follow(goal_handle, plan.approach)
+        feedback(STAGE_CLEANING, 0.2)
+        self._follow(goal_handle, plan.sweep, self._sweep_joint_speed(plan))
+        self._follow(goal_handle, plan.lift)
+        return f'{plan.sweep_length_m:.1f} m 를 닦음'
+
+    def _clean_physically(self, goal_handle, feedback: Callable[[str, float], None]) -> str:
+        """팔을 접고 Isaac 에 맡긴다. 끝날 때까지 이 노드는 관절 명령을 보내지 않는다."""
+        base = self._base_in_map()
+        options = self.clean_options
+        area = head_center_area(self._goal_boxes(goal_handle.request), base, options.head_length_m,
+                                options.head_width_m, options.area_margin_m)
+        feedback(STAGE_APPROACHING, 0.1)
+        self._follow(goal_handle, plan_direct(self.camera_model, base, self._current_arm(),
+                                              self.home_joints_rad, self.plan_options,
+                                              self.floor_z_m))
+        self._settle(goal_handle)
+        feedback(STAGE_CLEANING, 0.2)
+        job = PhysicalCleanJob(uuid.uuid4().hex, area, self._current_arm(), time.monotonic(),
+                               *self._clean_limits)
+        self._clean_job = job
+        try:
+            while not job.finished:
+                self._check_cancel(goal_handle)
+                problem = job.problem(time.monotonic())
+                if problem:
+                    raise StepFailed(problem)
+                self._clean_pub.publish(String(data=job.start_command()))
+                time.sleep(CLEAN_POLL_SEC)
+            problem = job.problem(time.monotonic())
+            if problem:
+                raise StepFailed(problem)
+            return job.state['message']
+        finally:
+            if not job.finished:
+                self._stop_physical_clean(job)
+            self._clean_job = None
+
+    def _stop_physical_clean(self, job: PhysicalCleanJob) -> None:
+        """멈춤 명령을 보내고 멈췄다는 답을 기다린다. 답이 없으면 도구가 나와 있다고 본다."""
+        deadline = time.monotonic() + CLEAN_STOP_WAIT_SEC
+        while not job.finished and time.monotonic() < deadline:
+            self._clean_pub.publish(String(data=job.cancel_command()))
+            time.sleep(CLEAN_POLL_SEC)
+        if not job.finished and job.state is not None:
+            self._tool_stowed = False
+            self.get_logger().error('Isaac 청소가 멈췄는지 확인하지 못함. Isaac 을 일시정지하세요')
 
     def _run_work(self, goal_handle, label: str, result, work: Callable[[], str]):
         """작업을 실행하고 성공·취소·실패를 액션 결과로 바꾼다. 실패하면 지금 자세에서 멈춘다."""

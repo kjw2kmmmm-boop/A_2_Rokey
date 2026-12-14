@@ -63,3 +63,6 @@ LEAK_SCENARIO_STATE_TOPIC = '/leak_scenario/state'    # std_msgs/String (JSON): 
 # Isaac 의 Python 은 solvent_interfaces 를 못 읽어서 표준 메시지를 쓴다
 SIM_LEAK_COMMAND_TOPIC = '/sim/leak_command'
 SIM_LEAK_STATE_TOPIC = '/sim/leak_state'
+# arm_control_node ↔ Isaac isaac_sim/scripts/leak_clean_bridge.py (같은 이유로 JSON)
+SIM_CLEAN_COMMAND_TOPIC = '/sim/clean_command'
+SIM_CLEAN_STATE_TOPIC = '/sim/clean_state'

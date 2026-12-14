@@ -395,7 +395,7 @@ class LeakResponseNode(Node):
             return False, f'비전 응답 형식 오류: {error}', None
         text = f'{verdict.name}, 넓이 {reply.residual_area_m2:.3f} m2, 보인 비율 {reply.coverage:.2f}'
         return True, text, Observation(verdict, regions, reply.residual_area_m2,
-                                       self._robot_pose(), reply.header.stamp)
+                                       self._robot_pose(), reply.header.stamp, reply.coverage)
 
     def _robot_pose(self) -> Optional[tuple]:
         """지금 로봇 위치 (x m, y m, yaw rad). 없거나 오래됐으면 None."""

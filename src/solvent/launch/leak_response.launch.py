@@ -11,6 +11,8 @@
   robot        mock | real
   leak_cause   누출 원인. UNKNOWN(기본)은 밸브 잠금을 건너뛴다. IBC_VALVE 면 먼저 탱크 밸브를 잠그러 가는데,
                밸브 앞 정지점이 시험용 누출 자리와 겹쳐 누출을 밟을 수 있다 (누출 위치를 옮긴 뒤 쓴다)
+  clean        sweep | physical. physical 은 Isaac 에서 도구를 실제로 집어 닦는다
+               (robot:=real 이고 Isaac 에서 leak_clean_bridge.py 를 켠 상태여야 한다)
   facility     mock | none. 시설(작업장·탱크)·지게차 상태를 mock_world 가 흉내 낸다. Isaac 시설 브리지를 쓰면 none
 
 시설 없이는 매니저가 시작하지 못해 기본으로 mock_world 를 같이 켠다. mock_world 가 마스터 로봇까지 흉내 내지 않도록
@@ -24,11 +26,23 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Opaq
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from solvent.common.slow_sim import parse_slow_sim, scaled_parameters
 
 SHARE = Path(get_package_share_directory('solvent'))
 # 로봇이 실제로 이동·확인·청소하므로 task_manager.yaml 의 기본 대기 시간보다 길게 (s)
 PHASE_TIMEOUTS = {'inspect_source_timeout_sec': 600.0, 'tool_ready_timeout_sec': 400.0,
                   'cleaning_timeout_sec': 400.0}
+# 도구를 집고 돌려놓는 시간까지. 안쪽(arm_control.yaml physical_clean_timeout_sec)부터 차례로 길어야 한다
+PHYSICAL_CLEAN_TIMEOUT = {'clean_timeout_sec': 900.0}
+PHYSICAL_PHASE_TIMEOUT = {'cleaning_timeout_sec': 1000.0}
+# goal_timeout_sec 는 실제 시간이라 시뮬레이션이 느리면(실시간의 13%) 기본 120초로는 주입이 끝나기 전에 실패한다
+MOCK_WORLD = {'auto_respond': False, 'goal_timeout_sec': 1800.0}
+# 실제 시간으로 재는 제한. slow_sim:=N 이면 N 배로 늘린다
+SLOW_RESPONSE = ('arm_timeout_sec', 'nav_timeout_sec', 'clean_timeout_sec', 'verify_timeout_sec',
+                 'valve_timeout_sec')
+SLOW_NAVIGATION = ('motion_timeout_sec', 'freshness_sec', 'grid_freshness_sec', 'stop_timeout_sec',
+                   'readiness_timeout_sec', 'clock_stall_sec')
+SLOW_STATUS = ('sensor_timeout_sec', 'joint_window_sec')
 UNUSED = '/mock_world/unused'
 MOCK_WORLD_REMAPS = [(name, UNUSED + name) for name in (
     '/master/status', '/amr_control/close_valve', '/task_manager/leak_report', '/leak_event')]
@@ -38,10 +52,10 @@ def _config(name: str) -> str:
     return str(SHARE / 'config' / name)
 
 
-def _include(name: str) -> IncludeLaunchDescription:
+def _include(name: str, **arguments: str) -> IncludeLaunchDescription:
     return IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(SHARE / 'launch' / name)),
-        launch_arguments={'use_sim_time': 'true'}.items())
+        launch_arguments={'use_sim_time': 'true', **arguments}.items())
 
 
 def _nodes(context) -> list:
@@ -49,33 +63,52 @@ def _nodes(context) -> list:
     facility = LaunchConfiguration('facility').perform(context)
     if robot not in ('mock', 'real') or facility not in ('mock', 'none'):
         raise RuntimeError(f'robot 은 mock|real, facility 는 mock|none: {robot}, {facility}')
+    clean = LaunchConfiguration('clean').perform(context)
+    physical = clean == 'physical'
+    if physical and robot != 'real':
+        raise RuntimeError('clean:=physical 은 robot:=real 에서만 됩니다')
     sim_time = {'use_sim_time': robot == 'real'}
+    slow = parse_slow_sim(LaunchConfiguration('slow_sim').perform(context))
+
+    def scaled(file_name: str, names: tuple) -> dict:
+        return scaled_parameters(SHARE / 'config' / file_name, names, slow)
 
     def node(executable: str, name: str, parameters: list, **options) -> Node:
         return Node(package='solvent', executable=executable, name=name, output='screen',
                     parameters=[*parameters, sim_time], **options)
 
+    phases = {**PHASE_TIMEOUTS, **(PHYSICAL_PHASE_TIMEOUT if physical else {})}
     manager = {'default_leak_cause': LaunchConfiguration('leak_cause').perform(context),
-               **PHASE_TIMEOUTS}
+               **{name: seconds * slow for name, seconds in phases.items()}}
+    limits = scaled('leak_response.yaml', SLOW_RESPONSE)
+    if physical:
+        limits.update({name: seconds * slow for name, seconds in PHYSICAL_CLEAN_TIMEOUT.items()})
+    # 로봇 상태는 시뮬레이션 시간 주기로 나가므로 거꾸로 자주 보내야 매니저가 끊김으로 보지 않는다
+    status = scaled('master_status.yaml', SLOW_STATUS)
+    for name, value in scaled('master_status.yaml', ('publish_period_sec',)).items():
+        status[name] = value / slow ** 2
+    response = [_config('leak_response.yaml'), *([limits] if limits else [])]
     nodes = [
         node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager]),
-        node('leak_response', 'leak_response', [_config('leak_response.yaml')]),
+        node('leak_response', 'leak_response', response),
         node('leak_scenario', 'leak_scenario', [_config('leak_scenario.yaml')]),
     ]
     if facility == 'mock':
-        nodes.append(node('mock_world', 'mock_world', [{'auto_respond': False}],
+        nodes.append(node('mock_world', 'mock_world', [MOCK_WORLD],
                           remappings=MOCK_WORLD_REMAPS))
     if robot == 'mock':
         return [*nodes, node('mock_master', 'mock_master', [])]
+    approach = scaled('spill_navigation.yaml', SLOW_NAVIGATION)
     return [
         *nodes,
-        node('master_status', 'master_status', [_config('master_status.yaml')]),
+        node('master_status', 'master_status',
+             [_config('master_status.yaml'), *([status] if status else [])]),
         # 한 프로세스에 노드가 둘이라 이름을 주지 않는다 (주면 둘 다 같은 이름이 된다)
         Node(package='solvent', executable='spill_approach', output='screen',
              parameters=[_config('spill_navigation.yaml'), _config('spill_approach.yaml'),
-                         sim_time]),
-        _include('arm_control.launch.py'),
-        _include('vision.launch.py'),
+                         sim_time, *([approach] if approach else [])]),
+        _include('arm_control.launch.py', clean=clean, slow_sim=str(slow)),
+        _include('vision.launch.py', slow_sim=str(slow)),
     ]
 
 
@@ -84,7 +117,11 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument('robot', default_value='mock', description='mock | real'),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
+        DeclareLaunchArgument('clean', default_value='sweep', choices=['sweep', 'physical'],
+                              description='청소 방식'),
         DeclareLaunchArgument('leak_cause', default_value='UNKNOWN',
                               description='UNKNOWN | IBC_VALVE | SUPPLY_LINE | TRANSPORT'),
+        DeclareLaunchArgument('slow_sim', default_value='1.0',
+                              description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
         OpaqueFunction(function=_nodes),
     ])

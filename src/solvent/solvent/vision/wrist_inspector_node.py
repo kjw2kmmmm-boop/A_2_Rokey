@@ -50,6 +50,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 POLL_PERIOD_SEC = 0.05      # 새 영상이 왔는지 확인하는 주기
 FRAME_QUEUE = 10            # RGB·깊이 짝을 맞추려고 들고 있는 장 수
+STAMP_SKEW_FALLBACK_SEC = 2.0   # 카메라 stamp 와 /clock 차이가 이보다 크면 수신 시각 기준으로 매칭
+MAX_FALLBACK_TF_AGE_SEC = 1.0   # 폴백 시 최신 TF 허용 나이 (s)
 VERDICTS = {AreaVerdict.UNKNOWN: VerifyArea.Response.UNKNOWN,
             AreaVerdict.CLEAN: VerifyArea.Response.CLEAN,
             AreaVerdict.REMAIN: VerifyArea.Response.REMAIN}
@@ -63,6 +65,7 @@ class PendingRequest:
     frame_id: str
     regions: tuple
     asked: Time             # 이보다 먼저 찍힌 영상은 쓰지 않는다
+    asked_mono: float       # 요청 시점 단조 시계 (시계 오프셋 폴백용)
     deadline: float         # time.monotonic(). 시뮬레이션이 멈춰도 끝나야 하므로 실제 시간을 쓴다
     done: Future
     waiting_for: str = '영상'
@@ -144,8 +147,9 @@ class WristInspectorNode(Node):
                 raise ValueError('확인할 구역(regions)이 비어 있습니다')
         except ValueError as error:
             return self._fail(response, label, f'잘못된 요청: {error}')
+        now_mono = time.monotonic()
         pending = PendingRequest(label, frame_id, regions, self.get_clock().now(),
-                                 time.monotonic() + self.timeout_sec, Future())
+                                 now_mono, now_mono + self.timeout_sec, Future())
         self.pending.append(pending)
         self._open_camera()
         outcome = await pending.done       # _poll 이 결과나 실패 이유(str)를 넣는다
@@ -192,24 +196,38 @@ class WristInspectorNode(Node):
         self.info = None
 
     def _on_color(self, msg: Image) -> None:
-        self.color.append(msg)
+        self.color.append((time.monotonic(), msg))
 
     def _on_depth(self, msg: Image) -> None:
-        self.depth.append(msg)
+        self.depth.append((time.monotonic(), msg))
 
     def _on_info(self, msg: CameraInfo) -> None:
         self.info = msg
 
-    def _frame_pair(self, after: Time) -> Optional[tuple]:
-        """After 이후에 찍힌 가장 최근 (RGB, 깊이) 짝."""
-        for color in reversed(self.color):
+    def _frame_pair(self, item: PendingRequest) -> Optional[tuple]:
+        """요청 이후에 찍힌 가장 최근 (RGB, 깊이, 시계불일치여부) 짝."""
+        after_ns = item.asked.nanoseconds
+        tol_ns = self.sync_tolerance_sec * 1e9
+        for _recv, color in reversed(self.color):
             stamp = Time.from_msg(color.header.stamp).nanoseconds
-            if stamp <= after.nanoseconds:
+            if stamp <= after_ns:
+                break
+            for _drecv, depth in reversed(self.depth):
+                if abs(Time.from_msg(depth.header.stamp).nanoseconds - stamp) <= tol_ns:
+                    return color, depth, False
+        # Isaac Stop/Play 후 /clock 과 카메라 시계 기준이 크게 다를 때: 수신 시각으로 새 짝을 고른다
+        skew_ns = STAMP_SKEW_FALLBACK_SEC * 1e9
+        for recv, color in reversed(self.color):
+            if recv < item.asked_mono:
                 return None
-            for depth in reversed(self.depth):
-                gap = abs(Time.from_msg(depth.header.stamp).nanoseconds - stamp)
-                if gap <= self.sync_tolerance_sec * 1e9:
-                    return color, depth
+            stamp = Time.from_msg(color.header.stamp).nanoseconds
+            if abs(stamp - after_ns) <= skew_ns:
+                continue
+            for drecv, depth in reversed(self.depth):
+                if drecv < item.asked_mono:
+                    break
+                if abs(Time.from_msg(depth.header.stamp).nanoseconds - stamp) <= tol_ns:
+                    return color, depth, True
         return None
 
     def _poll(self) -> None:
@@ -229,19 +247,33 @@ class WristInspectorNode(Node):
         if self.info is None:
             item.waiting_for = f'{self.topics["info"]} 수신 없음'
             return None
-        pair = self._frame_pair(item.asked)
+        pair = self._frame_pair(item)
         if pair is None:
             item.waiting_for = (f'요청 이후에 찍힌 RGB·깊이 짝 없음 (받은 장 수 RGB {len(self.color)}, '
                                 f'깊이 {len(self.depth)})')
             return None
-        color, depth = pair
+        color, depth, skewed = pair
         camera_frame = self.camera_frame or color.header.frame_id
+        lookup_time = Time() if skewed else Time.from_msg(color.header.stamp)
         try:
-            found = self.tf_buffer.lookup_transform(item.frame_id, camera_frame,
-                                                    Time.from_msg(color.header.stamp))
+            found = self.tf_buffer.lookup_transform(item.frame_id, camera_frame, lookup_time)
         except TransformException as error:
             item.waiting_for = f'좌표(TF {item.frame_id} ← {camera_frame}) 없음: {error}'
             return None
+        response_stamp = color.header.stamp
+        if skewed:
+            now_time = self.get_clock().now()
+            tf_ns = Time.from_msg(found.header.stamp).nanoseconds
+            tf_age = abs(now_time.nanoseconds - tf_ns) * 1e-9
+            if tf_age > MAX_FALLBACK_TF_AGE_SEC:
+                item.waiting_for = f'최신 좌표(TF)가 오래됨: {tf_age:.1f}s'
+                return None
+            cam_s = Time.from_msg(color.header.stamp).nanoseconds * 1e-9
+            clk_s = now_time.nanoseconds * 1e-9
+            self.get_logger().warn(
+                f'{item.label} 손목 카메라 시각({cam_s:.1f}s)과 /clock({clk_s:.1f}s)이 '
+                f'달라 최신 TF로 확인합니다', throttle_duration_sec=5.0)
+            response_stamp = now_time.to_msg()
         k = np.array(self.info.k, float).reshape(3, 3)
         if (self.info.width, self.info.height) != (color.width, color.height):
             return (f'camera_info 크기 {self.info.width}x{self.info.height} 가 영상 '
@@ -254,7 +286,7 @@ class WristInspectorNode(Node):
                                  self.options, self.detector)
         except (CvBridgeError, ValueError) as error:
             return f'영상 판정 불가: {error}'
-        return result, color.header.stamp
+        return result, response_stamp
 
     @staticmethod
     def _matrix(transform) -> np.ndarray:

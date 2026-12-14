@@ -88,8 +88,11 @@ def test_start_position_leak_and_departure(scene):
     assert not world.step(START, count=8)
     assert world.step(START, leak=(4.8, 5.0), count=14)
     world.step(WORK, leak=(4.8, 5.0), count=20)          # 로봇이 누출 앞에 있다
-    assert not world.step(WORK, count=20)     # 떠난 시작 자리도, 닦은 자리도 누출이 아니다
-    assert not world.step(START, count=20)
+    # 로봇 마스크(반경 1.2 m)가 누출 자리를 가리고 있는 동안에는 경보를 유지한다
+    assert world.step(WORK, count=20)
+    # 로봇이 떠난 뒤 confirmed_clear_sec(5 s) 이상 깨끗한 바닥을 확인하면 경보가 해제된다
+    world.step(START, count=14)
+    assert not world.step(START, count=10)               # 떠난 시작 자리도, 닦은 자리도 누출이 아니다
 
 
 def test_starts_without_pose_after_timeout(scene):
