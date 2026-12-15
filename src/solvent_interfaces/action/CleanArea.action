@@ -5,6 +5,8 @@ string incident_id        # 누출 사건 ID (로그용)
 uint8 attempt             # 몇 번째 청소인지 (1부터)
 std_msgs/Header header    # frame_id: regions 의 좌표 기준. map 만 지원 (비우면 map)
 SpillRegion[] regions     # 닦을 구역 (m). 하나 이상 필요
+bool use_grid             # 상세 격자 청소 (physical)
+SpillGrid grid            # 동일 사건의 청소 직전 관측; regions로 작업 범위 제한
 ---
 bool success              # 전체를 닦고 확인 자세에 도착했으면 true (깨끗해졌다는 뜻은 아니다)
 string message            # 실패 이유([UNREACHABLE], [ROBOT_ERROR], [TIMEOUT] 등) 또는 결과 설명

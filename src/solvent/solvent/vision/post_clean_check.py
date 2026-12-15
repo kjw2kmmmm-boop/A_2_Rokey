@@ -7,6 +7,7 @@ import numpy as np
 
 from .floor_leak_check import FloorLeakParams, label_components, leak_pixel_mask
 from .spill_tracker import AreaVerdict, Box
+from .spill_circle import wet_circles
 
 _MAX_GRID_CELLS = 250_000
 
@@ -19,6 +20,8 @@ class PostCleanMeasurement:
     residual_area_m2: float
     coverage: float
     remaining: tuple[Box, ...]
+    circles: tuple = ()
+    grid: tuple = ()
 
 
 def measure_post_clean(
@@ -65,7 +68,11 @@ def measure_post_clean(
         verdict = AreaVerdict.REMAIN
     else:
         verdict = AreaVerdict.CLEAN
-    return PostCleanMeasurement(verdict, residual, coverage, remaining)
+    circles = wet_circles(wet, x_edges, y_edges, label_components)
+    # OUTSIDE와 UNKNOWN을 구별한다. 원본 가변 격자 경계 보존.
+    states = np.where(scope, np.where(seen, np.where(wet, 1, 0), -1), -2)
+    grid = (tuple(x_edges), tuple(y_edges), tuple(int(v) for v in states.ravel()))
+    return PostCleanMeasurement(verdict, residual, coverage, remaining, circles, grid)
 
 
 def _floor_grid(regions: tuple[Box, ...], step: float, z_m: float):

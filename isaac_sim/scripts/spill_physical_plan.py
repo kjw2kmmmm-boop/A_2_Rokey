@@ -384,6 +384,7 @@ class CleanParams:
     # AMR 은 유출 지점이 이 범위 가운데(x 0.90, y 0)에 오도록 멈춘다.
     area_x_m: tuple = (0.84, 0.96)
     area_y_m: tuple = (-0.20, 0.20)
+    grid_waypoints: tuple | None = None              # base_link XY (m), optional
     sweep_step_m: float = 0.12                       # 줄 간격 (헤드 폭 0.24 의 절반 → 겹쳐 지나감)
     hover_m: float = 0.10                            # 청소 시작 전 바닥 위 높이
     clean_heading_deg: float = 0.0                   # 청소 중 헤드 폭 방향 (0 = 앞뒤 x, 손목을 돌려 맞춘다)
@@ -738,7 +739,9 @@ def plan_cleaning(model: ArmModel, p: CleanParams, start_q=None) -> Plan:
     carry = np.array([*pulled[:2], p.deck_top_m + p.lift_m + p.carry_clearance_m])
     clean_z = p.floor_z_m + p.nozzle_gap_m
     a_clean = math.radians(p.clean_heading_deg)
-    start_xy = np.array([p.area_x_m[0], p.area_y_m[0]])
+    clean_points = ([(x, y, clean_z) for x, y in p.grid_waypoints]
+                    if p.grid_waypoints is not None else sweep_points(p, clean_z))
+    start_xy = np.array(clean_points[0][:2])
     hover = np.array([*start_xy, clean_z + p.hover_m])
     # 원호는 헤드 뒤끝이 몸체 앞 모서리를 막 벗어난 곳에서 끝낸다 (몸체 밖 앞쪽 높은 곳은 팔이 안 닿는다).
     # 거기서 바닥 위(hover)로 비스듬히 내려간다. 청소 때 헤드 폭이 앞뒤라 뒤끝 = 가운데 - 헤드 폭/2
@@ -763,7 +766,10 @@ def plan_cleaning(model: ArmModel, p: CleanParams, start_q=None) -> Plan:
         pl.path('바닥으로 내리기', [(*start_xy, clean_z)], True, True),
     ]
     segs += take
-    segs.append(pl.path('지그재그 청소', sweep_points(p, clean_z), True, True, cleaning=True))
+    if p.grid_waypoints is not None:
+        segs.append(pl.path('격자 지그재그 청소', clean_points[1:], True, True, cleaning=True))
+    else:
+        segs.append(pl.path('지그재그 청소', clean_points, True, True, cleaning=True))
     segs.append(pl.path('청소 시작점으로', [(*start_xy, clean_z)], True, True))
     # 돌아올 때는 갈 때 경로를 거꾸로 밟는다 (팔 자세가 중간에 바뀌지 않게)
     back_names = ('바닥에서 들어 올리기', '몸체 높이로 올리기', '뒤로 옮기기', '거치대 높이로 내리기',
