@@ -49,11 +49,15 @@ def test_runtime_valves_preserve_existing_pipe() -> None:
         assert stage.GetSessionLayer().GetPrimAtPath(path)
         mount = cache.GetLocalToWorldTransform(stage.GetPrimAtPath(path)).ExtractTranslation()
         pipe_center = cache.GetLocalToWorldTransform(pipe).ExtractTranslation()
+        # 밸브는 고정 배관 중심선 위에 끼워진다.
+        assert mount[1] == pytest.approx(pipe_center[1])
         assert mount[2] == pytest.approx(pipe_center[2])
-        direction = -1.0 if station_id == 'A' else 1.0
-        assert (mount[1] - pipe_center[1]) * direction == pytest.approx(0.25)
         handle = stage.GetPrimAtPath(f'{path}/Handle')
         grip = stage.GetPrimAtPath(f'{path}/Handle/GraspPoints/GripCenter')
+        # A(북)는 -Y, B(남)는 +Y 통로 쪽으로 손잡이가 나와 서로 마주 본다.
+        direction = -1.0 if station_id == 'A' else 1.0
+        grip_y = cache.GetLocalToWorldTransform(grip).ExtractTranslation()[1]
+        assert (grip_y - pipe_center[1]) * direction > 0.0
         grip_z = cache.GetLocalToWorldTransform(grip).ExtractTranslation()[2]
         handle_z = cache.GetLocalToWorldTransform(handle).ExtractTranslation()[2]
         assert grip_z < handle_z

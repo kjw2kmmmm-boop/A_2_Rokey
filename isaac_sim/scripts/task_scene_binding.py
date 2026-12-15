@@ -7,10 +7,11 @@ from solvent.task_manager.forklift_adapter import load_facility_slots
 from .fill_scene_bridge import FillSceneBridge
 from .forklift_handling import ForkliftHandling, HandlingLimits
 from .ibc_placement_observer import IbcPlacementObserver, PlacementLimits
+from .swing_pipe_motion import SWING_FILL_ROOTS
 from .tank_scene_state import TankSceneState, initialize_empty_tank_volumes
 from .task_ros_bridge import IsaacTaskEndpoint, SceneStationPort
 
-COUPLERS = {'A': '/World/SwingFill/North/Coupler', 'B': '/World/SwingFill/South/Coupler'}
+COUPLERS = {station: f'{root}/Coupler' for station, root in SWING_FILL_ROOTS.items()}
 
 
 def attach_task_scene(node, world, stage, driver, waypoint, route_for_step, *,
