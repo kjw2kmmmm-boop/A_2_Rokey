@@ -16,9 +16,9 @@ def robot_at(distance_m):
     return (3.1, 5.15 - distance_m, NORTH)
 
 
-def seen(distance_m=0.8, regions=SPILL, area=0.07, verdict=Verdict.REMAIN):
+def seen(distance_m=0.8, regions=SPILL, area=0.07, verdict=Verdict.REMAIN, coverage=0.0):
     """비전 확인 결과."""
-    return Observation(verdict, regions, area, robot_at(distance_m), 'stamp')
+    return Observation(verdict, regions, area, robot_at(distance_m), 'stamp', coverage)
 
 
 class Runner:
@@ -89,7 +89,7 @@ def test_no_adjust_when_distance_already_right():
 
 
 def test_remaining_spill_is_cleaned_again_only_where_left():
-    """남았으면 다음 회차 지시를 기다렸다가 남은 범위만 닦는다."""
+    """남았으면 다음 회차 지시를 기다리고 잔류 범위를 다시 관측한다."""
     left = (Box(3.0, 5.1, 3.1, 5.2),)
     run = Runner()
     run.to_cleaning()
@@ -100,6 +100,8 @@ def test_remaining_spill_is_cleaned_again_only_where_left():
     run.flow.on_clean_order(1)                 # 지난 회차 지시가 또 와도 무시
     assert run.flow.command is None
     run.flow.on_clean_order(2)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=seen(regions=left, area=0.01))
     command = run.expect(Op.CLEAN)
     assert (command.attempt, command.regions) == (2, left)
 
@@ -303,16 +305,154 @@ def test_body_only_view_needs_enough_coverage():
     assert run.flow.command.verdict == Verdict.UNKNOWN
 
 
-def test_second_pass_with_nothing_to_clean_is_done():
-    """2회차에 닦을 것이 없으면 비전이 남았다고 해도 완료한다. 1회차에는 비전 판정을 따른다."""
+def test_nothing_to_clean_does_not_override_remaining_vision():
+    """도구가 닦을 것이 없다고 해도 실제 비전 판정 REMAIN을 유지한다."""
     run = Runner()
     run.to_cleaning()
     run.expect(Op.CLEAN, message=NOTHING_TO_CLEAN)
     run.expect(Op.VERIFY, observation=seen())
     assert run.expect(Op.REPORT).verdict == Verdict.REMAIN
     run.flow.on_clean_order(2)
-    run.expect(Op.CLEAN, message=f'{NOTHING_TO_CLEAN} (이미 다 닦임), 확인 자세 도착')
+    run.expect(Op.LOOK)
     run.expect(Op.VERIFY, observation=seen())
-    assert run.expect(Op.REPORT).verdict == Verdict.CLEAN
+    run.expect(Op.CLEAN, message=NOTHING_TO_CLEAN)
+    run.expect(Op.VERIFY, observation=seen())
+    assert run.expect(Op.REPORT).verdict == Verdict.REMAIN
+    assert run.flow.state == State.WAIT_CLEANING
+
+def test_rework_adjusts_to_remaining_spill_then_checks_and_cleans():
+    """잔류 위치 기준으로 팔 접기, 정밀 이동, 재관측 후에만 2회차 청소."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=seen(1.0))
+    assert run.expect(Op.REPORT).attempt == 1
+    assert run.flow.command is None
+    run.flow.on_clean_order(2)
+    run.expect(Op.FOLD)
+    assert run.expect(Op.ADJUST).distance_m == pytest.approx(0.8)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=seen(0.8))
+    assert run.expect(Op.CLEAN).attempt == 2
+    run.expect(Op.VERIFY, observation=Observation(Verdict.CLEAN, stamp='after'))
+    assert run.expect(Op.REPORT).attempt == 2
     run.expect(Op.FOLD)
     assert run.flow.state == State.DONE
+
+
+def test_early_next_order_does_not_renumber_report_retry():
+    """다음 회차 지시가 보고 응답보다 먼저 와도 이전 보고 번호를 유지한다."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=seen(1.0))
+    run.flow.on_clean_order(2)
+    assert run.expect(Op.REPORT, success=False).attempt == 1
+    run.expect(Op.WAIT)
+    assert run.expect(Op.REPORT).attempt == 1
+    run.expect(Op.FOLD)
+    run.expect(Op.ADJUST)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=seen())
+    run.flow.on_clean_order(2)
+    assert run.expect(Op.CLEAN).attempt == 2
+
+
+def test_rework_unknown_reobserves_without_blind_cleaning():
+    """UNKNOWN에는 위치를 가정하지 않고 재관측하며 불명확하면 다시 UNKNOWN 보고."""
+    run = Runner(max_checks=1)
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, success=False)
+    assert run.expect(Op.REPORT).verdict == Verdict.UNKNOWN
+    run.flow.on_clean_order(2)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=Observation(Verdict.CLEAN, coverage=0.5))
+    report = run.expect(Op.REPORT)
+    assert (report.attempt, report.verdict) == (2, Verdict.UNKNOWN)
+    assert run.flow.command is None
+
+
+def test_rework_can_finish_after_fresh_clean_observation():
+    """잔류 구역 전체의 청결이 재관측에서 확인되면 불필요한 흡입을 생략한다."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=seen())
+    run.expect(Op.REPORT)
+    run.flow.on_clean_order(2)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=Observation(Verdict.CLEAN, stamp='fresh', coverage=1.0))
+    report = run.expect(Op.REPORT)
+    assert (report.attempt, report.verdict, report.stamp) == (2, Verdict.CLEAN, 'fresh')
+    run.expect(Op.FOLD)
+    assert run.flow.state == State.DONE
+
+
+def test_rework_adjust_limit_stops_instead_of_cleaning_out_of_range():
+    """재작업 거리 조정 한도에 도달하면 청소를 강행하지 않는다."""
+    run = Runner(max_adjustments=1)
+    run.to_tool_phase(0.95)
+    for op in (Op.FOLD, Op.ADJUST, Op.LOOK):
+        run.expect(op)
+    run.expect(Op.VERIFY, observation=seen())
+    run.expect(Op.REPORT)
+    run.flow.on_phase('CLEANING')
+    run.flow.on_clean_order(1)
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=seen(1.0))
+    run.expect(Op.REPORT)
+    run.flow.on_clean_order(2)
+    for op in (Op.FOLD, Op.ADJUST, Op.LOOK):
+        run.expect(op)
+    run.expect(Op.VERIFY, observation=seen(1.0))
+    assert run.flow.state == State.FAILED
+    assert run.flow.command is None
+
+
+def test_rework_navigation_failure_and_abort_do_not_start_cleaning():
+    """정밀 이동 실패 및 HOLD 전환 이후 재청소를 발행하지 않는다."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=seen(1.0))
+    run.expect(Op.REPORT)
+    run.flow.on_clean_order(2)
+    run.expect(Op.FOLD)
+    run.expect(Op.ADJUST, success=False)
+    old = run.expect(Op.ADJUST, success=False)
+    assert run.flow.state == State.FAILED
+    run.flow.abort('HOLD')
+    run.flow.on_result(old.number, True)
+    assert run.flow.state == State.IDLE and run.flow.command is None
+
+
+def test_rework_inspection_keeps_all_reported_residue():
+    """청소 목표를 잘라도 검사 범위는 보고된 잔류 영역 전체를 포함한다."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    left = (Box(2.95, 5.0, 3.25, 5.3), Box(3.5, 5.0, 3.7, 5.2))
+    run.expect(Op.VERIFY, observation=seen(regions=left, coverage=1.0))
+    run.expect(Op.REPORT)
+    run.flow.on_clean_order(2)
+    run.expect(Op.LOOK)
+    verify = run.expect(Op.VERIFY, observation=Observation(Verdict.UNKNOWN))
+    assert verify.regions[0].x_max_m >= 3.7
+    assert run.flow.command.op == Op.WAIT
+
+def test_boundary_rework_uses_new_residue_extent_and_keeps_main_distance():
+    """잔류 크기가 바뀌면 경계 목표도 갱신하되 액션의 0.80 m 계약을 유지."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    residue = (Box(3.05, 5.10, 3.15, 5.20),)
+    run.expect(Op.VERIFY, observation=seen(1.0, regions=residue, area=0.01))
+    run.expect(Op.REPORT)
+    run.flow.on_clean_order(2)
+    run.expect(Op.FOLD)
+    adjust = run.expect(Op.ADJUST)
+    assert adjust.regions == residue and adjust.distance_m == pytest.approx(0.80)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=seen(0.8, regions=residue, area=0.01))
+    assert run.expect(Op.CLEAN).attempt == 2
