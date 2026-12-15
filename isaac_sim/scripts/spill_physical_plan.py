@@ -767,11 +767,7 @@ def plan_cleaning(model: ArmModel, p: CleanParams, start_q=None) -> Plan:
     ]
     segs += take
     if p.grid_waypoints is not None:
-        if len(clean_points) == 1:
-            segs.append(Segment('격자 정지 흡입', np.array([pl.q, pl.q]),
-                                np.array([0.0, p.grip_dwell_sec]), True, True, True))
-        else:
-            segs.append(pl.path('격자 청소', clean_points[1:], True, True, cleaning=True))
+        segs.append(pl.path('격자 지그재그 청소', clean_points[1:], True, True, cleaning=True))
     else:
         segs.append(pl.path('지그재그 청소', clean_points, True, True, cleaning=True))
     segs.append(pl.path('청소 시작점으로', [(*start_xy, clean_z)], True, True))

@@ -38,3 +38,13 @@ def test_tool_size_matches_arm_config():
     assert clean['tool_length_m'] == s.TOOL_LENGTH_M
     assert (clean['head_width_m'], clean['head_length_m']) == s.HEAD_SIZE_M[:2]
     assert clean['nozzle_gap_m'] < s.CLEAN_HEIGHT_M
+
+
+def test_physical_head_adapter_passes_rectangle_and_scenario_rate():
+    from types import SimpleNamespace
+
+    calls = []
+    controller = SimpleNamespace(floor=None, begin_head_cleaning=lambda *args: calls.append(args))
+    spill = s.CleanerSpill(SimpleNamespace(controller=controller))
+    spill.begin_head_cleaning(1.0, 2.0, .24, .07, .5, .004)
+    assert calls == [(1.0, 2.0, .24, .07, .5, s.CLEAN_DEPTH_RATE_MPS)]

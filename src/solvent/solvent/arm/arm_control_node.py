@@ -123,8 +123,6 @@ class ArmControlNode(AmrControlNode):
             for name, default in (('physical_accept_timeout_sec', 5.0),
                                   ('physical_state_timeout_sec', 15.0),
                                   ('physical_clean_timeout_sec', 850.0))]
-        self.grid_cell_m = require_positive('grid_cell_m', self.declare_parameter('grid_cell_m', 0.12).value)
-        self.suction_radius_m = require_positive('suction_radius_m', self.declare_parameter('suction_radius_m', 0.12).value)
         self._clean_job: Optional[PhysicalCleanJob] = None
         self._tool_stowed = True           # Isaac 이 '도구가 나와 있다'고 하면 False
         if self.clean_backend == CLEAN_PHYSICAL:
@@ -265,8 +263,9 @@ class ArmControlNode(AmrControlNode):
         if goal.use_grid:
             label = f'[incident={goal.incident_id}][attempt={goal.attempt}][GRID_PLAN]'
             self.get_logger().info(f'{label} START')
-            waypoints, count = grid_path(goal.grid, self._goal_boxes(goal), base,
-                                         self.grid_cell_m, self.suction_radius_m)
+            waypoints, count = grid_path(
+                goal.grid, self._goal_boxes(goal), base, options.head_length_m,
+                options.head_width_m, options.sweep_step_m, options.area_margin_m)
             self.get_logger().info(f'{label} SUCCESS wet_cells={count} waypoints={len(waypoints)}')
         feedback(STAGE_APPROACHING, 0.1)
         self._follow(goal_handle, plan_direct(self.camera_model, base, self._current_arm(),

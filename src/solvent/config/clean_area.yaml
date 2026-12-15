@@ -11,6 +11,3 @@ clean_area:
     body_gap_m: 0.02             # 헤드 뒤끝과 차체 앞면 사이 최소 간격
     clean_speed_mps: 0.10        # 닦을 때 헤드 평균 속도
     waypoint_step_m: 0.04        # 경유점 간격
-
-    grid_cell_m: 0.12             # 청소 경로 계획 격자 크기 (m)
-    suction_radius_m: 0.12        # 기존 시뮬레이션 유효 흡입 반경 (m)

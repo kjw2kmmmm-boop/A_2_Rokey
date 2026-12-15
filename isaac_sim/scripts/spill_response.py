@@ -253,13 +253,13 @@ def make_cleaner(spill, regions, base_in_map, start_q):
             # 실 오염 모델은 _cleaning에서 갱신한다.
             return None
 
-        def _cleaning(self, on, nozzle_base):
+        def _cleaning(self, on, tool_in_base):
             if on and not self.held:
                 raise RuntimeError('도구 파지가 확인되지 않았습니다')
-            if on and abs(nozzle_base[2] - self.params.floor_z_m) > self.params.nozzle_gap_m * 2:
+            if on and abs(tool_in_base[2, 3] - self.params.floor_z_m) > self.params.nozzle_gap_m * 2:
                 super()._cleaning(False, None)
                 return
-            super()._cleaning(on, nozzle_base)
+            super()._cleaning(on, tool_in_base)
 
     holster = demo.plan_lib.HolsterGeometry(center_xy_m=DOCK_CENTER_XY_M)
     return SpillCleaner(spill, params=demo.plan_lib.CleanParams(holster=holster))
