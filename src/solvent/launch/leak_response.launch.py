@@ -87,7 +87,8 @@ def _nodes(context) -> list:
     status = scaled('master_status.yaml', SLOW_STATUS)
     for name, value in scaled('master_status.yaml', ('publish_period_sec',)).items():
         status[name] = value / slow ** 2
-    response = [_config('leak_response.yaml'), *([limits] if limits else [])]
+    response = [_config('leak_response.yaml'), *([limits] if limits else []),
+                {'grid_clean_enabled': physical}]
     nodes = [
         node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager]),
         node('leak_response', 'leak_response', response),

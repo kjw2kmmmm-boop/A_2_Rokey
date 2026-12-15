@@ -49,6 +49,18 @@ def bounds_from_regions(boxes) -> tuple[float, float, float, float]:
 
 def edge_reference(bounds: tuple, observer: tuple, centre_goal_m: float) -> BoundaryReference:
     """Translate the legacy centre goal into a direction-dependent edge goal."""
+    if len(bounds) == 3:
+        cx, cy, extent = bounds
+        dx, dy = observer[0] - cx, observer[1] - cy
+        distance = math.hypot(dx, dy)
+        if not all(map(math.isfinite, (*bounds, *observer[:2], centre_goal_m))) or extent <= 0:
+            raise ValueError('Invalid spill circle')
+        if distance <= extent or centre_goal_m <= extent:
+            raise ValueError('Robot or legacy stop inside spill circle')
+        ux, uy = dx / distance, dy / distance
+        return BoundaryReference((cx + extent * ux, cy + extent * uy),
+                                 (ux, uy), extent, distance - extent,
+                                 centre_goal_m - extent)
     x0, y0, x1, y1 = bounds
     if not (all(map(math.isfinite, (*bounds, *observer[:2], centre_goal_m)))
             and x0 < x1 and y0 < y1 and centre_goal_m > 0):
@@ -105,3 +117,21 @@ def boundary_translation(pose: tuple, bounds: tuple, radius: float,
     if abs(delta) > max_distance:
         raise ValueError('Refinement exceeds translation limit')
     return delta
+
+
+def circle_for_regions(boxes, circles=()) -> tuple:
+    """Target circle at the existing selected AABB centre (m).
+
+    Reuse a matching measured component; cropped or multiple targets use their
+    enclosing rectangle's circumcircle. Hazard circles remain separate.
+    """
+    x0, y0, x1, y1 = bounds_from_regions(boxes)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    radius = math.hypot(x1 - x0, y1 - y0) / 2
+    for x, y, r in circles:
+        if (math.isclose(x, cx, abs_tol=1e-8) and math.isclose(y, cy, abs_tol=1e-8)
+                and 0 < r <= radius + 1e-8):
+            # Only reuse an actual component for one uncropped matching region.
+            if len(boxes) == 1:
+                return cx, cy, r
+    return cx, cy, radius
