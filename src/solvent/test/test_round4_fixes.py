@@ -16,7 +16,7 @@ from solvent.task_manager.task_manager_core import (
 from solvent.vision.spill_tracker import Box
 from test_task_manager_flow import cycle, deliver, make_core, run_until, SPILL, start, STEP_SEC
 
-# B 작업장(South_4, 10.9, 1.0) 앞 바닥. A 칸(10.9, 6.0)에서는 4 m 넘게 떨어져 있다.
+# B 작업장(South_4, 10.4, 1.0) 앞 바닥. A 칸(10.4, 6.0)에서는 4 m 넘게 떨어져 있다.
 B_SPILL = Box(10.6, 1.7, 11.0, 2.0)
 
 
