@@ -36,6 +36,7 @@ from rclpy.signals import SignalHandlerOptions
 from solvent.common.constants import MAP_FRAME, NAVIGATE_TO_SPILL_ACTION
 from solvent.common.ros_msgs import require_positive
 from solvent.nav.spill_approach_plan import approach_radius, disk_from_regions, smallest_gap
+from solvent.nav.spill_boundary import bounds_from_regions, edge_reference
 from solvent.nav.spill_geometry import clear_segment, Disk
 from solvent.nav.spill_navigation_node import MotionResult, SpillNavigationNode
 from solvent_interfaces.action import NavigateToSpill
@@ -73,7 +74,8 @@ class SpillApproachNavigation(SpillNavigationNode):
         self.cancel_event = threading.Event()
         self.body_check = False
 
-    def move(self, mode: int, disk: Disk, distance_m: float) -> MotionResult:
+    def move(self, mode: int, disk: Disk, distance_m: float,
+             bounds: Optional[tuple] = None) -> MotionResult:
         """메인 스레드에서 부른다. mode: NavigateToSpill 의 MODE_*, distance_m: 조정 목표 (m)."""
         operation = OPERATIONS[mode]
         if operation == 'approach':
@@ -86,7 +88,11 @@ class SpillApproachNavigation(SpillNavigationNode):
             self.max_reach_m = distance_m + self.fine_tolerance_m
             self.max_adjustment_m = self.adjust_max_distance_m
         self.body_check = operation == 'adjust'
-        result = self.run_operation(operation, (disk.x, disk.y), (disk,))
+        self.spill_bounds = bounds
+        try:
+            result = self.run_operation(operation, (disk.x, disk.y), (disk,))
+        finally:
+            self.spill_bounds = None
         if (self.cancel_event.is_set() and result.stopped
                 and not self.clock_monitor.reset_detected):
             self.fault = False          # 요청한 취소 + 정지 확인: 고장이 아니다
@@ -101,8 +107,14 @@ class SpillApproachNavigation(SpillNavigationNode):
     def plan(self, p) -> bool:
         """접근 자리 후보 p 에 갈 수 있고, 거기서 청소 거리까지 다가갈 수도 있으면 True."""
         disk = self.disks[0]
-        ratio = self.work_distance_m / math.dist(p[:2], (disk.x, disk.y))
-        work = (disk.x + (p[0] - disk.x) * ratio, disk.y + (p[1] - disk.y) * ratio)
+        if self.spill_bounds is not None:
+            try:
+                work = edge_reference(self.spill_bounds, p, self.work_distance_m).stop()
+            except ValueError:
+                return False
+        else:
+            ratio = self.work_distance_m / math.dist(p[:2], (disk.x, disk.y))
+            work = (disk.x + (p[0] - disk.x) * ratio, disk.y + (p[1] - disk.y) * ratio)
         extra = self.fine_clearance_buffer_m + self.xy_tolerance_m     # 도착 오차까지 여유
         if not clear_segment(self.grid(), p, work, self.footprint_radius_m + extra):
             return False
@@ -128,6 +140,7 @@ class Job:
     mode: int
     disk: Disk
     distance_m: float
+    bounds: Optional[tuple] = None
     done: threading.Event = field(default_factory=threading.Event)
     result: Optional[MotionResult] = None
 
@@ -216,9 +229,10 @@ class SpillApproachServer(Node):
         adjust = goal.mode == NavigateToSpill.Goal.MODE_ADJUST
         if adjust and not (math.isfinite(goal.distance_m) and goal.distance_m > 0.0):
             raise ValueError(f'[BAD_REQUEST] 목표 거리가 잘못됨: {goal.distance_m}')
-        disk = disk_from_regions([(r.x_min_m, r.y_min_m, r.x_max_m, r.y_max_m)
-                                  for r in goal.regions])
-        return Job(goal.mode, disk, goal.distance_m)
+        boxes = [(r.x_min_m, r.y_min_m, r.x_max_m, r.y_max_m) for r in goal.regions]
+        bounds = bounds_from_regions(boxes)
+        disk = disk_from_regions(boxes)
+        return Job(goal.mode, disk, goal.distance_m, bounds)
 
     @staticmethod
     def _fill(result: NavigateToSpill.Result, job: Job) -> None:
@@ -250,7 +264,7 @@ def main(args=None) -> int:
                 rclpy.spin_once(navigation, timeout_sec=IDLE_SPIN_SEC)
                 continue
             # 이동 중 Ctrl+C 도 run_operation 이 받아 정지를 확인한 뒤 실패 결과를 돌려준다
-            job.result = navigation.move(job.mode, job.disk, job.distance_m)
+            job.result = navigation.move(job.mode, job.disk, job.distance_m, job.bounds)
             job.done.set()
     except KeyboardInterrupt:
         pass

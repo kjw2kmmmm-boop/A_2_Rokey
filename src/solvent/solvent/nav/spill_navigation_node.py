@@ -24,6 +24,7 @@ from tf2_ros import Buffer, TransformListener
 from . import spill_names as names
 from .navigation_client import wrap, yaw
 from .timing_policy import ClockMonitor, timestamp_valid, yaw_progress_ok
+from .spill_boundary import boundary_candidates, boundary_rotation, boundary_translation, edge_reference
 from .spill_geometry import (Disk, candidates, clear_segment, clear_spills, segment_distance,
                              rotation_adjustment, longitudinal_adjustment, parse_disks)
 
@@ -108,6 +109,7 @@ class SpillNavigationNode(Node):
         sensor_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.home = tuple(self.home_pose) if self.home_configured else None
         self.disks = ()
+        self.spill_bounds = None  # only the integrated rectangle-aware adapter sets this
         self.active = None
         self.pending = None
         self.tf_buffer = Buffer(node=self)
@@ -415,7 +417,11 @@ class SpillNavigationNode(Node):
         if target is None:
             raise ValueError('Target required')
         if operation == 'approach':
-            for xy in candidates(target,self.pose(),self.approach_radius_m,self.samples):
+            points = (boundary_candidates(self.spill_bounds, target, self.pose(),
+                                          self.approach_radius_m, self.samples)
+                      if self.spill_bounds is not None else
+                      candidates(target, self.pose(), self.approach_radius_m, self.samples))
+            for xy in points:
                 self.interlock()
                 p=(*xy,math.atan2(target[1]-xy[1],target[0]-xy[0]))
                 if (clear_segment(self.grid(),p,p,self.footprint_radius_m+self.xy_tolerance_m)
@@ -431,8 +437,13 @@ class SpillNavigationNode(Node):
                 raise NoSafeApproach('No safe reachable approach')
         else:
             try:
-                heading, predicted_delta = rotation_adjustment(initial,target,self.radius_m,
-                                              self.max_rotation_rad,self.max_adjustment_m)
+                if self.spill_bounds is not None:
+                    heading, predicted_delta = boundary_rotation(
+                        initial, self.spill_bounds, self.radius_m,
+                        self.max_rotation_rad, self.max_adjustment_m)
+                else:
+                    heading, predicted_delta = rotation_adjustment(
+                        initial, target, self.radius_m, self.max_rotation_rad, self.max_adjustment_m)
             except ValueError as exc:
                 raise InputRejected(str(exc)) from exc
             predicted_end = (initial[0]+predicted_delta*math.cos(heading),
@@ -443,7 +454,12 @@ class SpillNavigationNode(Node):
             self.get_logger().info(f'Fine request: yaw={math.degrees(wrap(heading-initial[2])):.2f}deg, translation={predicted_delta:.3f}m')
             self.rotate(heading,self.fine_yaw_tolerance_rad)
             p=self.pose()
-            delta=longitudinal_adjustment(p,target,self.radius_m,self.lateral_tolerance_m,self.max_adjustment_m)
+            if self.spill_bounds is not None:
+                delta = boundary_translation(p, self.spill_bounds, self.radius_m,
+                                             self.lateral_tolerance_m, self.max_adjustment_m)
+            else:
+                delta = longitudinal_adjustment(p, target, self.radius_m,
+                                                self.lateral_tolerance_m, self.max_adjustment_m)
             end=(p[0]+delta*math.cos(p[2]),p[1]+delta*math.sin(p[2]))
             problem = self.clearance_problem(p,end, self.fine_clearance_buffer_m if abs(delta)>self.min_translation_m else 0.0)
             if problem:
@@ -468,6 +484,11 @@ class SpillNavigationNode(Node):
         tolerance=self.xy_tolerance_m if operation == 'approach' else self.fine_tolerance_m
         desired = self.approach_radius_m if operation == 'approach' else self.radius_m
         maximum = self.approach_max_distance_m if operation == 'approach' else self.max_reach_m
+        if self.spill_bounds is not None:
+            ref = edge_reference(self.spill_bounds, p, desired)
+            d, desired, maximum = ref.actual_m, ref.target_m, maximum - ref.extent_m
+            heading = math.atan2(ref.point[1] - p[1], ref.point[0] - p[0])
+            self.get_logger().info(f'Boundary distance={d:.4f}m, target={desired:.4f}m')
         if abs(d-desired)>tolerance or d>maximum:
             raise RuntimeError(f'Final distance tolerance exceeded: actual={d:.4f}m, target={desired:.4f}m, tolerance={tolerance:.4f}m, maximum={maximum:.4f}m')
         self.get_logger().info(f'Final work pose={p}, distance={d:.4f}m, yaw_error={math.degrees(wrap(heading-p[2])):.2f}deg')
