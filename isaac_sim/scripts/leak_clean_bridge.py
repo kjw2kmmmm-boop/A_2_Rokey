@@ -33,6 +33,7 @@ import os
 import sys
 import time
 from types import SimpleNamespace
+from typing import Sequence
 
 
 def _add_isaac_scripts_to_path() -> None:
@@ -60,13 +61,25 @@ import numpy as np  # noqa: E402,I100
 
 COMMAND_TOPIC = '/sim/clean_command'         # solvent/common/constants.py SIM_CLEAN_* 와 같다
 STATE_TOPIC = '/sim/clean_state'
+NOTHING_TO_CLEAN = '닦을 누출이 없음'          # solvent/common/constants.py 와 같다
 BASE_LOCK_PATH = '/World/LeakCleanBaseLock'
 PUBLISH_PERIOD_SEC = 0.2                      # 실제 시간
 COMMAND_TIMEOUT_SEC = 3.0                     # 실제 시간. 이만큼 명령이 끊기면 멈춘다
 PAUSE_TIMEOUT_SEC = 3.0
 MAX_MESSAGES_PER_FRAME = 10
 MIN_HOSE_SAMPLES = 150
-HOME_Q = (0.0, -0.785, -0.785, 0.0, -1.571, 0.0)   # amr_control.yaml home_joints_rad. 청소 전 호스 모양에만 쓴다
+HOME_Q = (0.0, -1.571, 2.007, 0.0, 1.309, 0.0)   # amr_control.yaml home_joints_rad. 청소 전 호스 모양에만 쓴다
+# 팔을 뻗으면 제 무게로 헤드가 5~10 mm 처진다 (joint_2 강성 100 N·m/deg 로 계산). 청소 경로의 바닥 여유가 10 mm 라
+# 헤드가 바닥에 끌려 손안에서 기울고 거치대에 못 들어갔다. 경로를 그만큼 높게 계산한다
+SAG_MARGIN_M = 0.010
+# 도구를 옮기고 닦는 속도 (팀 기본값 0.10, 0.3, 0.6 의 약 1.5배)
+TOOL_SPEED_MPS, TOOL_ACCEL_MPS2, JOINT_SPEED_RAD_S = 0.15, 0.45, 0.9
+HOSE_PERIOD_SEC = 0.2                         # 시뮬레이션 시간. 호스는 보이기용이라 매 프레임(계산 약 4 ms + 도형 55개) 그리지 않는다
+DOCK_WAIT_SEC = 0.4                           # 반납 자세가 될 때까지 손을 펴지 않고 기다리는 시간 (펴는 데 1.0, 구간 1.5초)
+DRIVE_CONTROLLER_PATH = '/ROS2/ridgeback_drive/ArticulationController'    # 차체를 움직이는 노드 (로봇 에셋)
+RECONNECT_WAIT_SEC = 2.0                      # 실제 시간. 새 ROS 노드가 노트북과 연결될 시간
+RECONNECT_TOL_RAD = 0.10                      # 되살린 관절 값이 경로 끝과 이 안이어야 한다 (팔 처짐 포함)
+INSERT_SEGMENT, RELEASE_SEGMENT = '걸이에 넣기', '놓기'     # spill_physical_plan 의 구간 이름
 
 IDLE, PLANNING, PREPARING, CLEANING = 'IDLE', 'PLANNING', 'PREPARING', 'CLEANING'
 DONE, FAILED = 'DONE', 'FAILED'
@@ -114,6 +127,112 @@ def use_ready_plan(plan_lib, plan, gap: dict, hose: dict):
             setattr(plan_lib, name, function)
 
 
+def slow_hose(cleaner) -> None:
+    """호스를 HOSE_PERIOD_SEC 마다만 다시 그리게 한다."""
+    draw, waited = cleaner._update_hose, [HOSE_PERIOD_SEC]
+
+    def update(q, tool, dt_sec: float) -> None:
+        waited[0] += dt_sec
+        if waited[0] >= HOSE_PERIOD_SEC:
+            draw(q, tool, waited[0])
+            waited[0] = 0.0
+
+    cleaner._update_hose = update
+
+
+def guard_tool(cleaner, response) -> None:
+    """
+    잡은 도구를 손에 고정하고, 기울었으면 거치대에 밀어 넣지 않고, 제자리에 들어간 것을 확인해 잠근 뒤에만 손을 편다.
+
+    손가락 마찰만으로 들면 아무 데도 안 닿아도 손목이 도는 동안 17° 까지 기울어 거치대에 안 들어갔다 (2026-12-14
+    Isaac). 그래서 마찰로 잡힌 것을 확인한 다음 고정 관절로 묶고, 거치대에 잠근 뒤 푼다.
+    spill_physical_clean 은 손잡이 위치만 보고 기울기는 안 보며, 손을 편 다음에 반납 자세를 확인한다.
+    """
+    drive = cleaner._drive_fingers
+    state = {'segment': None, 'waited': 0.0}
+
+    def tilt_rad() -> float:
+        return math.acos(max(-1.0, min(1.0, float(cleaner._tool_in_base()[2, 2]))))
+
+    def enter(segment: str) -> None:
+        state['segment'] = segment
+        if not cleaner.held:
+            return
+        if not cleaner.grasp.attached:
+            cleaner.grasp.attach(cleaner._body_world(cleaner.palm_path),
+                                 cleaner._body_world(cleaner.tool_path))
+            print('[청소 연결] 잡힌 도구를 손에 고정')
+        tilt = tilt_rad()
+        text = (f'도구 기울기 {math.degrees(tilt):.1f}°, '
+                f'손잡이 어긋남 {cleaner._block_offset_m() * 1000:.1f} mm')
+        print(f'[청소 연결] {segment} 시작: {text}')
+        if segment == INSERT_SEGMENT and tilt > response.DOCK_ANGLE_TOLERANCE_RAD:
+            cleaner._fail(f'도구가 손안에서 기울어 거치대에 넣지 않음 ({text})')
+
+    def dock(dt_sec: float) -> None:
+        actual, rest = cleaner._tool_in_base(), cleaner.plan.tool_rest
+        if response.dock_pose_matches(actual, rest, cleaner.params.holster.tray_margin_m):
+            cleaner._lock_dock(actual)
+            cleaner.grasp.release()
+            cleaner.held = False
+            print('[청소 연결] 도구를 거치대에 잠금. 손을 폄')
+            return
+        state['waited'] += dt_sec
+        if state['waited'] > DOCK_WAIT_SEC:
+            distance = float(np.linalg.norm(actual[:3, 3] - rest[:3, 3]))
+            cleaner._fail(f'도구가 거치대에 덜 들어감 (위치 차이 {distance * 1000:.0f} mm, '
+                          f'기울기 {math.degrees(tilt_rad()):.1f}°). 손을 펴지 않음')
+
+    def update(closed: bool, dt_sec: float) -> None:
+        if cleaner.segment_name != state['segment']:
+            enter(cleaner.segment_name)
+        if cleaner.segment_name == RELEASE_SEGMENT and cleaner.held and not cleaner.failed:
+            dock(dt_sec)
+        drive(closed or cleaner.held, dt_sec)
+
+    cleaner._drive_fingers = update
+
+
+def renew_robot_handles(arm_sim):
+    """
+    ROS 와 로봇 사이 연결을 새로 만들고, 관절을 읽을 수 있는 손잡이(SingleArticulation)를 돌려준다.
+
+    진짜 도구를 붙일 때 물리 물체가 바뀌어 Isaac 의 simulation view 가 무효가 된다. 그러면 팔·차체 명령이 먹지 않고
+    /m0609/joint_states 는 옛날 값만 되풀이한다 (2026-12-14 Isaac). Stop/Play 로도 풀리지만 위치와 시계가 처음으로 간다.
+    arm_sim: valve_sim_setup 이 만든 객체 (팔 그래프를 만든다)
+    """
+    import omni.graph.core as og
+    import omni.physics.tensors
+    from isaacsim.core.nodes.ogn.OgnIsaacArticulationControllerDatabase import (
+        OgnIsaacArticulationControllerDatabase)
+    from isaacsim.core.prims import SingleArticulation
+    from isaacsim.core.simulation_manager import SimulationManager
+    from isaacsim.core.utils.stage import get_current_stage_id
+    view = omni.physics.tensors.create_simulation_view(
+        SimulationManager.get_backend(), stage_id=get_current_stage_id())
+    view.set_subspace_roots('/')
+    SimulationManager._physics_sim_view = view      # 공개 함수가 없다 (Isaac 5.1). 새 손잡이가 이것을 쓴다
+    arm_sim._make_arm_graph()                       # 팔 명령·관절 상태 노드를 지우고 새로 만든다
+    drive = og.get_node_by_path(DRIVE_CONTROLLER_PATH)
+    if drive is None or not drive.is_valid():
+        raise RuntimeError(f'차체 제어 노드가 없습니다: {DRIVE_CONTROLLER_PATH}')
+    state = OgnIsaacArticulationControllerDatabase.per_instance_internal_state(drive)
+    state.controller_handle, state.joint_picked, state.initialized = None, False, False
+    robot = SingleArticulation(arm_sim._robot_path(), reset_xform_properties=False)
+    robot.initialize()
+    return robot
+
+
+def joint_error_rad(robot, goal_q: Sequence[float]) -> float:
+    """되살린 손잡이로 읽은 팔 관절과 goal_q (rad 6개) 의 가장 큰 차이. 못 읽으면 무한대."""
+    values = robot.get_joint_positions()
+    if values is None:
+        return math.inf
+    measured = [float(values[robot.get_dof_index(f'joint_{i}')]) for i in range(1, 7)]
+    error = max(abs(a - float(b)) for a, b in zip(measured, goal_q))
+    return error if math.isfinite(error) else math.inf
+
+
 class CleanBridge:
     """청소 요청 한 건씩 실행한다."""
 
@@ -129,6 +248,8 @@ class CleanBridge:
         self.area, self.start_q = [], []
         self.cleaner, self.future, self.ready = None, None, None
         self.fail_reason = ''
+        self.cleaned = False                  # 이 씬에서 청소를 한 번이라도 끝냈는지
+        self.robot, self.renewed_sec = None, 0.0      # 청소 뒤 되살린 로봇 손잡이
         self.heard_sec = self.published_sec = self.paused_sec = 0.0
         # 잠금이 남아 있으면 지난 작업이 도중에 멈춘 씬이다
         self.safe_to_move = not stage.GetPrimAtPath(BASE_LOCK_PATH).IsValid()
@@ -175,8 +296,10 @@ class CleanBridge:
 
     def _params(self):
         plan_lib = self.demo.plan_lib
-        return plan_lib.CleanParams(holster=plan_lib.HolsterGeometry(
-            center_xy_m=self.response.DOCK_CENTER_XY_M))
+        return plan_lib.CleanParams(
+            holster=plan_lib.HolsterGeometry(center_xy_m=self.response.DOCK_CENTER_XY_M),
+            cart_speed_mps=TOOL_SPEED_MPS, max_cart_accel_mps2=TOOL_ACCEL_MPS2,
+            joint_speed_rad_s=JOINT_SPEED_RAD_S)
 
     def _base_world(self) -> np.ndarray:
         return self.demo.CleanFloorDemo._body_world(SimpleNamespace(stage=self.stage),
@@ -263,23 +386,30 @@ class CleanBridge:
         self._publish()
 
     def _start_job(self, job_id: str, area: list, start_q: list) -> None:
-        import omni.timeline
         self.job_id, self.progress, self.fail_reason = job_id, 0.0, ''
+        self.robot = None
         self.heard_sec = time.monotonic()
         self.area, self.start_q = area, start_q
         if not self.safe_to_move:
             self._go(FAILED, '지난 청소가 도중에 멈췄습니다. 씬을 새로 여세요')
             return
+        if self.scenario.controller is None and self.cleaned:
+            self.progress = 1.0
+            self._go(DONE, f'{NOTHING_TO_CLEAN} (이미 다 닦임)')
+            return
         if self.scenario.controller is None:
             self._go(FAILED, '씬에 누출이 없습니다')
             return
+        import omni.timeline
         if not omni.timeline.get_timeline_interface().is_playing():
             self._go(FAILED, '시뮬레이션이 멈춰 있습니다 (Play 를 누르세요)')
             return
         self._lock_base()
         params = self._params()
         params.area_x_m, params.area_y_m = (area[0], area[2]), (area[1], area[3])
-        params.floor_z_m = float(self.scenario.controller.floor.z - self._base_world()[2, 3])
+        # 실제 높이 검사는 spill_response 가 진짜 바닥 높이로 다시 한다
+        params.floor_z_m = SAG_MARGIN_M + float(
+            self.scenario.controller.floor.z - self._base_world()[2, 3])
         self.future = self.worker.submit(make_plan, self.demo.plan_lib, self.model, params, start_q)
         self._go(PLANNING)
 
@@ -350,10 +480,12 @@ class CleanBridge:
         original_fail = self.cleaner._fail
 
         def remember(reason: str) -> None:
-            self.fail_reason = reason
+            self.fail_reason = self.fail_reason or reason      # 처음 이유가 원인이다
             original_fail(reason)
 
         self.cleaner._fail = remember
+        slow_hose(self.cleaner)
+        guard_tool(self.cleaner, self.response)
         self._go(CLEANING)          # start() 부터는 동작 중으로 본다 (여기서 실패하면 차체를 안 푼다)
         self.cleaner.start()
         self.paused_sec = 0.0
@@ -369,10 +501,27 @@ class CleanBridge:
                 self._fail('청소 동작이 끝나기 전에 멈춤 (Isaac 콘솔 확인)')
             elif not cleaner.dock_confirmed():
                 self._fail('도구가 거치대에 잠긴 것을 확인하지 못함')
-            else:
+            elif self._reconnected():
                 self._unlock_base()
-                self.progress = 1.0
+                self.progress, self.cleaned = 1.0, True
                 self._go(DONE, f'집기·닦기·반납 완료 ({cleaner.plan.duration_sec:.0f}초 경로)')
+
+
+    def _reconnected(self) -> bool:
+        """로봇 연결을 되살리고 확인되면 True. 안 되면 RuntimeError (차체 고정을 유지한 채 실패로 끝난다)."""
+        if self.robot is None:
+            import builtins
+            self.robot = renew_robot_handles(builtins._leak_valve_sim)
+            self.renewed_sec = time.monotonic()
+            print('[청소 연결] 팔·차체 ROS 연결을 새로 만듦')
+            return False
+        if time.monotonic() - self.renewed_sec < RECONNECT_WAIT_SEC:
+            return False
+        error = joint_error_rad(self.robot, self.cleaner.plan.segments[-1].q[-1])
+        if error > RECONNECT_TOL_RAD:
+            raise RuntimeError(f'청소 뒤 로봇 연결을 되살리지 못함 (관절 차이 {error:.2f} rad)')
+        print(f'[청소 연결] 로봇 연결 확인 (관절 차이 {error:.3f} rad)')
+        return True
 
 
 def start() -> CleanBridge:

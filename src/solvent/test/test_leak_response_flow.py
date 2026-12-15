@@ -1,5 +1,6 @@
 """누출 대응 순서(leak_response_flow) 시험. ROS 없이 돈다."""
 import pytest
+from solvent.common.constants import NOTHING_TO_CLEAN
 from solvent.task_manager.leak_response_flow import (
     cleanable, drop_specks, FlowConfig, LeakResponseFlow, Observation, Op, Report, spill_offset,
     State, Verdict,
@@ -272,3 +273,46 @@ def test_bad_config_is_rejected():
         FlowConfig(clean_distance_m=0.0)
     with pytest.raises(ValueError):
         FlowConfig(max_checks=0)
+
+
+def test_robot_body_is_not_a_remaining_spill():
+    """2026-12-14 Isaac: 로봇 중심 앞 0.43 m 의 차체 앞단을 남은 누출로 봤다. 차체 밖 얼룩은 그대로 남는다."""
+    front = Box(2.95, 4.75, 3.25, 4.81)           # 로봇 (3.1, 4.35) 에서 앞으로 0.43 m
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    command = run.flow.command
+    run.expect(Op.VERIFY, observation=Observation(
+        Verdict.REMAIN, (front,), 0.013, robot_at(0.8), 'after', 1.0))
+    assert command.op == Op.VERIFY and run.flow.command.verdict == Verdict.CLEAN
+
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=seen(regions=(front, *SPILL)))
+    assert run.flow.command.verdict == Verdict.REMAIN and run.flow.command.regions == SPILL
+
+
+def test_body_only_view_needs_enough_coverage():
+    """차체 앞단을 빼고 남은 것이 없어도 바닥을 덜 봤으면 깨끗하다고 하지 않는다."""
+    run = Runner(max_checks=1)
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=Observation(
+        Verdict.REMAIN, (Box(2.95, 4.75, 3.25, 4.81),), 0.013, robot_at(0.8), 'after', 0.5))
+    assert run.flow.command.verdict == Verdict.UNKNOWN
+
+
+def test_second_pass_with_nothing_to_clean_is_done():
+    """2회차에 닦을 것이 없으면 비전이 남았다고 해도 완료한다. 1회차에는 비전 판정을 따른다."""
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN, message=NOTHING_TO_CLEAN)
+    run.expect(Op.VERIFY, observation=seen())
+    assert run.expect(Op.REPORT).verdict == Verdict.REMAIN
+    run.flow.on_clean_order(2)
+    run.expect(Op.CLEAN, message=f'{NOTHING_TO_CLEAN} (이미 다 닦임), 확인 자세 도착')
+    run.expect(Op.VERIFY, observation=seen())
+    assert run.expect(Op.REPORT).verdict == Verdict.CLEAN
+    run.expect(Op.FOLD)
+    assert run.flow.state == State.DONE

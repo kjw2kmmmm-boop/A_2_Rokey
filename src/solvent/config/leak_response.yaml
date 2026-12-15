@@ -11,6 +11,9 @@ leak_response:
     # ── 비전 확인 ──
     min_region_m2: 0.006            # 이보다 작은 덩어리(약 8 x 8 cm)는 잡티로 보고 무시
     min_clean_coverage: 0.90        # 잡티만 남았을 때 이만큼 봤으면 깨끗한 것으로 본다
+    # 청소 뒤 재확인: 로봇 중심에서 이 안의 덩어리는 로봇 자신(차체 앞단·그림자)으로 본다. 차체 반 크기 + 5 cm
+    body_front_m: 0.52
+    body_side_m: 0.45
     max_checks: 5                   # '모름'이면 다시 찍는 횟수 (처음 포함)
     recheck_wait_sec: 1.0           # 다시 찍기·다시 보고 전에 쉬는 시간
     verify_margin_m: 0.10           # 확인할 때 누출 범위에 더하는 여유

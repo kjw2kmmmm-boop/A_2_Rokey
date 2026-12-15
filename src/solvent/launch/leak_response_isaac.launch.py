@@ -47,6 +47,7 @@ FRONTEND_SERVER = 'frontend/tools/serve.py'
 ODOM_TOPIC = '/odom'
 # Nav2 원본 값 20 ms 는 노트북이 잠깐 밀리기만 해도 넘어가, 도착 직전 이동을 실패로 끝냈다 (2026-12-14 Isaac)
 NAV_SERVER_TIMEOUT_MS = 1000
+NAV_SPEED_MPS = 0.3                                # 원본 0.2. 회전 속도와 가속도는 원본 그대로 쓴다
 SLOW_DRIVE = ('cmd_timeout', 'odom_timeout')      # slow_sim:=N 이면 N 배로 늘린다 (이름에 단위가 없지만 초)
 
 
@@ -84,6 +85,12 @@ def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
     params['amcl']['ros__parameters'].update(
         set_initial_pose=True, initial_pose={'x': x, 'y': y, 'z': 0.0, 'yaw': yaw})
     params['bt_navigator']['ros__parameters']['default_server_timeout'] = NAV_SERVER_TIMEOUT_MS
+    params['controller_server']['ros__parameters']['FollowPath'].update(
+        min_vel_x=-NAV_SPEED_MPS, min_vel_y=-NAV_SPEED_MPS, max_vel_x=NAV_SPEED_MPS,
+        max_vel_y=NAV_SPEED_MPS, max_speed_xy=NAV_SPEED_MPS)
+    smoother = params['velocity_smoother']['ros__parameters']
+    smoother['max_velocity'][:2] = [NAV_SPEED_MPS] * 2
+    smoother['min_velocity'][:2] = [-NAV_SPEED_MPS] * 2
     handle, path = tempfile.mkstemp(prefix='nav2_start_pose_', suffix='.yaml')
     with os.fdopen(handle, 'w', encoding='utf-8') as file:
         yaml.safe_dump(params, file)

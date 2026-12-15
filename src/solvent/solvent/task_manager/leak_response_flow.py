@@ -16,6 +16,7 @@ from enum import auto, Enum
 import math
 from typing import Callable, Optional
 
+from solvent.common.constants import NOTHING_TO_CLEAN
 from solvent.common.geometry import rotate_2d
 from solvent.common.payloads import (
     LEAK_STAGE_ADJUSTING, LEAK_STAGE_APPROACHING, LEAK_STAGE_CHECKING, LEAK_STAGE_CLEANING,
@@ -170,6 +171,8 @@ class FlowConfig:
     min_region_m2: float = 0.006            # 이보다 작은 덩어리는 잡티 (바닥선·그림자에서 2~8 cm 로 나온다)
     min_clean_coverage: float = 0.90        # 잡티만 남았을 때 이 비율 이상 봤으면 깨끗한 것으로 본다
     motion_retries: int = 1                 # 이동·팔 자세가 실패하면 같은 동작을 다시 하는 횟수
+    body_front_m: float = 0.52              # 재확인 때 이 안(로봇 중심에서 앞뒤)의 덩어리는 로봇 자신
+    body_side_m: float = 0.45               # 같은 뜻, 좌우
     max_checks: int = 5                     # 비전이 '모름'일 때 다시 찍는 횟수 (처음 포함)
     recheck_wait_sec: float = 1.0           # 다시 찍기·다시 보고 전에 쉬는 시간
     verify_margin_m: float = 0.10           # 확인할 때 누출 범위에 더하는 여유
@@ -220,6 +223,24 @@ def drop_specks(seen: Observation, min_region_m2: float, min_coverage: float) ->
     return replace(seen, verdict=verdict, regions=())
 
 
+def drop_under_body(seen: Observation, front_m: float, side_m: float,
+                    min_coverage: float) -> Observation:
+    """
+    가운데가 로봇 차체 밑인 덩어리를 뺀다. 카메라는 차체 밑을 볼 수 없으므로 차체 앞단이나 그림자다.
+
+    front_m, side_m: 로봇 중심에서 앞뒤·좌우로 무시할 거리.
+    """
+    if seen.robot_pose is None or seen.verdict != Verdict.REMAIN or not seen.regions:
+        return seen
+    offsets = [spill_offset(seen.robot_pose, (box,)) for box in seen.regions]
+    kept = tuple(box for box, (forward, left) in zip(seen.regions, offsets)
+                 if abs(forward) > front_m or abs(left) > side_m)
+    if kept:
+        return replace(seen, regions=kept)
+    verdict = Verdict.CLEAN if seen.coverage >= min_coverage else Verdict.UNKNOWN
+    return replace(seen, verdict=verdict, regions=())
+
+
 def cleanable(regions: BoxTuple, max_size_m: float) -> BoxTuple:
     """한 자리에서 닦을 수 있는 범위. 전체가 크면 가장 큰 덩어리의 가운데만 남긴다."""
     if max(_size(bounding_box(regions))) <= max_size_m:
@@ -250,6 +271,7 @@ class _Incident:
     clean_attempt: int = 0           # Task Manager 가 시킨 마지막 회차
     clean_pending: bool = False      # 그 회차를 아직 시작하지 않았는지
     cleaned_regions: BoxTuple = ()
+    nothing_left: bool = False       # 다시 닦으러 갔더니 닦을 것이 없었는지
     observation: Optional[Observation] = None
     source_report: Report = Report.SOURCE_RESOLVED
     motion_failures: int = 0         # 지금 단계에서 이어서 실패한 횟수
@@ -376,6 +398,9 @@ class LeakResponseFlow:
             self._after_report(command, success, message)
         elif success:
             self._incident.motion_failures = 0
+            if command.op == Op.CLEAN:
+                self._incident.nothing_left = (command.attempt > 1
+                                               and NOTHING_TO_CLEAN in message)
             self._after_motion()
         elif (command.op in _RETRYABLE
               and self._incident.motion_failures < self.config.motion_retries):
@@ -431,6 +456,12 @@ class LeakResponseFlow:
         item, recheck = self._incident, self.state == State.RECHECK
         if success and seen is not None:
             seen = drop_specks(seen, self.config.min_region_m2, self.config.min_clean_coverage)
+            if recheck:
+                seen = drop_under_body(seen, self.config.body_front_m, self.config.body_side_m,
+                                       self.config.min_clean_coverage)
+                if item.nothing_left and seen.verdict == Verdict.REMAIN:
+                    # 한 번 닦은 뒤 도구 쪽도 닦을 것이 없다고 했다. 같은 얼룩을 끝없이 다시 닦지 않는다
+                    seen = replace(seen, verdict=Verdict.CLEAN, regions=())
         unusable = (not success or seen is None or seen.verdict == Verdict.UNKNOWN
                     or (seen.verdict == Verdict.REMAIN and not seen.regions))
         if recheck and not unusable:

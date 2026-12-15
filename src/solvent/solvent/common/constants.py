@@ -66,3 +66,5 @@ SIM_LEAK_STATE_TOPIC = '/sim/leak_state'
 # arm_control_node ↔ Isaac isaac_sim/scripts/leak_clean_bridge.py (같은 이유로 JSON)
 SIM_CLEAN_COMMAND_TOPIC = '/sim/clean_command'
 SIM_CLEAN_STATE_TOPIC = '/sim/clean_state'
+# 다시 닦으러 갔는데 이미 다 닦여 있을 때 청소 결과에 들어가는 말 (leak_clean_bridge 와 같다)
+NOTHING_TO_CLEAN = '닦을 누출이 없음'

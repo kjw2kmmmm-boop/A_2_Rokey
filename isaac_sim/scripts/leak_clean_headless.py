@@ -28,7 +28,7 @@ SCENE = HERE.parent / 'scenes' / 'ridgeback_m0609_navigation.usda'
 LEAK_XY = (1.8, 6.0)                          # 로봇 시작 위치(1, 6)에서 정면 0.8 m
 DIAMETER_M = 0.30
 AREA = [0.74, -0.145, 0.86, 0.145]            # 위 누출에 대한 head_center_area 결과 (base_link, m)
-HOME_Q = [0.0, -0.785, -0.785, 0.0, -1.571, 0.0]   # amr_control.yaml home_joints_rad
+HOME_Q = [0.0, -1.571, 2.007, 0.0, 1.309, 0.0]   # amr_control.yaml home_joints_rad
 STEP_SEC = 1.0 / 60.0                         # 한 프레임에 나가는 시뮬레이션 시간
 HOME_SEC, SETTLE_SEC, END_SEC = 4.0, 1.0, 2.0      # 시뮬레이션 시간
 # 카메라 (위치, 보는 점). 로봇을 따라가는 화면은 base_link 기준, 나머지는 월드 기준 m
