@@ -6,6 +6,8 @@ uint8 mode
 string incident_id        # 누출 사건 ID (로그용)
 std_msgs/Header header    # frame_id: regions 의 좌표 기준. map 만 지원 (비우면 map)
 SpillRegion[] regions     # 누출 범위 (m). 하나 이상 필요
+SpillCircle[] target_circles # 비어 있으면 기존 사각형 기준
+SpillCircle[] hazard_circles # 전체 위험 영역 (목표와 별개)
 float64 distance_m        # MODE_ADJUST: 로봇 중심(base_link) ↔ 누출 중심 목표 거리 (m)
 ---
 bool success              # 목표 거리·방향에 도착해 멈췄으면 true
