@@ -1,7 +1,9 @@
 """
 누출 대응 전체를 한 번에 켠다. PC 2 에 Isaac Sim 만 켜져 있으면 된다.
 
-    python3 ~/project3/A_2_Rokey/isaac_sim/tetete/start_all.py
+    python3 ~/a2_merge/isaac_sim/tetete/start_all.py              # 두 대: 이 노트북 + PC 2 Isaac
+    python3 ~/A_2_Rokey/isaac_sim/tetete/start_all.py --isaac 127.0.0.1   # 한 대: Isaac 노트북에서
+    (한 대일 때는 start_local.py 를 실행해도 같다)
 
 PC 2 의 Isaac 에 2_run_remotely.py 보내기 (Run Remotely 와 같은 통로) → 씬·로봇팔·CCTV·누출·청소 연결
 → ROS 노드·Nav2·프론트엔드 켜기 → 작업 시작 → 브라우저 열기. 누출은 프론트엔드에서 만든다.
@@ -23,9 +25,11 @@ import time
 import webbrowser
 
 HERE = Path(__file__).resolve().parent
-REPO = Path.home() / 'a2_merge'
+REPO = HERE.parents[1]          # 이 파일이 있는 저장소 (클론한 폴더)
 READY_MARK = 'A2_START_ALL_ENV'
 ISAAC_PORT, LAPTOP = 8226, ('10.10.0.7', 8765)
+LOCAL_HOSTS = ('127.0.0.1', 'localhost')
+BAKED_URL = 'http://10.10.0.7:8765'      # 2_run_remotely.py 에 적힌 두 대 구성 주소
 PORTS = {9090: 'rosbridge', 8080: '영상 서버', 8000: '프론트엔드', LAPTOP[1]: '코드 서버'}
 ISAAC_WAIT_SEC, SETUP_WAIT_SEC, CONNECT_SEC = 3600.0, 600.0, 3.0
 FRONTEND_URL = 'http://localhost:8000/#control'
@@ -33,7 +37,7 @@ MIN_SPEED_TEXT = '33% 보다 낮으면 팔 동작이 시간 초과될 수 있음
 
 
 def use_clean_environment() -> None:
-    """터미널에 다른 저장소가 source 돼 있어도 통합 코드(a2_merge)만 쓰도록 다시 시작한다."""
+    """터미널에 다른 저장소가 source 돼 있어도 이 저장소만 쓰도록 다시 시작한다."""
     if os.environ.get(READY_MARK):
         return
     setup = REPO / 'install' / 'setup.bash'
@@ -54,6 +58,20 @@ def load(name: str):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def code_server_address(isaac: str) -> tuple:
+    """Isaac 이 같은 PC 에 있으면 코드 서버를 이 PC 안에서만 연다."""
+    return ('127.0.0.1', LAPTOP[1]) if isaac in LOCAL_HOSTS else LAPTOP
+
+
+def code_for_isaac(address: tuple) -> bytes:
+    """Isaac 에 보낼 2_run_remotely.py. 코드 서버 주소를 실제로 켠 주소로 바꾼다."""
+    text = (HERE / '2_run_remotely.py').read_text(encoding='utf-8')
+    if BAKED_URL not in text:
+        raise RuntimeError(f'2_run_remotely.py 에 {BAKED_URL} 가 없어 주소를 바꾸지 못했습니다')
+    url = f'http://{address[0]}:{address[1]}'
+    return text.replace(BAKED_URL, url).replace('10.10.0.7:8765', url[7:]).encode('utf-8')
 
 
 def busy_ports() -> list:
@@ -109,7 +127,7 @@ class IsaacSetup:
                 self.done.clear()
                 say('Isaac 준비 실패 (위 내용). 고친 뒤 Run Remotely 를 다시 누르세요')
 
-    def run(self, address: str, say) -> None:
+    def run(self, address: str, code: bytes, say) -> None:
         """Isaac 이 켜질 때까지 기다렸다가 보낸다. 실패하면 RuntimeError."""
         end, told = time.monotonic() + ISAAC_WAIT_SEC, False
         while True:
@@ -118,14 +136,15 @@ class IsaacSetup:
                 break
             except OSError:
                 if time.monotonic() > end:
-                    raise RuntimeError('PC 2 의 Isaac 에 연결하지 못했습니다') from None
+                    raise RuntimeError(f'Isaac({address}:{ISAAC_PORT}) 에 연결하지 못했습니다') from None
                 if not told:
-                    say(f'PC 2 의 Isaac Sim 을 켜 주세요. 켜질 때까지 기다립니다 ({address}:{ISAAC_PORT})')
+                    say(f'Isaac Sim 을 켜 주세요 (VS Code 연동 확장, 포트 {ISAAC_PORT}). '
+                        f'켜질 때까지 기다립니다 ({address}:{ISAAC_PORT})')
                     told = True
                 time.sleep(2.0)
         with link:
             say('Isaac 에 씬·로봇·CCTV·누출·청소를 준비시킵니다 (처음에는 몇 분 걸림)')
-            link.sendall((HERE / '2_run_remotely.py').read_bytes())
+            link.sendall(code)
             link.shutdown(socket.SHUT_WR)
             # 답을 받기 전에 끊지 않는다. 결과는 코드 서버의 /report 로 온다
             if not self.done.wait(SETUP_WAIT_SEC):
@@ -149,7 +168,8 @@ def watch(run, rclpy) -> None:
 def main() -> None:
     """전부 켜고 Ctrl+C 까지 지켜본다."""
     parser = argparse.ArgumentParser()
-    parser.add_argument('--isaac', default='10.10.0.1', help='PC 2 주소 (VS Code extensionIP 와 같다)')
+    parser.add_argument('--isaac', default='10.10.0.1',
+                        help='Isaac PC 주소 (VS Code extensionIP 와 같다). 같은 PC 면 127.0.0.1')
     parser.add_argument('--remote', action='store_true',
                         help='자동으로 보내지 않고 Run Remotely 를 직접 누른다')
     parser.add_argument('--no-browser', action='store_true', help='브라우저를 열지 않는다')
@@ -163,9 +183,11 @@ def main() -> None:
     full = load('5_laptop_full_run.py')
     full.WINDOW = True                    # 열려 있는 Isaac 창, 원래 시간 제한
     full.OUT.mkdir(exist_ok=True)
+    address = code_server_address(args.isaac)
+    code = code_for_isaac(address)
     serve, setup, unused = full.load_server(), IsaacSetup(), threading.Event()
     server = full.ThreadingHTTPServer(
-        LAPTOP, setup.handler(serve.make_handler(serve.make_bundle(REPO), unused)))
+        address, setup.handler(serve.make_handler(serve.make_bundle(REPO), unused)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def interrupt(*_args) -> None:
@@ -176,7 +198,7 @@ def main() -> None:
         if args.remote:
             setup.wait_for_remote(full.say)
         else:
-            setup.run(args.isaac, full.say)
+            setup.run(args.isaac, code, full.say)
         os.environ['ROS_DOMAIN_ID'] = setup.domain    # Isaac 과 같게. rclpy 를 켜기 전에 정한다
         full.rclpy.init(signal_handler_options=full.SignalHandlerOptions.NO)
         run = full.Run('', 0.0)
