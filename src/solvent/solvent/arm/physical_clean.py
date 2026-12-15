@@ -49,13 +49,16 @@ class PhysicalCleanJob:
     """청소 요청 한 건의 진행."""
 
     def __init__(self, job_id: str, area: Sequence[float], start_q: Sequence[float], now_sec: float,
-                 accept_timeout_sec: float, state_timeout_sec: float, timeout_sec: float):
+                 accept_timeout_sec: float, state_timeout_sec: float, timeout_sec: float,
+                 waypoints: Optional[Sequence[Sequence[float]]] = None):
         """accept: 받았다는 답, state: 상태가 끊긴 것으로 볼 시간, timeout: 전체 (모두 실제 시간 s)."""
         if not all(math.isfinite(float(v)) for v in (*area, *start_q)):
             raise ValueError('[BAD_REQUEST] 범위나 관절값이 숫자가 아닙니다')
         self.job_id = job_id
         self._start = {'id': job_id, 'action': 'start', 'area': [float(v) for v in area],
                        'start_q': [float(v) for v in start_q]}
+        if waypoints is not None:
+            self._start['waypoints'] = [[float(v) for v in p] for p in waypoints]
         self._began_sec = now_sec
         self._limits = accept_timeout_sec, state_timeout_sec, timeout_sec
         self._heard_sec: Optional[float] = None
