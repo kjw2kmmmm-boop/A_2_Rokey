@@ -215,3 +215,27 @@ def test_aisle_run_rejoins_centre_line(cycle_module, monkeypatch):
     assert abs(vehicle.y - 3.5) < 0.01
     assert abs(vehicle.x - 10.4) < 0.01
     assert abs(math.degrees(vehicle.yaw)) < 1.0
+
+
+def test_south_dropoff_at_b_completes_square(cycle_module, monkeypatch):
+    # Mirror of the observed drive:A error, approaching B (10.4, 1.0) heading south.
+    vehicle = KinematicForklift((10.33, 3.25), -90 + 3.3)
+    cycle = make_cycle(cycle_module, monkeypatch, vehicle, pallet_xy=(10.4, 2.5))  # carried
+    run(cycle._dock(np.array([10.4, 1.0]), np.array([0.0, -1.0])))
+    assert events(cycle, 'dock_complete')[0]['attempt'] == 1
+    assert abs(vehicle.x - 10.4) < 0.02
+    assert abs(math.degrees(vehicle.yaw) + 90) < 1.0
+    assert abs(vehicle.y - (1.0 + cycle_module.DOCK_AXLE_TO_PALLET_M)) < 0.01
+
+
+def test_misaligned_south_pickup_backs_off_toward_the_aisle(cycle_module, monkeypatch):
+    # S_1 (3.1, 1.0): axle 9 cm west and 3 deg off, inside the fork contact distance.
+    vehicle = KinematicForklift((3.01, 2.67), -90 - 3.0)
+    cycle = make_cycle(cycle_module, monkeypatch, vehicle, pallet_xy=(3.1, 1.0))
+    run(cycle._dock(np.array([3.1, 1.0]), np.array([0.0, -1.0])))
+    retries = events(cycle, 'dock_retry')
+    assert retries and retries[0]['reason'] == 'gate_blocked'
+    backoff = [d for e, d in cycle.events if e == 'lane_start' and d['reverse']]
+    # Backing up a south lane moves north, and never past 0.1 m from the aisle centre.
+    assert backoff and max(d['stop_remaining_m'] for d in backoff) <= 1.66 + 1e-6
+    assert abs(vehicle.x - 3.1) < 0.02

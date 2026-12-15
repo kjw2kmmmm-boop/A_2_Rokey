@@ -423,7 +423,8 @@ class Cycle:
             self.slots[name]).ExtractTranslation())
 
     def _direction(self, name):
-        return np.array([0.0, 1.0 if name in ("A", "N_1", "N_2") else -1.0])
+        # 북쪽: A와 N_* 보관 칸, 남쪽: B와 S_* 보관 칸. (이전에는 N_3을 남쪽으로 잘못 판정했다.)
+        return np.array([0.0, 1.0 if name == "A" or name.startswith("N_") else -1.0])
 
     async def run(self):
         """Move two separate pallets and return each to its original storage slot."""

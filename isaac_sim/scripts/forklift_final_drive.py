@@ -35,6 +35,9 @@ TIMELINE_END_SEC = 1.0e6
 
 def _current_step(forklift) -> str:
     """진행 중인 Task 단계 이름. 대기 중이면 'idle:<다음 단계>'."""
+    label = getattr(forklift, 'step_label', None)
+    if label is not None:
+        return label()
     index = forklift._index
     name = 'done' if index >= len(_STEPS) else '{}:{}'.format(*_STEPS[index])
     return name if forklift._task is not None else f'idle:{name}'
