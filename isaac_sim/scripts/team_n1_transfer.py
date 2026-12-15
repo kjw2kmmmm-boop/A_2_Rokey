@@ -1,4 +1,9 @@
-"""팀 Isaac 시험 씬에서 기존 N_1 → A 이송 동작을 ROS 단계로 분리한다."""
+"""팀 Isaac 시험 씬에서 지게차 이송 동작을 ROS 단계로 분리한다.
+
+처음에는 N_1 → A 한 건만 받았다. 지금은 TM이 보내는 단계에서 IBC·출발 칸·도착 칸을
+읽어 연속 이송(N_1 → A, A → N_1, N_2 → B …)을 차례로 받는다. 단계 순서 규칙은
+forklift_transfer_plan.TransferSequence에 있다.
+"""
 
 import asyncio
 from math import hypot, isfinite
@@ -13,27 +18,44 @@ from solvent.task_manager.safety_supervisor import StationObservation
 
 from .fill_supply_controller import SupplyObservation, SupplyState
 from .forklift_task_driver import ForkliftTaskDriver
+from .forklift_transfer_plan import (AISLE_CENTER_Y_M, lane_direction_y, needs_retreat,
+                                     TransferSequence)
 from .task_ros_bridge import IsaacTaskEndpoint, SceneStationPort
 
+# 기존 N_1 → A 단건 시험의 단계(호환용). 연속 이송은 TransferSequence가 판단한다.
 _STEPS = (
     ('drive', 'N_1'), ('align_pickup', 'N_1'), ('insert_forks', 'N_1'), ('lift', 'N_1'),
     ('drive', 'A'), ('align_dropoff', 'A'), ('lower', 'A'), ('withdraw_forks', 'A'),
 )
+STATION_SITES = ('A', 'B')
+PICKUP_SLOT_TOLERANCE_M = .10   # 인양 전 IBC가 출발 칸 중심에서 벗어나도 되는 거리
 
 
 class _TeamDrive(ForkliftTaskDriver):
     """팀의 주행·회전·포크 함수와 플레이 중 실측을 ROS 명령에 연결한다."""
 
-    def __init__(self, cycle, slots, clear) -> None:
+    def __init__(self, cycle, slots, clear, select_tank=None) -> None:
         super().__init__(cycle.driver, lambda _: (), read_loaded_tank=self._load,
                          fork_lowered_m=-.08, fork_tolerance_m=.025,
                          stop_linear_mps=.03, stop_angular_radps=.04)
         self.cycle, self.slots, self.clear = cycle, slots, clear
-        self._index = 0
+        # cycle._snapshot()이 어느 IBC를 재는지 바꾼다(이송마다 다른 IBC).
+        self._select_tank = select_tank or (lambda _tank_id: None)
+        self._sequence = TransferSequence()
         self._task = None
         self._pickup = self._landed = self._offset = None
         self._halted = False
-        self._positions = {site: cycle._slot_position(site) for site in ('N_1', 'A')}
+        # 칸 좌표는 설정 파일 값을 쓴다. 보관 칸 프림은 IBC 자체라 옮기면 위치가 바뀐다.
+        self._positions = {site: np.array([slot.x_m, slot.y_m]) for site, slot in slots.items()}
+
+    @property
+    def _index(self):
+        """완료한 전체 단계 수(호환용: 단건 시험에서는 기존 _STEPS 위치와 같다)."""
+        return self._sequence.completed * 8 + self._sequence.index
+
+    def step_label(self) -> str:
+        """로그용 현재 단계 이름: '<action>:<site>' 또는 'idle:<다음 단계>'."""
+        return self._sequence.label(self._task is not None)
 
     def _relative(self):
         axle, forward, tank = self.cycle._snapshot()
@@ -44,58 +66,62 @@ class _TeamDrive(ForkliftTaskDriver):
         if self._offset is not None:
             try:
                 if np.linalg.norm(self._relative() - self._offset) <= .10:
-                    return 'N_1'
+                    return self._sequence.tank_id
             except RuntimeError:
                 return None
         return None
 
     def execute(self, command, done):
-        """같은 이송의 다음 단계만 받아 팀 코드의 원자 동작을 호출한다."""
+        """진행 중인 이송의 다음 단계(또는 새 이송의 첫 단계)만 받아 원자 동작을 호출한다."""
         key = command['action'], command['target']
-        if (self._halted or self._task is not None or self._index >= len(_STEPS)
-                or key != _STEPS[self._index] or command['command']['task_id'] != 'N_1'):
-            raise ValueError('이 시험은 N_1 → A의 순서가 맞는 단계만 받습니다.')
-        slot = self.slots[key[1]]
-        if (not all(isfinite(command[field]) for field in ('x_m', 'y_m'))
+        if self._halted or self._task is not None:
+            raise ValueError('정지했거나 이전 단계가 아직 끝나지 않았습니다.')
+        slot = self.slots.get(key[1])
+        if (slot is None or not all(isfinite(command[field]) for field in ('x_m', 'y_m'))
                 or hypot(slot.x_m - command['x_m'], slot.y_m - command['y_m']) > .001
                 or command['frame_id'] != slot.frame_id or not self.clear()):
             raise ValueError('팀 씬의 목표 좌표와 정지된 시설 관측이 필요합니다.')
+        self._sequence.check(*key, command['command']['task_id'])
         self._task = asyncio.ensure_future(self._perform(*key))
         self._task.add_done_callback(lambda task: self._done(task, done))
 
     async def _perform(self, action, site):
         cycle = self.cycle
-        xy = self._positions[site][:2]
-        forward = cycle._direction(site)
+        tank_id = self._sequence.tank_id
+        xy = self._positions[site]
+        forward = np.array([0.0, lane_direction_y(float(xy[1]))])
         if action == 'drive':
-            if site == 'A':
-                axle, heading, _ = cycle._snapshot()
+            if self._sequence.index == 0:
+                self._select_tank(tank_id)
+            axle, heading, _ = cycle._snapshot()
+            # 칸 차로 안(인양 직후 등)에 있으면 먼저 통로까지 후진한다.
+            if needs_retreat(float(axle[1]), AISLE_CENTER_Y_M):
                 await cycle._retreat(axle, heading)
             await cycle._go_to_slot(xy, forward)
         elif action == 'align_pickup':
             self._pickup = cycle._snapshot()[2].copy()
-            if np.linalg.norm(self._pickup[:2] - xy) > .10:
-                raise RuntimeError('N_1 IBC가 보관 위치에 없습니다.')
+            if np.linalg.norm(self._pickup[:2] - xy) > PICKUP_SLOT_TOLERANCE_M:
+                raise RuntimeError(f'{tank_id} IBC가 {site}에 없습니다.')
             await cycle._lift_to(-.08, 'ROS 포크 정렬')
         elif action in ('insert_forks', 'align_dropoff'):
             await cycle._dock(xy, forward)
         elif action == 'lift':
             if np.linalg.norm(cycle._snapshot()[2] - self._pickup) > .05:
-                raise RuntimeError('인양 전에 N_1 위치가 바뀌었습니다.')
+                raise RuntimeError(f'인양 전에 {tank_id} 위치가 바뀌었습니다.')
             await cycle._lift_to(.12, 'ROS 인양', pickup_floor_z=float(self._pickup[2]))
             self._offset = self._relative()
         elif action == 'lower':
             await cycle._lift_to(-.08, 'ROS 하역')
             tank = cycle._snapshot()[2]
             if abs(tank[2] - self._pickup[2]) > .035 or np.linalg.norm(tank[:2] - xy) > .16:
-                raise RuntimeError('A에 착지한 N_1을 확인하지 못했습니다.')
+                raise RuntimeError(f'{site}에 착지한 {tank_id}를 확인하지 못했습니다.')
             self._landed = tank.copy()
             self._offset = None
         elif action == 'withdraw_forks':
             axle, heading, _ = cycle._snapshot()
             await cycle._retreat(axle, heading)
             if np.linalg.norm(cycle._snapshot()[2] - self._landed) > .035:
-                raise RuntimeError('포크 인출 중 N_1이 이동했습니다.')
+                raise RuntimeError(f'포크 인출 중 {tank_id}가 이동했습니다.')
         await cycle._wait_until_still(action)
 
     def _done(self, task, callback):
@@ -109,14 +135,15 @@ class _TeamDrive(ForkliftTaskDriver):
             self.stop()
             callback(False, str(error))
         else:
-            self._index += 1
+            self._sequence.advance()
             callback(True, '팀 씬 동작 및 정지 확인')
 
     def step(self):
         """후진·이송 중 배관 상태 또는 실제 적재 관측을 잃으면 즉시 취소한다."""
         if self._task is None:
             return
-        if not self.clear() or (self._index in (4, 5) and self._load() != 'N_1'):
+        if not self.clear() or (self._sequence.carrying()
+                                and self._load() != self._sequence.tank_id):
             self._driver.stop()
             self._task.cancel()
 
@@ -178,7 +205,10 @@ class _TeamEndpoint(IsaacTaskEndpoint):
 
 
 def attach_team_n1_trial(node, team_checkout, *, run_id: str):
-    """재생 중인 팀 씬의 한 건 이송을 현재 ROS 브리지에 연결한다."""
+    """재생 중인 팀 씬의 지게차 이송(연속 가능)을 현재 ROS 브리지에 연결한다.
+
+    이름은 기존 N_1 → A 단건 시험과의 호환을 위해 그대로 둔다.
+    """
     from inspect import getfile
     from tempfile import NamedTemporaryFile
     from types import SimpleNamespace
@@ -229,7 +259,14 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
         raise ValueError('다른 지게차 모듈이 로드됐습니다. 새 Isaac 세션에서 실행해 주세요.')
     with NamedTemporaryFile(prefix='team-n1-ros-', suffix='.jsonl', delete=False) as log:
         cycle = forklift_cycle.Cycle(log.name)
-    forklift = _TeamDrive(cycle, slots, clear)
+
+    def select_tank(tank_id):
+        prim = stage.GetPrimAtPath(tank_paths[tank_id])
+        if not prim:
+            raise RuntimeError(f'{tank_id} IBC 프림을 찾지 못했습니다.')
+        cycle.tank = prim
+
+    forklift = _TeamDrive(cycle, slots, clear, select_tank)
 
     def read_tanks():
         loaded = forklift._load()
@@ -241,7 +278,8 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
             if key == loaded:
                 location, phase = 'carrier', 2
             else:
-                for place, state in ((key, 1), ('A', 3)):
+                # 보관 칸(제자리)이면 1, 작업장(A/B)이면 3.
+                for place, state in ((key, 1), *((site, 3) for site in STATION_SITES)):
                     slot = slots[place]
                     if np.linalg.norm(pose[:2] - (slot.x_m, slot.y_m)) <= .16:
                         if abs(pose[2] - cycle._slot_position('A')[2]) <= .035:

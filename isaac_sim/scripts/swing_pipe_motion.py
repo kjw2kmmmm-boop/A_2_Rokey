@@ -9,7 +9,9 @@ _MOTION_SEGMENTS = {
     'deploy': ((72, 132, True), (132, 168, False)),
     'rollback': ((312, 348, False), (348, 408, True)),
 }
-_ASSET_SIDES = {'A': 'North', 'B': 'South'}
+# 창고 씬(solvent_warehouse.usda)에서 스윙 배관은 작업장 Xform 아래에 있다. 스크립트는 이 경로 하나만 본다.
+SWING_FILL_ROOTS = {'A': '/World/IBC/Filling/North_4/SwingFill',
+                    'B': '/World/IBC/Filling/South_4/SwingFill'}
 _STROKE = 'xformOp:translate:stroke'
 _TRACKS = (('Swing', 'xformOp:rotateZ'), ('Coupler', 'xformOp:rotateZ'),
            ('Coupler', _STROKE))
@@ -32,12 +34,12 @@ class SwingPipeMotion:
         self._segments = {}
         self._tracks = {}
         self._moving: dict[str, _Motion] = {}
-        self._pose = dict.fromkeys(_ASSET_SIDES, 'folded')
-        for station, side in _ASSET_SIDES.items():
+        self._pose = dict.fromkeys(SWING_FILL_ROOTS, 'folded')
+        for station, root in SWING_FILL_ROOTS.items():
             tracks = []
             scale = 1.0
             for child, name in _TRACKS:
-                prim = stage.GetPrimAtPath(f'/World/SwingFill/{side}/{child}')
+                prim = stage.GetPrimAtPath(f'{root}/{child}')
                 attr = prim.GetAttribute(name) if prim else None
                 if not attr or len(attr.GetTimeSamples()) < 2:
                     raise ValueError(f'검토 씬 배관 타임샘플이 없습니다. {station}/{child}/{name}')
@@ -59,7 +61,7 @@ class SwingPipeMotion:
                 for kind, segments in _MOTION_SEGMENTS.items()
             }
             self._tracks[station] = tracks
-        for station in _ASSET_SIDES:
+        for station in SWING_FILL_ROOTS:
             self._write_pose(station, self._segments[station]['deploy'][0][0])
 
     @property

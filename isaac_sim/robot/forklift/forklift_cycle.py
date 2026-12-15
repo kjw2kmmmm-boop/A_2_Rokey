@@ -14,6 +14,44 @@ from pxr import Gf, UsdGeom
 from isaacsim.core.utils.types import ArticulationAction
 
 from forklift_isaac import IsaacForklift, Waypoint
+import forklift_lane as lane
+
+# 제자리 회전: 3°에서 멈추면 늘 한쪽으로 2.9° 치우쳐 끝났다(2026-12-13 반복 시험 9회).
+TURN_TOLERANCE_DEG = 1.0
+TURN_SPEED_FAR = 0.075      # 오차 15° 초과 (CycleForklift._apply 입력 단위)
+TURN_SPEED_NEAR = 0.035     # 오차 5° 초과
+TURN_SPEED_FINE = 0.02      # 마지막 5° 이내: 허용치 안에서 멈추도록 천천히
+TURN_FINE_DEG = 5.0
+
+# 차로 도킹: 점 하나를 따라가던 방식은 끝 방향을 맞추지 않아 하역이 +8.5° 돌아갔다.
+DOCK_AXLE_TO_PALLET_M = 0.74          # 성공한 수동 이송에서 관측한 전륜축 → 팔레트 중심
+DOCK_FINAL_LATERAL_M = 0.02
+DOCK_FINAL_HEADING_DEG = 1.0
+DOCK_GATE_LATERAL_M = 0.02            # 포크가 팔레트에 닿는 구간에 들어가기 전 조건
+DOCK_GATE_HEADING_DEG = 1.5
+DOCK_FORK_CONTACT_REMAINING_M = 1.0   # 목표까지 이 거리 안이면 포크가 팔레트에 닿을 수 있다(추정)
+DOCK_GATE_MARGIN_M = 0.05             # 한 제어 주기 이동(최대 약 1.2 cm)+관성만큼 앞에서 판정한다
+DOCK_PALLET_PRESENT_M = 0.16          # 목표에 IBC가 있으면 인양 도킹으로 본다
+DOCK_ABORT_LATERAL_M = 0.15           # 이보다 벗어나면 보정하지 않고 정지한다
+DOCK_ABORT_HEADING_DEG = 12.0
+DOCK_BACKOFF_M = 0.6
+DOCK_AISLE_CENTER_Y_M = 3.5           # _retreat와 같은 주 통로 중심선
+DOCK_AISLE_CLEARANCE_M = 0.1
+DOCK_MAX_ATTEMPTS = 3
+DOCK_MIN_SPEED = 0.02
+DOCK_MAX_SPEED = 0.08
+DOCK_STOP_M = 0.005
+DOCK_CONTROL_PERIOD_S = 0.05
+DOCK_PASS_TIMEOUT_S = 60.0
+# 주 통로 주행: 회전 뒤 축이 중심선(y=3.5)에서 약 0.39 m 남쪽에 남은 채 직진하던 것을
+# 중심선 따라가기로 바꾼다. 8°로 비스듬히 붙어 7.3 m 구간의 앞 2.8 m 안에 중심선에 올라탄다.
+AISLE_MAX_SPEED = 0.14                # 기존 경유점 주행 상한과 같다(CycleForklift._apply 입력 단위)
+AISLE_APPROACH_DEG = 8.0
+AISLE_ABORT_LATERAL_M = 0.5           # 통로 실선은 중심선 ±0.6 m
+AISLE_ABORT_HEADING_DEG = 15.0
+STEER_SETTLE_TOLERANCE_DEG = 3.0
+# 회전 직후 조향 바퀴가 85° 근처에 남아 반대쪽 30°대까지 돌릴 수 있다(85° 이동에 약 2 s 관측).
+STEER_SETTLE_TIMEOUT_S = 5.0
 
 
 class CycleForklift(IsaacForklift):
@@ -145,7 +183,7 @@ class Cycle:
             axle_start, forward, _ = self._snapshot()
             initial = math.atan2(forward[1], forward[0])
             error = math.atan2(math.sin(target - initial), math.cos(target - initial))
-            if abs(error) < math.radians(3):
+            if abs(error) < math.radians(TURN_TOLERANCE_DEG):
                 return
             steer = math.copysign(math.radians(85), error)
             self.driver._apply(0.0, steer)
@@ -164,14 +202,18 @@ class Cycle:
                               start_axle_xy_m=axle_start.tolist(), shift_m=shift,
                               error_deg=math.degrees(error), **self._measurements())
                     raise RuntimeError("회전 중 전륜 기준점 이동이 0.28 m를 초과했습니다.")
-                if abs(error) < math.radians(3):
+                if abs(error) < math.radians(TURN_TOLERANCE_DEG):
                     self._log("turn_complete", target_deg=target_deg,
                               error_deg=math.degrees(error), **self._measurements())
                     return
-                self.driver._apply(
-                    0.075 if abs(error) > math.radians(15) else 0.035,
-                    math.copysign(math.radians(85), error),
-                )
+                if abs(error) > math.radians(15):
+                    speed = TURN_SPEED_FAR
+                elif abs(error) > math.radians(TURN_FINE_DEG):
+                    speed = TURN_SPEED_NEAR
+                else:
+                    speed = TURN_SPEED_FINE
+                # 지나치면 조향을 반대로 170° 돌리는 대신 같은 조향각으로 후진해 되돌린다.
+                self.driver._apply(math.copysign(speed, error * steer), steer)
                 await asyncio.sleep(0.05)
             raise RuntimeError("방향 전환 시간 초과")
         finally:
@@ -217,12 +259,118 @@ class Cycle:
                   pickup_floor_z_m=pickup_floor_z, **measured)
         raise RuntimeError(f"{action} 안정 조건 미충족: 목표 {target:+.4f}, 실제 {actual:+.4f} m")
 
-    async def _dock(self, pallet_xy, forward):
+    def _lane_error(self, target, forward):
         axle, heading, _ = self._snapshot()
-        if float(heading @ forward) < math.cos(math.radians(12)):
+        return lane.lane_error(axle, math.atan2(heading[1], heading[0]), target, forward)
+
+    async def _settle_steer(self, steer):
+        """Swing the rear wheel to the first command before rolling (it starts near ±85°)."""
+        index = self.driver.swivel[0]
+        deadline = asyncio.get_running_loop().time() + STEER_SETTLE_TIMEOUT_S
+        while asyncio.get_running_loop().time() < deadline:
+            self.driver._apply(0.0, steer)
+            actual = float(self.art.get_joint_positions()[index])
+            if abs(actual - steer) <= math.radians(STEER_SETTLE_TOLERANCE_DEG):
+                return
+            await asyncio.sleep(DOCK_CONTROL_PERIOD_S)
+        raise RuntimeError("도킹 전 조향각이 명령에 도달하지 않았습니다.")
+
+    async def _follow_lane(self, target, forward, stop_remaining, *, reverse=False,
+                           guard_contact=False, max_speed=DOCK_MAX_SPEED,
+                           approach_deg=90.0, abort_lateral_m=DOCK_ABORT_LATERAL_M,
+                           abort_heading_deg=DOCK_ABORT_HEADING_DEG):
+        """Drive along the lane line through target until remaining_m reaches stop_remaining.
+
+        Returns "arrived", or "gate_blocked" when the forks would reach the pallet while
+        misaligned (then the vehicle has stopped before touching it). Leaving the lane by
+        more than abort_lateral_m / abort_heading_deg stops the vehicle with an error.
+        """
+        approach = math.radians(approach_deg)
+        self._log("lane_start", target_xy_m=list(map(float, target)), reverse=reverse,
+                  stop_remaining_m=float(stop_remaining), **self._measurements())
+        self.driver.direct_control = True
+        self.driver.hold_angle = None
+        result = None
+        try:
+            await self._settle_steer(lane.lane_steer(self._lane_error(target, forward),
+                                                     reverse=reverse,
+                                                     max_approach_rad=approach))
+            deadline = asyncio.get_running_loop().time() + DOCK_PASS_TIMEOUT_S
+            while asyncio.get_running_loop().time() < deadline:
+                error = self._lane_error(target, forward)
+                if (abs(error.lateral_m) > abort_lateral_m
+                        or abs(error.heading_rad) > math.radians(abort_heading_deg)):
+                    raise RuntimeError(
+                        f"도킹 차로 이탈: 옆 {error.lateral_m:+.3f} m, "
+                        f"방향 {math.degrees(error.heading_rad):+.1f}°")
+                if (guard_contact and not reverse
+                        and error.remaining_m <= DOCK_FORK_CONTACT_REMAINING_M + DOCK_GATE_MARGIN_M
+                        and not lane.within(error, DOCK_GATE_LATERAL_M,
+                                            math.radians(DOCK_GATE_HEADING_DEG))):
+                    result = "gate_blocked"
+                    break
+                to_go = (stop_remaining - error.remaining_m if reverse
+                         else error.remaining_m - stop_remaining)
+                if to_go <= DOCK_STOP_M:
+                    result = "arrived"
+                    break
+                speed = lane.lane_speed(to_go, min_speed=DOCK_MIN_SPEED, max_speed=max_speed)
+                self.driver._apply(-speed if reverse else speed,
+                                   lane.lane_steer(error, reverse=reverse,
+                                                   max_approach_rad=approach))
+                await asyncio.sleep(DOCK_CONTROL_PERIOD_S)
+            else:
+                raise RuntimeError("도킹 차로 주행 시간 초과")
+        finally:
+            if (self.timeline.is_playing()
+                    and omni.usd.get_context().get_stage() == self.stage
+                    and self.art.get_joint_positions() is not None):
+                self.driver._apply(0, 0)
+            self.driver.direct_control = False
+        await self._wait_until_still("도킹 차로 주행 종료")
+        error = self._lane_error(target, forward)
+        self._log("lane_result", result=result, lateral_m=error.lateral_m,
+                  heading_deg=math.degrees(error.heading_rad),
+                  remaining_m=error.remaining_m, **self._measurements())
+        return result
+
+    async def _dock(self, pallet_xy, forward):
+        """Dock along the lane centre line, ending square to the slot.
+
+        pallet_xy is the slot centre. When an IBC is already there (pickup) the lane runs
+        through the measured IBC centre instead. A misaligned pickup backs off along the
+        lane and tries again instead of pushing the IBC; after DOCK_MAX_ATTEMPTS the
+        docking fails (the caller stops the task).
+        """
+        _, heading, pallet = self._snapshot()
+        if float(heading @ forward) < math.cos(math.radians(DOCK_ABORT_HEADING_DEG)):
             raise RuntimeError("도킹 방향 오차가 12°를 넘습니다.")
-        # 성공한 수동 이송에서 관측한 전륜축 → 팔레트 중심 간격.
-        await self._drive_to(pallet_xy - 0.74 * forward)
+        pallet_xy = np.asarray(pallet_xy, dtype=float)
+        pallet_present = float(np.linalg.norm(pallet[:2] - pallet_xy)) < DOCK_PALLET_PRESENT_M
+        if pallet_present:
+            # 인양: 칸 중심이 아니라 실제 IBC 중심선으로 들어가야 포크가 팔레트를 밀지 않는다.
+            pallet_xy = np.asarray(pallet[:2], dtype=float)
+        target = pallet_xy - DOCK_AXLE_TO_PALLET_M * forward
+        backoff_limit = lane.max_backoff_remaining(
+            target, forward, DOCK_AISLE_CENTER_Y_M, DOCK_AISLE_CLEARANCE_M)
+        for attempt in range(1, DOCK_MAX_ATTEMPTS + 1):
+            result = await self._follow_lane(target, forward, 0.0, guard_contact=pallet_present)
+            error = self._lane_error(target, forward)
+            if result == "arrived" and lane.within(
+                    error, DOCK_FINAL_LATERAL_M, math.radians(DOCK_FINAL_HEADING_DEG)):
+                self._log("dock_complete", attempt=attempt, lateral_m=error.lateral_m,
+                          heading_deg=math.degrees(error.heading_rad), **self._measurements())
+                return
+            self._log("dock_retry", attempt=attempt, reason=result or "final_out_of_tolerance",
+                      lateral_m=error.lateral_m, heading_deg=math.degrees(error.heading_rad),
+                      **self._measurements())
+            if attempt == DOCK_MAX_ATTEMPTS:
+                break
+            back_to = min(error.remaining_m + DOCK_BACKOFF_M, backoff_limit)
+            if back_to > error.remaining_m + DOCK_STOP_M:
+                await self._follow_lane(target, forward, back_to, reverse=True)
+        raise RuntimeError(f"도킹 정렬 실패({DOCK_MAX_ATTEMPTS}회): 옆 {error.lateral_m:+.3f} m, "
+                           f"방향 {math.degrees(error.heading_rad):+.1f}°")
 
     async def _pickup(self, xy, forward):
         _, _, before = self._snapshot()
@@ -262,8 +410,12 @@ class Cycle:
         dx = xy[0] - axle[0]
         if abs(dx) > 0.07:
             await self._pivot(0 if dx > 0 else 180)
-            axle, _, _ = self._snapshot()
-            await self._drive_to((xy[0], axle[1]))
+            aisle_dir = np.array([1.0 if dx > 0 else -1.0, 0.0])
+            await self._follow_lane(
+                np.array([xy[0], DOCK_AISLE_CENTER_Y_M]), aisle_dir, 0.0,
+                max_speed=AISLE_MAX_SPEED, approach_deg=AISLE_APPROACH_DEG,
+                abort_lateral_m=AISLE_ABORT_LATERAL_M,
+                abort_heading_deg=AISLE_ABORT_HEADING_DEG)
         await self._pivot(90 if forward[1] > 0 else -90)
 
     def _slot_position(self, name):
@@ -271,7 +423,8 @@ class Cycle:
             self.slots[name]).ExtractTranslation())
 
     def _direction(self, name):
-        return np.array([0.0, 1.0 if name in ("A", "N_1", "N_2") else -1.0])
+        # 북쪽: A와 N_* 보관 칸, 남쪽: B와 S_* 보관 칸. (이전에는 N_3을 남쪽으로 잘못 판정했다.)
+        return np.array([0.0, 1.0 if name == "A" or name.startswith("N_") else -1.0])
 
     async def run(self):
         """Move two separate pallets and return each to its original storage slot."""

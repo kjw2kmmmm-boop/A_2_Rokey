@@ -264,7 +264,27 @@ def Xform "World" (
 
                     over "WallInlet"
                     {
-                        double3 xformOp:translate = (-1, 0.1, 2.7)
+                        double3 xformOp:translate = (-1, 0.1335, 2.7)
+                    }
+
+                    over "Details"
+                    {
+                        # 북쪽 작업장은 벽이 로컬 +Y 쪽이라 벽 브래킷·벽 플랜지를 돌려 붙인다.
+                        over "WallSide_Riser"
+                        {
+                            float xformOp:rotateZ = 180
+                        }
+
+                        over "WallSide_Run"
+                        {
+                            float xformOp:rotateZ = 180
+                        }
+                    }
+
+                    over "ValveMount"
+                    {
+                        # A/B 레버 밸브가 통로를 사이에 두고 서로 마주 보도록 A만 돌린다.
+                        float xformOp:rotateZ = 180
                     }
 
                     over "ValveBody"
@@ -476,7 +496,7 @@ def Xform "World" (
 
                     over "WallInlet"
                     {
-                        double3 xformOp:translate = (-1, -0.1, 2.7)
+                        double3 xformOp:translate = (-1, -0.1335, 2.7)
                     }
 
                     over "ValveBody"

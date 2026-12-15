@@ -14,7 +14,7 @@ from .ibc_fill_visual import IbcFillVisual
 from .lever_valve_scene import LeverValves
 from .runtime_couplers import RuntimeCouplers
 from .scene_pipe_observation import PipeJointBinding, PipeObservation, ScenePipeReader
-from .swing_pipe_motion import SwingPipeMotion
+from .swing_pipe_motion import SWING_FILL_ROOTS, SwingPipeMotion
 
 _CALLBACK = 'solvent_fill_supply'
 _STATION_ROOT = '/World/IBC/Filling'
@@ -48,8 +48,7 @@ class FillSceneBridge:
             if pipe_joints is not None or read_pipe is not None:
                 raise ValueError('자동 배관 동작은 런타임 커플러를 사용해야 합니다.')
             if pipe_bodies is None:
-                pipe_bodies = {'A': '/World/SwingFill/North/Coupler',
-                               'B': '/World/SwingFill/South/Coupler'}
+                pipe_bodies = {station: f'{root}/Coupler' for station, root in SWING_FILL_ROOTS.items()}
         self._couplers = None
         if pipe_bodies is not None:
             if pipe_joints is not None or read_pipe is not None:
