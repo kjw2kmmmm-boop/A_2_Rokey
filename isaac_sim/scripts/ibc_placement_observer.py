@@ -79,7 +79,9 @@ class IbcPlacementObserver:
         floors = {name: authored(slot.usd_prim_path)[2, 3] for name, slot in slots.items()}
         necks, seats, bodies, sleeves = {}, {}, {}, {}
         for path in (*tank_paths.values(), *coupler_paths.values()):
-            bodies[path] = SingleRigidPrim(prim_path=path)
+            # 기본값(True)은 xformOpOrder를 translate/orient/scale로 바꿔서, 커플러의
+            # rotateZ·stroke 동작이 더 이상 반영되지 않는다. 읽기만 하므로 원래 순서를 유지한다.
+            bodies[path] = SingleRigidPrim(prim_path=path, reset_xform_properties=False)
             bodies[path].initialize()
         for path in tank_paths.values():
             neck_path = path + IBC_COUPLING_NECK
