@@ -36,6 +36,8 @@ A_2_Rokey/
 
 ## 규칙
 
+본 통합에 참여할 때는 [통합 환경 규약 검토안](docs/INTEGRATION_STANDARD.md)과 [담당자 확인표](docs/INTEGRATION_CHECKLIST.md)를 참고합니다.
+
 - **인터페이스 추가**: `msg/`, `srv/`, `action/`에 파일만 넣으면 됩니다(CMake 수정 불필요). 파일 이름은 `LeakEvent.msg`처럼 CamelCase로 씁니다.
 - **노드 추가**: 기능 폴더에 `*_node.py`를 만들고 `setup.py`의 `console_scripts`에 등록합니다.
   ```python
