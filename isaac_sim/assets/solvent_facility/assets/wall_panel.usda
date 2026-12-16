@@ -11,14 +11,32 @@
 def Xform "WallPanel"
 {
     def Cube "Body" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
+        prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
     )
     {
-        color3f[] primvars:displayColor = [(0.61, 0.67, 0.7)]
+        rel material:binding = </WallPanel/Looks/Cement>
+        color3f[] primvars:displayColor = [(0.6, 0.6, 0.58)]
         double size = 1
         float3 xformOp:scale = (1, 1, 1)
         double3 xformOp:translate = (0, 0, 0.5)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Cement"
+        {
+            token outputs:surface.connect = </WallPanel/Looks/Cement/Shader.outputs:surface>
+
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.6, 0.6, 0.58)
+                float inputs:metallic = 0
+                float inputs:roughness = 0.92
+                token outputs:surface
+            }
+        }
     }
 }
 

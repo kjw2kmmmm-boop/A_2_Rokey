@@ -44,7 +44,7 @@ from solvent.common.ros_msgs import require_positive
 from solvent.vision.floor_leak_check import FloorLeakParams
 from solvent.vision.spill_tracker import AreaVerdict, Box
 from solvent.vision.wrist_verify import verify_area, VerifyOptions
-from solvent_interfaces.msg import SpillRegion
+from solvent_interfaces.msg import SpillRegion, SpillCircle
 from solvent_interfaces.srv import VerifyArea
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -162,6 +162,18 @@ class WristInspectorNode(Node):
         response.remaining = [SpillRegion(x_min_m=b.x_min_m, y_min_m=b.y_min_m,
                                           x_max_m=b.x_max_m, y_max_m=b.y_max_m)
                               for b in result.remaining]
+        response.circles = [SpillCircle(center_x_m=x, center_y_m=y, radius_m=r)
+                            for x, y, r in result.circles]
+        if request.include_grid and result.grid:
+            xs, ys, states = result.grid
+            response.grid.header = response.header
+            response.grid.width, response.grid.height = len(xs)-1, len(ys)-1
+            response.grid.x_edges_m = [float(v) for v in xs]
+            response.grid.y_edges_m = [float(v) for v in ys]
+            response.grid.data = list(states)
+        self.get_logger().info(
+            f'{label} [VISION] SUCCESS mode={"DETAIL" if request.include_grid else "SUMMARY"} '
+            f'circles={len(result.circles)} cells={len(response.grid.data)}')
         response.residual_area_m2 = float(result.residual_area_m2)
         response.coverage = float(result.coverage)
         response.message = (f'{result.verdict.name}: 누출 {result.residual_area_m2:.4f} m², '

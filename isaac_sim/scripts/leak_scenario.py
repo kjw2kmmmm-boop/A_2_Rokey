@@ -104,6 +104,12 @@ class CleanerSpill:
         if self._scenario.controller is not None:
             self._scenario.controller.begin_cleaning(x, y, CLEAN_RADIUS_M, CLEAN_DEPTH_RATE_MPS)
 
+    def begin_head_cleaning(self, x, y, length, width, yaw, depth_rate) -> None:
+        """Pass the actual head footprint; retain the scenario's removal rate."""
+        if self._scenario.controller is not None:
+            self._scenario.controller.begin_head_cleaning(
+                x, y, length, width, yaw, CLEAN_DEPTH_RATE_MPS)
+
     def end_cleaning(self) -> None:
         """헤드가 바닥에서 떨어졌다."""
         if self._scenario.controller is not None:
@@ -263,7 +269,9 @@ class LeakScenario:
         elif self.controller.model.cleaning is None:
             return
         self.controller.advance(dt_sec)
-        if self._size()[1] < MIN_AREA_M2:
+        area = self._size()[1]
+        # Physical head cleaning must not erase a visible leftover away from the head.
+        if (area == 0.0 if self.external_cleaner else area < MIN_AREA_M2):
             print('[누출] 다 닦음')
             self._clear()
 

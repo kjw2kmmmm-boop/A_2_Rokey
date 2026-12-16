@@ -44,6 +44,7 @@ from solvent.arm.clean_area_plan import CleanOptions, plan_clean_via_home
 from solvent.arm.leak_inspect_plan import InspectOptions, look_target, plan_direct, plan_look
 from solvent.arm.m0609_kinematics import ArmModel, make_pose, rotation_vector
 from solvent.arm.physical_clean import head_center_area, parse_state, PhysicalCleanJob
+from solvent.arm.grid_clean_plan import grid_path
 from solvent.common.constants import (
     ARM_JOINT_STATES_TOPIC, BASE_FRAME, CLEAN_AREA_ACTION, MAP_FRAME, MOVE_ARM_ACTION,
     SIM_CLEAN_COMMAND_TOPIC, SIM_CLEAN_STATE_TOPIC, WRIST_CAMERA_FRAME,
@@ -230,6 +231,8 @@ class ArmControlNode(AmrControlNode):
             if self.clean_backend == CLEAN_PHYSICAL:
                 done = self._clean_physically(goal_handle, feedback)
             else:
+                if goal.use_grid:
+                    raise ValueError('[BAD_REQUEST] grid cleaning requires physical backend')
                 done = self._clean_by_sweep(goal_handle, feedback)
             feedback(STAGE_LOOKING, 0.8)
             path, result.coverage, text = self._plan_look(goal_handle)
@@ -255,6 +258,15 @@ class ArmControlNode(AmrControlNode):
         options = self.clean_options
         area = head_center_area(self._goal_boxes(goal_handle.request), base, options.head_length_m,
                                 options.head_width_m, options.area_margin_m)
+        waypoints = None
+        goal = goal_handle.request
+        if goal.use_grid:
+            label = f'[incident={goal.incident_id}][attempt={goal.attempt}][GRID_PLAN]'
+            self.get_logger().info(f'{label} START')
+            waypoints, count = grid_path(
+                goal.grid, self._goal_boxes(goal), base, options.head_length_m,
+                options.head_width_m, options.sweep_step_m, options.area_margin_m)
+            self.get_logger().info(f'{label} SUCCESS wet_cells={count} waypoints={len(waypoints)}')
         feedback(STAGE_APPROACHING, 0.1)
         self._follow(goal_handle, plan_direct(self.camera_model, base, self._current_arm(),
                                               self.home_joints_rad, self.plan_options,
@@ -262,7 +274,7 @@ class ArmControlNode(AmrControlNode):
         self._settle(goal_handle)
         feedback(STAGE_CLEANING, 0.2)
         job = PhysicalCleanJob(uuid.uuid4().hex, area, self._current_arm(), time.monotonic(),
-                               *self._clean_limits)
+                               *self._clean_limits, waypoints=waypoints)
         self._clean_job = job
         try:
             while not job.finished:

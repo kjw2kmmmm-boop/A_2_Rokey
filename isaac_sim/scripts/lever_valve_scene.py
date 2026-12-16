@@ -3,7 +3,8 @@
 from math import atan2, degrees, isfinite
 from pathlib import Path
 
-_SWING_ROOT = '/World/SwingFill'
+from .swing_pipe_motion import SWING_FILL_ROOTS
+
 _ASSET = (Path(__file__).resolve().parents[1] / 'assets/solvent_facility/assets/'
           'valves/lever_valve.usda')
 _OPEN_ANGLE_DEG = 90.0
@@ -36,8 +37,7 @@ class LeverValves:
     def __init__(self, stage) -> None:
         from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
-        self.paths = {key: f'{_SWING_ROOT}/{side}/RuntimeLeverValve'
-                      for key, side in (('A', 'North'), ('B', 'South'))}
+        self.paths = {key: f'{root}/RuntimeLeverValve' for key, root in SWING_FILL_ROOTS.items()}
         mounts = {}
         for path in self.paths.values():
             parent = path.rsplit('/', 1)[0]
@@ -45,20 +45,20 @@ class LeverValves:
             old_handle = stage.GetPrimAtPath(f'{parent}/ValveHandle')
             if not old_body or not old_handle or stage.GetPrimAtPath(path):
                 raise ValueError(f'레버 밸브를 설치할 검토 씬 위치가 없습니다. {parent}')
-            run = stage.GetPrimAtPath(f'{parent}/FixedRun')
-            if not run:
-                raise ValueError(f'옆에 배치할 고정 배관을 찾지 못했습니다. {parent}')
-            mounts[path] = (old_body, old_handle, run)
+            mount = stage.GetPrimAtPath(f'{parent}/ValveMount')
+            if not mount:
+                raise ValueError(f'밸브 장착 위치(ValveMount)를 찾지 못했습니다. {parent}')
+            mounts[path] = (old_body, old_handle, mount)
         with Usd.EditContext(stage, stage.GetSessionLayer()):
-            for path, (old_body, old_handle, run) in mounts.items():
+            for path, (old_body, old_handle, mount) in mounts.items():
                 valve = UsdGeom.Xform.Define(stage, path)
                 if not valve.GetPrim().GetReferences().AddReference(str(_ASSET)):
                     raise RuntimeError(f'밸브 에셋 참조 실패. {path}')
-                center = old_body.GetAttribute('xformOp:translate').Get()
-                flange = stage.GetPrimAtPath(f'{path}/FixedBody/Inlet/Flange')
-                offset_m = run.GetAttribute('radius').Get() + flange.GetAttribute('radius').Get()
-                # North/South 부모의 반대 yaw 때문에 로컬 +Y가 양쪽 모두 통로 쪽이다.
-                valve.AddTranslateOp().Set(Gf.Vec3d(center[0], center[1] + offset_m, center[2]))
+                # 위치·방향·크기는 씬의 ValveMount가 정한다. A/B는 통로를 사이에 두고 서로 마주 보도록
+                # 씬에서 A의 ValveMount만 180도 돌려 둔다. 밸브는 고정 배관 중심선 위에 끼워진다.
+                mount_local = UsdGeom.Xformable(mount).GetLocalTransformation(
+                    Usd.TimeCode.Default())
+                valve.AddTransformOp().Set(Gf.Matrix4d(mount_local))
                 valve.AddRotateXOp().Set(_SIDE_MOUNT_ROLL_DEG)
                 handle = UsdGeom.Xformable(stage.GetPrimAtPath(f'{path}/Handle'))
                 handle.AddRotateZOp().Set(_CLOSED_HANDLE_OFFSET_DEG)

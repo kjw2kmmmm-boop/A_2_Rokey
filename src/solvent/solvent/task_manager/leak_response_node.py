@@ -55,7 +55,7 @@ from solvent.task_manager.ros_names import (
 from solvent.task_manager.task_manager_core import valve_id_for_tank
 from solvent.vision.spill_tracker import Box
 from solvent_interfaces.action import CleanArea, CloseValve, MoveArm, NavigateToSpill
-from solvent_interfaces.msg import SafetyAction, SafetyStatus, SpillDetection, SpillRegion
+from solvent_interfaces.msg import SafetyAction, SafetyStatus, SpillDetection, SpillRegion, SpillCircle
 from solvent_interfaces.srv import LeakReport, VerifyArea
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
@@ -310,7 +310,8 @@ class LeakResponseNode(Node):
         elif command.op == Op.REPORT and success:
             success, message = payload.accepted, payload.message
         if command.op != Op.WAIT:
-            text = (f'[incident={self.flow.incident_id}] {command.op.name} '
+            text = (f'[incident={self.flow.incident_id}][cmd={command.number}] '
+                    f'[attempt={command.attempt}][{self.flow.state.name}] {command.op.name} '
                     f'{"성공" if success else "실패"}: {message}')
             if success:
                 self.get_logger().info(text)
@@ -326,6 +327,10 @@ class LeakResponseNode(Node):
             self._cancel_call()
         if wanted is None or self.call is not None:
             return
+        if wanted.op != Op.WAIT:
+            self.get_logger().info(f'[incident={self.flow.incident_id}][cmd={wanted.number}] '
+                                   f'[attempt={wanted.attempt}][{self.flow.state.name}] '
+                                   f'{wanted.op.name} START detail={wanted.include_grid}')
         try:
             self.call = self._start_call(wanted)
         except (RuntimeError, ValueError, LookupError) as error:
@@ -346,7 +351,7 @@ class LeakResponseNode(Node):
         incident = self.flow.incident_id
         if command.op == Op.VERIFY:
             request = VerifyArea.Request(incident_id=incident, attempt=command.attempt,
-                                         regions=to_regions(command.regions))
+                                         regions=to_regions(command.regions), include_grid=command.include_grid)
             client, name, limit = self.verify_client, '비전 확인', 'verify'
         elif command.op == Op.REPORT:
             request = LeakReport.Request(
@@ -375,10 +380,17 @@ class LeakResponseNode(Node):
             mode = (NavigateToSpill.Goal.MODE_APPROACH if command.op == Op.APPROACH
                     else NavigateToSpill.Goal.MODE_ADJUST)
             goal = NavigateToSpill.Goal(mode=mode, incident_id=incident, regions=regions,
-                                        distance_m=command.distance_m)
+                                        distance_m=command.distance_m,
+                                        target_circles=[SpillCircle(center_x_m=x, center_y_m=y, radius_m=r)
+                                                        for x,y,r in command.target_circles],
+                                        hazard_circles=[SpillCircle(center_x_m=x, center_y_m=y, radius_m=r)
+                                                        for x,y,r in command.hazard_circles])
         else:
             client, name, limit = self.clean_client, '청소', 'clean'
             goal = CleanArea.Goal(incident_id=incident, attempt=command.attempt, regions=regions)
+            if command.grid is not None:
+                goal.use_grid = True
+                goal.grid = command.grid
         if command.op != Op.CLOSE_VALVE:
             goal.header.frame_id = MAP_FRAME
             goal.header.stamp = self.get_clock().now().to_msg()
@@ -395,7 +407,9 @@ class LeakResponseNode(Node):
             return False, f'비전 응답 형식 오류: {error}', None
         text = f'{verdict.name}, 넓이 {reply.residual_area_m2:.3f} m2, 보인 비율 {reply.coverage:.2f}'
         return True, text, Observation(verdict, regions, reply.residual_area_m2,
-                                       self._robot_pose(), reply.header.stamp, reply.coverage)
+                                       self._robot_pose(), reply.header.stamp, reply.coverage,
+                                       tuple((c.center_x_m, c.center_y_m, c.radius_m) for c in reply.circles),
+                                       reply.grid if reply.grid.width and reply.grid.height else None)
 
     def _robot_pose(self) -> Optional[tuple]:
         """지금 로봇 위치 (x m, y m, yaw rad). 없거나 오래됐으면 None."""

@@ -1,0 +1,5 @@
+path: /home/rokey/Desktop/A_2_Rokey/yolo_spill_dataset_2000
+train: images/train
+val: images/val
+names:
+  0: chemical_spill

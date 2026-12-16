@@ -762,7 +762,9 @@ class SafetySupervisor:
             self._fsm.transition(
                 SafetyMode.RECOVERING, now_sec, f'[incident={incident_id}] 청결 확인')
             return ()
-        self._phase_deadline_sec = now_sec + self._cleaning_timeout_sec
+        # 재작업 회차에는 기존 거리 조정·관측(도구 준비) 시간 예산도 허용한다.
+        self._phase_deadline_sec = (now_sec + self._cleaning_timeout_sec
+                                    + self._phase_timeouts_sec[LeakPhase.AWAIT_TOOL])
         return self._next_cleaning(now_sec)
 
     def _next_cleaning(self, now_sec: float) -> tuple[SafetyAction, ...]:

@@ -29,237 +29,139 @@
     defaultPrim = "Items"
     kilogramsPerUnit = 1
     metersPerUnit = 1
+    kilogramsPerUnit = 1
     upAxis = "Z"
 )
-
 def Xform "Items"
 {
     def Xform "Base" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsArticulationRootAPI", "PhysxArticulationAPI"]
     )
     {
+        bool physics:rigidBodyEnabled = true
         float physics:mass = 59.73
-        bool physics:rigidBodyEnabled = 1
-        bool physxArticulation:enabledSelfCollisions = 0
+        bool physxArticulation:enabledSelfCollisions = false
         uint physxArticulation:solverPositionIterationCount = 16
         uint physxArticulation:solverVelocityIterationCount = 4
-
-        def Xform "ibc_tank" (
-            prepend references = @./assets/ibc_tank.usda@
-        )
+        def Xform "ibc_tank" (prepend references = @./assets/ibc_tank.usda@)
         {
             double3 xformOp:translate = (0, 0, 0.15)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
-
-        def Xform "ibc_pallet" (
-            prepend references = @./assets/ibc_pallet.usda@
-        )
+        def Xform "ibc_pallet" (prepend references = @./assets/ibc_pallet.usda@)
         {
         }
     }
-
     def Scope "PhysicsMaterials"
     {
-        def Material "Grip" (
-            prepend apiSchemas = ["PhysicsMaterialAPI"]
-        )
+        def Material "Grip" (prepend apiSchemas = ["PhysicsMaterialAPI"])
         {
+            float physics:staticFriction = 0.8
             float physics:dynamicFriction = 0.6
             float physics:restitution = 0
-            float physics:staticFriction = 0.8
         }
     }
-
-    def Xform "TopHandle" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
-    )
+    def Xform "TopHandle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
     {
+        bool physics:rigidBodyEnabled = true
         float physics:mass = 0.15
-        bool physics:rigidBodyEnabled = 1
-        float xformOp:rotateZ = 270
         double3 xformOp:translate = (0, -0.035, 1.224)
+        float xformOp:rotateZ = 270
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
-
-        def Cylinder "Stem" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
-        )
+        def Cylinder "Stem" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
         {
             uniform token axis = "X"
+            double radius = 0.013
             double height = 0.018
             rel material:binding = </Items/Base/ibc_tank/Looks/Galvanized>
             rel material:binding:physics = </Items/PhysicsMaterials/Grip>
-            double radius = 0.013
         }
-
-        def Cube "Lever" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
-        )
+        def Cube "Lever" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
         {
-            rel material:binding = </Items/Base/ibc_tank/Looks/HandwheelRed>
-            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
             double size = 1
-            quatf xformOp:orient = (1, 0, 0, 0)
             float3 xformOp:scale = (0.022, 0.117, 0.016)
             double3 xformOp:translate = (0.016, 0.044, 0)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            rel material:binding = </Items/Base/ibc_tank/Looks/HandwheelRed>
+            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
         }
-
         def Xform "LeverGrip"
         {
             double3 xformOp:translate = (0.016, 0.089, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
     }
-
-    def Xform "BottomHandle" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
-    )
+    def Xform "BottomHandle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
     {
+        bool physics:rigidBodyEnabled = true
         float physics:mass = 0.12
-        bool physics:rigidBodyEnabled = 1
-        float xformOp:rotateZ = 0
         double3 xformOp:translate = (0, -0.449, 0.347)
+        float xformOp:rotateZ = 0
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
-
-        def Cylinder "Stem" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
-        )
+        def Cylinder "Stem" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
         {
             uniform token axis = "Z"
+            double radius = 0.011
             double height = 0.026
             rel material:binding = </Items/Base/ibc_tank/Looks/Galvanized>
             rel material:binding:physics = </Items/PhysicsMaterials/Grip>
-            double radius = 0.011
         }
-
-        def Cube "Lever" (
-            prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
-        )
+        def Cube "Lever" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
         {
-            rel material:binding = </Items/Base/ibc_tank/Looks/HandwheelRed>
-            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
             double size = 1
-            quatf xformOp:orient = (1, 0, 0, 0)
             float3 xformOp:scale = (0.093, 0.018, 0.013)
             double3 xformOp:translate = (0.034, 0, 0.017)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            rel material:binding = </Items/Base/ibc_tank/Looks/HandwheelRed>
+            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
         }
-
         def Xform "LeverGrip"
         {
             double3 xformOp:translate = (0.065, 0, 0.017)
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
     }
-
     def Scope "Joints"
     {
         def PhysicsRevoluteJoint "TopHandleJoint" (
             prepend apiSchemas = ["PhysxJointAPI", "PhysxJointAxisAPI:angular"]
         )
         {
-            uniform token physics:axis = "X"
             rel physics:body0 = </Items/Base>
             rel physics:body1 = </Items/TopHandle>
-            bool physics:collisionEnabled = 0
+            uniform token physics:axis = "X"
             point3f physics:localPos0 = (0, -0.035, 1.224)
             point3f physics:localPos1 = (0, 0, 0)
-            quatf physics:localRot0 = (0.70710677, 0, 0, -0.70710677)
+            quatf physics:localRot0 = (0.70710678, 0, 0, -0.70710678)
             quatf physics:localRot1 = (1, 0, 0, 0)
             float physics:lowerLimit = 0
-            float physics:upperLimit = 110
-            float physxJointAxis:angular:armature = 0.0003
-            float physxJointAxis:angular:dynamicFrictionEffort = 0.01
-            float physxJointAxis:angular:maxJointVelocity = 110
-            float physxJointAxis:angular:staticFrictionEffort = 0.02
+            float physics:upperLimit = 90
+            bool physics:collisionEnabled = false
+            float physxJointAxis:angular:staticFrictionEffort = 1.0
+            float physxJointAxis:angular:dynamicFrictionEffort = 0.6
             float physxJointAxis:angular:viscousFrictionCoefficient = 0.01
+            float physxJointAxis:angular:armature = 0.0003
+            float physxJointAxis:angular:maxJointVelocity = 90
         }
-
         def PhysicsRevoluteJoint "BottomHandleJoint" (
             prepend apiSchemas = ["PhysxJointAPI", "PhysxJointAxisAPI:angular"]
         )
         {
-            uniform token physics:axis = "Z"
             rel physics:body0 = </Items/Base>
             rel physics:body1 = </Items/BottomHandle>
-            bool physics:collisionEnabled = 0
+            uniform token physics:axis = "Z"
             point3f physics:localPos0 = (0, -0.449, 0.347)
             point3f physics:localPos1 = (0, 0, 0)
             quatf physics:localRot0 = (1, 0, 0, 0)
             quatf physics:localRot1 = (1, 0, 0, 0)
             float physics:lowerLimit = -90
             float physics:upperLimit = 0
-            float physxJointAxis:angular:armature = 0.0003
-            float physxJointAxis:angular:dynamicFrictionEffort = 0.01
-            float physxJointAxis:angular:maxJointVelocity = 90
-            float physxJointAxis:angular:staticFrictionEffort = 0.02
+            bool physics:collisionEnabled = false
+            float physxJointAxis:angular:staticFrictionEffort = 1.0
+            float physxJointAxis:angular:dynamicFrictionEffort = 0.6
             float physxJointAxis:angular:viscousFrictionCoefficient = 0.01
+            float physxJointAxis:angular:armature = 0.0003
+            float physxJointAxis:angular:maxJointVelocity = 90
         }
     }
 }
-
-def "Render" (
-    hide_in_stage_window = true
-    no_delete = true
-)
-{
-    def "OmniverseKit"
-    {
-        def "HydraTextures" (
-            hide_in_stage_window = true
-            no_delete = true
-        )
-        {
-            def RenderProduct "omni_kit_widget_viewport_ViewportTexture_0" (
-                prepend apiSchemas = ["OmniRtxSettingsCommonAdvancedAPI_1", "OmniRtxSettingsRtAdvancedAPI_1", "OmniRtxSettingsPtAdvancedAPI_1", "OmniRtxPostColorGradingAPI_1", "OmniRtxPostChromaticAberrationAPI_1", "OmniRtxPostBloomPhysicalAPI_1", "OmniRtxPostMatteObjectAPI_1", "OmniRtxPostCompositingAPI_1", "OmniRtxPostDofAPI_1", "OmniRtxPostMotionBlurAPI_1", "OmniRtxPostTvNoiseAPI_1", "OmniRtxPostTonemapIrayReinhardAPI_1", "OmniRtxPostDebugSettingsAPI_1", "OmniRtxDebugSettingsAPI_1"]
-                hide_in_stage_window = true
-                no_delete = true
-            )
-            {
-                rel camera = </OmniverseKit_Persp>
-                token omni:rtx:background:source:texture:textureMode = "repeatMirrored"
-                token omni:rtx:background:source:type = "domeLight"
-                bool omni:rtx:dlss:frameGeneration = 0
-                bool omni:rtx:material:db:nonVisualMaterialCSV:enabled = 0
-                bool omni:rtx:material:db:syncLoads = 1
-                token omni:rtx:post:dlss:execMode = "performance"
-                bool omni:rtx:post:registeredCompositing:invertColorCorrection = 1
-                bool omni:rtx:post:registeredCompositing:invertToneMap = 1
-                bool omni:rtx:pt:lightcache:cached:dontResolveConflicts = 1
-                int omni:rtx:pt:maxSamplesPerLaunch = 2073600
-                int omni:rtx:pt:mgpu:maxPixelsPerRegionExponent = 12
-                color3f omni:rtx:rt:ambientLight:color = (0.1, 0.1, 0.1)
-                bool omni:rtx:rt:demoire = 0
-                bool omni:rtx:rt:ecoMode:enabled
-                bool omni:rtx:rt:lightcache:spatialCache:dontResolveConflicts = 1
-                bool omni:rtx:scene:hydra:materialSyncLoads = 1
-                bool omni:rtx:scene:hydra:mdlMaterialWarmup = 1
-                uint omni:rtx:viewTile:limit = 4294967295
-                rel orderedVars = </Render/Vars/LdrColor>
-                custom bool overrideClipRange = 0
-                uniform int2 resolution = (1280, 720)
-            }
-        }
-    }
-
-    def RenderSettings "OmniverseGlobalRenderSettings" (
-        prepend apiSchemas = ["OmniRtxSettingsGlobalRtAdvancedAPI_1", "OmniRtxSettingsGlobalPtAdvancedAPI_1"]
-        no_delete = true
-    )
-    {
-        rel products = </Render/OmniverseKit/HydraTextures/omni_kit_widget_viewport_ViewportTexture_0>
-    }
-
-    def "Vars"
-    {
-        def RenderVar "LdrColor" (
-            hide_in_stage_window = true
-            no_delete = true
-        )
-        {
-            uniform string sourceName = "LdrColor"
-        }
-    }
-}
-

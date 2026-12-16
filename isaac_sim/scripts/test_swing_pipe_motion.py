@@ -106,7 +106,7 @@ def test_authored_ab_seat_matches_upper_ibc_neck() -> None:
         return float(re.search(r'xformOp:translate = \([^,]+, [^,]+, ([^)]+)\)', body)[1])
 
     group, neck_name = IBC_COUPLING_NECK.split('/')[-2:]
-    top_valve = tank.split(f'def "{group}"', 1)[1]
+    top_valve = tank.split(f'"{group}"', 1)[1]  # matches both 'def "X"' and 'def Xform "X"'
     neck = prim_body(top_valve, neck_name)
     neck_radius = number(neck, 'double radius')
     neck_height = number(neck, 'double height')

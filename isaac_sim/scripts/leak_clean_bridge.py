@@ -368,10 +368,15 @@ class CleanBridge:
                 print(f'[청소 연결] 작업 중이라 무시: {job_id}')
                 return
             area, start_q = parse_start(data)
+            points = data.get('waypoints')
+            if points is not None:
+                points = tuple(tuple(float(v) for v in p) for p in points)
+                if not points or any(len(p) != 2 or not all(map(math.isfinite, p)) for p in points):
+                    raise ValueError('invalid grid waypoints')
         except (KeyError, TypeError, ValueError) as error:
             print(f'[청소 연결] 잘못된 요청: {type(error).__name__}: {error}')
             return
-        self._start_job(job_id, area, start_q)
+        self._start_job(job_id, area, start_q, points)
 
     def _publish(self) -> None:
         state = {'id': self.job_id, 'stage': self.stage_name, 'progress': round(self.progress, 3),
@@ -385,7 +390,7 @@ class CleanBridge:
         print(f'[청소 연결] {self.job_id}: {stage_name} {message}')
         self._publish()
 
-    def _start_job(self, job_id: str, area: list, start_q: list) -> None:
+    def _start_job(self, job_id: str, area: list, start_q: list, points=None) -> None:
         self.job_id, self.progress, self.fail_reason = job_id, 0.0, ''
         self.robot = None
         self.heard_sec = time.monotonic()
@@ -407,6 +412,7 @@ class CleanBridge:
         self._lock_base()
         params = self._params()
         params.area_x_m, params.area_y_m = (area[0], area[2]), (area[1], area[3])
+        params.grid_waypoints = points
         # 실제 높이 검사는 spill_response 가 진짜 바닥 높이로 다시 한다
         params.floor_z_m = SAG_MARGIN_M + float(
             self.scenario.controller.floor.z - self._base_world()[2, 3])
@@ -458,6 +464,7 @@ class CleanBridge:
             if not self.future.done():
                 return
             self.ready, self.future = self.future.result(), None
+            print(f'[청소 연결][{self.job_id}][IK_CLEARANCE] SUCCESS')
             self.paused_sec = time.monotonic()
             timeline.pause()
             self._go(PREPARING)

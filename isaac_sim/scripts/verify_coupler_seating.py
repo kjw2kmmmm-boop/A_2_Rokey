@@ -61,7 +61,7 @@ def _prepare(stage, slots) -> None:
             for path in (str(tank.GetPath()), COUPLERS[station],
                          COUPLERS[station].rsplit('/', 1)[0] + '/Swing'):
                 api = PhysxSchema.PhysxContactReportAPI.Apply(stage.GetPrimAtPath(path))
-                if not api.CreatePhysxContactReportThresholdAttr().Set(0.0):
+                if not api.CreateThresholdAttr().Set(0.0):
                     raise RuntimeError(f'PhysX 접촉 보고를 켜지 못했습니다. {path}')
 
 
@@ -153,7 +153,8 @@ async def _run_stations(stage, app, timeline, slots) -> dict:
                     await frames(12)
                     observation = reader(station)
                     after = placement(station, tank_id)
-                    joint_verified = (
+                    # numpy 비교 결과(np.bool_)는 결과 JSON에 저장되지 않으므로 bool로 바꾼다.
+                    joint_verified = bool(
                         observation.connected is True and observation.tank_path == tank
                         and after is not None and after.mating_point_path is not None
                         and np.linalg.norm(after.world_frames[2][:3, 3] -

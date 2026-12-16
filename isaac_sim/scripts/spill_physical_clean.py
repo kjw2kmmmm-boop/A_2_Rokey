@@ -107,7 +107,6 @@ PUDDLE_RADIUS_M = (0.15, 0.20)            # x, y 반지름 (닦이는 곳 x 0.72
 PUDDLE_CELL_M = 0.03
 PUDDLE_DEPTH_M = 0.002                    # 셀마다 액체 깊이
 SUCTION_RATE_MPS = 0.004                  # 헤드 밑에서 초당 줄어드는 깊이 (팀원 spill 의 depth_rate 와 같은 뜻)
-SPILL_RADIUS_M = 0.10                     # 팀원 spill 에 넘기는 흡입 반경 (헤드 폭 0.24 를 원으로 근사)
 LEAK_COLOR = (0.30, 0.18, 0.07)
 COLORS = {'body': (0.12, 0.45, 0.85), 'dark': (0.08, 0.08, 0.09), 'metal': (0.78, 0.80, 0.83),
           'grip': (0.15, 0.15, 0.17), 'hose': (0.10, 0.11, 0.13), 'holster': (0.55, 0.57, 0.60),
@@ -557,7 +556,7 @@ class CleanFloorDemo:
             return
         tool = self._tool_in_base()
         self._update_hose(q, tool, dt)
-        self._cleaning(seg.cleaning, tool[:3, 3])
+        self._cleaning(seg.cleaning, tool)
         if seg.cleaning:
             self._suck(tool, dt)
         if self.t >= self.plan.duration_sec:
@@ -599,14 +598,16 @@ class CleanFloorDemo:
                 if cell['depth'] <= 0:
                     cell['prim'].MakeInvisible()
 
-    def _cleaning(self, on: bool, nozzle_base):
-        """팀원 오염 에셋(spill_live)이 있으면 같은 흡입 위치를 넘긴다."""
+    def _cleaning(self, on: bool, tool_in_base):
+        """실제 헤드 밑면의 월드 위치와 방향을 오염 모델에 전달한다."""
         if self.spill is None:
             return
         if on:
-            world = self.base_world @ np.append(nozzle_base, 1.0)
-            self.spill.begin_cleaning(x=float(world[0]), y=float(world[1]),
-                                      radius=SPILL_RADIUS_M, depth_rate=SUCTION_RATE_MPS)
+            world = self.base_world @ tool_in_base
+            length, width = self.params.tool.head_size_m[:2]
+            yaw = float(np.arctan2(world[1, 0], world[0, 0]))
+            self.spill.begin_head_cleaning(float(world[0, 3]), float(world[1, 3]),
+                                           length, width, yaw, SUCTION_RATE_MPS)
         elif self.cleaning_on:
             self.spill.end_cleaning()
         self.cleaning_on = on
