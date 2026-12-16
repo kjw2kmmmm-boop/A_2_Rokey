@@ -27,11 +27,11 @@ CUTOFF_TIMEOUT = 1.0
 STEP_TIMEOUT = 5.0
 
 
-def make_supervisor(cutoff_attempts: int = 2) -> SafetySupervisor:
+def make_supervisor(cutoff_attempts: int = 2, **kwargs) -> SafetySupervisor:
     return SafetySupervisor(
         RUN, ('A', 'B'), ('master', 'forklift'), 'forklift', 0.0,
         observation_max_age_sec=MAX_AGE, cutoff_timeout_sec=CUTOFF_TIMEOUT,
-        cutoff_max_attempts=cutoff_attempts, step_timeout_sec=STEP_TIMEOUT,
+        cutoff_max_attempts=cutoff_attempts, step_timeout_sec=STEP_TIMEOUT, **kwargs,
     )
 
 
@@ -54,17 +54,16 @@ def kinds(actions) -> list:
 
 
 def isolate(supervisor: SafetySupervisor, now: float = 1.0) -> float:
-    """누출 감지부터 격리 완료까지 진행하고 마지막 시각을 반환한다."""
+    """누출 감지부터 격리 완료까지 진행하고 마지막 시각을 반환한다.
+
+    유출 대응의 자동 해체는 사라졌다. 격리는 양쪽 차단·양 로봇 정지·포크
+    하강 관측으로 끝나고 배관 연결은 유지된다.
+    """
     observe_all(supervisor, now - 0.5)
     supervisor.detect_leak(now, 'leak-1', LeakCause.SUPPLY_LINE)
     now += 0.5
     observe_all(supervisor, now, flowing=(False, False), volumes=(305.0, None),
                 stopped=(True, True))
-    actions = supervisor.tick(now)
-    assert kinds(actions) == [(ActionKind.ROLLBACK_PIPE, 'A')]
-    now += 0.5
-    observe_all(supervisor, now, flowing=(False, False), pipes=(False, False),
-                volumes=(305.0, None), stopped=(True, True))
     assert supervisor.tick(now) == ()
     assert supervisor.leak_phase == LeakPhase.INSPECT_SOURCE
     return now
@@ -150,7 +149,7 @@ def test_cutoff_response_alone_does_not_confirm_isolation() -> None:
     # 감지 전(0.9) 관측은 요청 이후 관측이 아니므로 차단 확인으로 쓰지 않는다.
     assert supervisor.tick(1.1) == ()
     observe_all(supervisor, 1.2, flowing=(True, False), stopped=(True, True))
-    assert ActionKind.ROLLBACK_PIPE not in [a.kind for a in supervisor.tick(1.2)]
+    assert supervisor.tick(1.2) == ()
     assert supervisor.leak_phase == LeakPhase.ISOLATING
 
 
@@ -205,40 +204,32 @@ def test_unknown_fork_state_requests_lowering_and_waits() -> None:
     assert supervisor.mode == SafetyMode.HOLD
 
 
-def test_rollback_follows_fifteen_second_priority() -> None:
-    """종료까지 15초 이내인 작업장 배관을 먼저 롤백한다."""
+def test_pipe_connection_is_maintained_during_leak_response() -> None:
+    """유출 대응 중 배관 연결이 유지되고 자동 해체 요청은 나오지 않는다.
+
+    (구 rollback 우선순위·기한 시험의 동등한 안전 검증: 해체 대기로 인한
+    HOLD가 사라지고, 해체는 정상 작업 흐름에서만 일어난다.)
+    """
     supervisor = make_supervisor()
     observe_all(supervisor, 0.5, pipes=(True, True), remaining=(40.0, 10.0),
                 flowing=(True, True))
     supervisor.detect_leak(1.0, 'leak-1', LeakCause.SUPPLY_LINE)
-    assert not supervisor.tie_unresolved
     observe_all(supervisor, 1.2, flowing=(False, False), pipes=(True, True),
                 remaining=(40.0, 10.0), stopped=(True, True))
-    first = [a.target for a in supervisor.tick(1.2) if a.kind == ActionKind.ROLLBACK_PIPE]
-    assert first == ['B']
-    # 한 작업장씩: B 해제가 관측된 뒤에야 A 롤백을 요청한다.
-    observe_all(supervisor, 1.4, flowing=(False, False), pipes=(True, False),
+    actions = supervisor.tick(1.2)
+    assert actions == ()
+    assert supervisor.leak_phase == LeakPhase.INSPECT_SOURCE
+    assert not supervisor.tie_unresolved
+    # 이후에도 해체 요청 없이 연결이 유지된다.
+    observe_all(supervisor, 1.4, flowing=(False, False), pipes=(True, True),
                 remaining=(40.0, 10.0), stopped=(True, True))
-    second = [a.target for a in supervisor.tick(1.4) if a.kind == ActionKind.ROLLBACK_PIPE]
-    assert second == ['A']
-
-
-def test_rollback_timeout_holds() -> None:
-    """배관 해제가 관측되지 않으면 기한 뒤 HOLD로 간다."""
-    supervisor = make_supervisor()
-    observe_all(supervisor, 0.5)
-    supervisor.detect_leak(1.0, 'leak-1', LeakCause.SUPPLY_LINE)
-    observe_all(supervisor, 1.2, flowing=(False, False), stopped=(True, True))
-    supervisor.tick(1.2)
-    observe_all(supervisor, 6.3, flowing=(False, False), stopped=(True, True))
-    supervisor.tick(6.3)
-    assert supervisor.mode == SafetyMode.HOLD
+    assert supervisor.tick(1.4) == ()
 
 
 # ---- 누출원·청소·복구 ----------------------------------------------------------
 
 def test_full_leak_response_recovers_with_remaining_fill_only() -> None:
-    """청결 확인과 중앙 승인 후 복구하고, 차단 시점 실제량의 잔량만 재주입한다."""
+    """청결 확인과 승인 후 연결이 유지된 작업장은 최신 실제량을 사용한다."""
     supervisor = make_supervisor()
     now = isolate(supervisor)
     supervisor.report_source(now, 'leak-1', True)
@@ -249,14 +240,16 @@ def test_full_leak_response_recovers_with_remaining_fill_only() -> None:
     assert supervisor.mode == SafetyMode.RECOVERING
     assert not supervisor.dispatch_allowed(now)
     assert supervisor.approve_recovery(now, approved=False) is None
+    now += 0.1
+    observe_all(supervisor, now, flowing=(False, False), volumes=(280.0, None),
+                stopped=(True, True))
     plans = supervisor.approve_recovery(now, approved=True)
     assert supervisor.mode == SafetyMode.CLEAR
     assert supervisor.incident_id is None and supervisor.last_incident_id == 'leak-1'
     assert len(plans) == 1
     assert plans[0].station_id == 'A'
-    assert plans[0].volume_at_cutoff_l == 305.0
-    assert plans[0].remaining_l == 595.0
-    assert plans[0].remaining_sec == pytest.approx(59.5)
+    assert plans[0].remaining_l == 620.0
+    assert plans[0].remaining_sec == pytest.approx(62.0)
 
 
 def test_persistent_leak_holds_even_during_cleaning() -> None:
@@ -302,6 +295,28 @@ def test_cleaning_is_limited_to_three_attempts_and_unknown_is_not_clean() -> Non
     assert f'{MAX_CLEANING_ATTEMPTS}회 실패' in supervisor.reason
 
 
+@pytest.mark.parametrize('verdict', [CleanResult.DIRTY, CleanResult.UNKNOWN])
+def test_integrated_cleaning_retries_only_remain_once(verdict: CleanResult) -> None:
+    """통합 모드는 잔여 오염만 재시도하고 판정 불가에는 정지한다."""
+    supervisor = make_supervisor(cleaning_max_attempts=2, retry_unknown_cleaning=False)
+    now = isolate(supervisor)
+    supervisor.report_source(now, 'leak-1', True)
+    supervisor.report_tool_ready(now, 'leak-1')
+    actions = supervisor.report_clean_result(now, 'leak-1', 1, verdict)
+    if verdict is CleanResult.DIRTY:
+        assert actions[0].action_id.endswith('/a2')
+        later = now + STEP_TIMEOUT + 0.1
+        observe_all(supervisor, later, flowing=(False, False), stopped=(True, True))
+        assert supervisor.tick(later) == ()
+        assert supervisor.mode is SafetyMode.LEAK_RESPONSE
+        actions = supervisor.report_clean_result(later, 'leak-1', 2, CleanResult.DIRTY)
+        assert supervisor.mode is SafetyMode.HOLD
+        assert ActionKind.REQUEST_OPERATOR in [action.kind for action in actions]
+        return
+    assert supervisor.mode is SafetyMode.HOLD
+    assert ActionKind.REQUEST_OPERATOR in [action.kind for action in actions]
+
+
 def test_recovery_refused_when_cutoff_volume_unknown() -> None:
     """흐르던 작업장의 차단 시점 실제량을 모르면 잔량 계산이 불가능해 복구하지 않는다."""
     supervisor = make_supervisor()
@@ -318,11 +333,11 @@ def test_recovery_refused_when_cutoff_volume_unknown() -> None:
 
 
 def test_ibc_valve_cause_requests_valve_close_after_isolation() -> None:
-    """IBC 하부 밸브 원인은 격리 후 밸브 폐쇄를 요청하고 누출원 확인을 기다린다."""
+    """IBC 하부 밸브 원인은 격리 후 연결을 유지한 채 밸브 폐쇄를 요청한다."""
     supervisor = make_supervisor()
     observe_all(supervisor, 0.5)
     supervisor.detect_leak(1.0, 'leak-1', LeakCause.IBC_VALVE)
-    observe_all(supervisor, 1.5, flowing=(False, False), pipes=(False, False),
+    observe_all(supervisor, 1.5, flowing=(False, False), pipes=(True, True),
                 volumes=(305.0, None), stopped=(True, True))
     assert (ActionKind.CLOSE_IBC_VALVE, 'ibc') in kinds(supervisor.tick(1.5))
     supervisor.report_source(1.6, 'leak-1', False)

@@ -15,8 +15,8 @@ task_manager:
     # 로봇 이동이 들어가 기본 단계보다 길다. Isaac 실측 전 잠정값. 넘으면 HOLD
     inspect_source_timeout_sec: 180.0
     tool_ready_timeout_sec: 120.0
-    # 배관 롤백과 청소 1회의 대기 시간. 기본 단계보다 길 수 있어 따로 둔다 (s)
-    rollback_timeout_sec: 60.0
+    # 청소 1회의 대기 시간. 기본 단계보다 길 수 있어 따로 둔다 (s).
+    # 누출 대응 중 배관 자동 해체(롤백)는 폐지됐다. 배관 상태는 최신 관측으로만 확인한다.
     cleaning_timeout_sec: 180.0
     # 리셋 요청 후 초기 조건(6기 빈 IBC 원위치·작업장 비움·정지)을 확인할 기한 (s). 넘으면 HOLD
     reset_timeout_sec: 60.0

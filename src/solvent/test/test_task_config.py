@@ -36,7 +36,6 @@ def test_repository_config_builds_supervisor_and_tracker() -> None:
         'run', ('A', 'B'), ('master', 'forklift'), 'forklift', 0.0,
         config.observation_max_age_sec, config.cutoff_timeout_sec,
         config.cutoff_max_attempts, config.step_timeout_sec, config.priority_window_sec,
-        rollback_timeout_sec=config.rollback_timeout_sec,
         cleaning_timeout_sec=config.cleaning_timeout_sec)
     SpillTracker('run', 'map', config.spill_region_max_age_sec,
                  config.spill_clearance_m, config.future_tolerance_sec)

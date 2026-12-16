@@ -192,7 +192,6 @@ float32 progress            # 0~1
 CommandKey command
 uint8 OP_CONNECT=0
 uint8 OP_DISCONNECT=1
-uint8 OP_ROLLBACK=2
 uint8 OP_FILL=3
 uint8 operation
 string station_id
@@ -209,6 +208,7 @@ float32 final_volume_l      # L
 float32 volume_l
 ```
 주입 중단은 액션 취소가 아니라 `CutoffSupply` + `StationState` 관측으로 확인한다(취소 응답 ≠ 공급 정지).
+유출 대응에서 배관을 자동으로 해체하지 않는다. 값 2는 사용하지 않으며 정상 연결·해체·주입의 값은 유지한다.
 
 ### `CleanArea.action` — 마스터 청소 (`/master/clean`)
 ```

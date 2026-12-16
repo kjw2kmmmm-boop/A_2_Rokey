@@ -72,6 +72,32 @@ export function createSiteView(root, config, { mock, onOpenCamera }) {
     tankBody);
   let lastTanks = 0;
 
+  // ── 5-3 실측 패널: 8기 IBC + A·B 작업장 (/facility/* 실측 경로) ────────────
+  // A·B는 저장 칸이 아니라 작업장이다. 미확인(관측 없음·지연·NaN)은 정상값
+  // 자리에 표시하지 않고 '미확인'과 사유를 보여준다.
+  const facilityBody = el('div', 'tank-list');
+  const facilityPanel = el('section', 'panel panel-side',
+    el('div', 'panel-head',
+      el('h2', null, 'IBC 실측 · 8기'),
+      el('span', 'muted', '위치 · 실측량 · 연결 · 흐름')),
+    facilityBody);
+
+  function setFacility(snapshot) {
+    facilityBody.replaceChildren(
+      ...snapshot.tanks.map((row) => el('div', 'tank-row',
+        el('span', 'tank-id', row.id),
+        el('span', 'muted small', `위치 ${row.location}`),
+        el('span', 'tank-state', row.phaseLabel),
+        el('span', 'mono', row.volumeText),
+        row.unknown ? el('span', 'pill pill-warn', `미확인 · ${row.reason}`) : el('span'))),
+      ...snapshot.stations.map((row) => el('div', 'tank-row',
+        el('span', 'tank-id', `작업장 ${row.id}`),
+        el('span', 'muted small', `배관 ${row.pipeLabel} · ${row.tankId}`),
+        el('span', 'tank-state', `공급 ${row.flowLabel}`),
+        el('span', 'mono', row.volumeText),
+        row.unknown ? el('span', 'pill pill-warn', `미확인 · ${row.reason}`) : el('span'))));
+  }
+
   // ── 카메라 ──────────────────────────────────────────────
   const camStrip = el('div', 'cam-strip');
   for (const cam of config.cameras) {
@@ -87,7 +113,7 @@ export function createSiteView(root, config, { mock, onOpenCamera }) {
   root.append(
     el('div', 'site',
       mapCard,
-      el('div', 'site-side', el('section', 'panel panel-side', el('div', 'panel-head', el('h2', null, '로봇')), robotList), tankPanel),
+      el('div', 'site-side', el('section', 'panel panel-side', el('div', 'panel-head', el('h2', null, '로봇')), robotList), tankPanel, facilityPanel),
       camPanel));
 
   // ── 신호 끊김 표시 ──────────────────────────────────────
@@ -120,13 +146,16 @@ export function createSiteView(root, config, { mock, onOpenCamera }) {
         el('span', 'tank-id', t.id), el('span', 'muted small', robotNames[t.zone] ?? t.zone),
         el('span', 'tank-state', TANK_STATE_LABELS[t.state] ?? t.state),
         el('span', 'bar', fill),
-        el('span', `pill ${t.valve === 'OPEN' ? 'pill-warn' : 'pill-ok'}`, t.valve === 'OPEN' ? '밸브 열림' : '밸브 닫힘'));
+        el('span', 'pill pill-warn', '밸브 미확인'));
     }));
   }
 
   return {
-    setPose(id, p) {
-      const c = robotCards[id];
+    /** 5-3 실측 스냅숏(8기 IBC + A·B 작업장)을 실측 패널에 반영한다. */
+    setFacility(snapshot) {
+      setFacility(snapshot);
+    },
+    setPose(id, p) {      const c = robotCards[id];
       if (!c) return;
       c.lastPose = Date.now();
       c.pos.textContent = `x ${p.x.toFixed(2)} · y ${p.y.toFixed(2)} m · ${Math.round(radToDeg(p.yaw))}°`;

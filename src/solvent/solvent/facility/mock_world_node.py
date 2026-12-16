@@ -192,8 +192,14 @@ class MockWorldNode(Node):
 
     def _execute_facility(self, goal_handle):
         g = goal_handle.request
+        try:
+            operation = FacilityOp(g.operation)
+        except ValueError:
+            return self._finish(goal_handle, FacilityOperation.Result(
+                success=False, failure_code='INVALID_OPERATION',
+                message='지원하지 않는 시설 동작입니다.', final_volume_l=NAN))
         key = _key(g.command)
-        ok = self._apply(FacilityCommand(key, FacilityOp(g.operation), g.station_id, g.tank_id,
+        ok = self._apply(FacilityCommand(key, operation, g.station_id, g.tank_id,
                                          g.target_l), key, goal_handle)
         with self.lock:
             volume = self.world.facility.query_tank(g.tank_id).volume_l if g.tank_id else NAN
@@ -238,8 +244,8 @@ class MockWorldNode(Node):
         except ValueError:
             return
         regions = tuple(Box(r.x_min_m, r.y_min_m, r.x_max_m, r.y_max_m) for r in msg.regions)
-        if kind in (ActionKind.CUTOFF_SUPPLY, ActionKind.ROLLBACK_PIPE):
-            return  # 서비스·액션으로 따로 받는다.
+        if kind is ActionKind.CUTOFF_SUPPLY:
+            return  # 공급 차단은 서비스로 받는다.
         self._apply(SafetyRequest(SafetyAction(msg.action_id, kind, msg.target, msg.reason),
                                   msg.incident_id, regions))
 

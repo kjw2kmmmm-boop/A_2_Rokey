@@ -32,7 +32,6 @@ class TaskConfig:
     step_timeout_sec: float
     inspect_source_timeout_sec: float
     tool_ready_timeout_sec: float
-    rollback_timeout_sec: float
     cleaning_timeout_sec: float
     reset_timeout_sec: float
     forklift_result_timeout_sec: float

@@ -7,7 +7,7 @@ from math import isfinite
 ROTATION_DURATION_SEC = 10.0
 _MOTION_SEGMENTS = {
     'deploy': ((72, 132, True), (132, 168, False)),
-    'rollback': ((312, 348, False), (348, 408, True)),
+    'fold': ((312, 348, False), (348, 408, True)),
 }
 # 창고 씬(solvent_warehouse.usda)에서 스윙 배관은 작업장 Xform 아래에 있다. 스크립트는 이 경로 하나만 본다.
 SWING_FILL_ROOTS = {'A': '/World/IBC/Filling/North_4/SwingFill',
@@ -65,9 +65,9 @@ class SwingPipeMotion:
             self._write_pose(station, self._segments[station]['deploy'][0][0])
 
     @property
-    def rollback_duration_sec(self) -> float:
+    def fold_duration_sec(self) -> float:
         """상승과 90도 회전을 합친 시뮬레이션 실행 시간(초)."""
-        return max(sum(duration for _, _, duration in segments['rollback'])
+        return max(sum(duration for _, _, duration in segments['fold'])
                    for segments in self._segments.values())
 
     def request(self, station: str, kind: str, now_sec: float) -> None:

@@ -7,7 +7,7 @@ ROS 노드(task_manager_node)는 메시지를 이 코어의 입력으로 바꾸�
 서비스·액션·토픽으로 내보내기만 한다. 같은 흐름을 ROS 없이 시험할 수 있다.
 
 RESETTING: 운영자 리셋 요청 → 시설에 초기화 요청 → 요청 이후의 관측으로 초기 조건
-(6기 빈 IBC 원위치, 작업장 비어 있음·공급 정지, 로봇 정지)을 확인하면 새 run_id로
+(8기 빈 IBC 원위치, 작업장 비어 있음·공급 정지, 로봇 정지)을 확인하면 새 run_id로
 부품을 새로 만들어 INITIALIZING에서 다시 시작한다. 이전 run_id의 이력은 그대로 남는다.
 
 안전예외: 정상 흐름은 위 부품이 그대로 진행하고, 매 tick 마지막에 SafetyGuard가 점검한다.
@@ -63,11 +63,16 @@ SAFETY_TASK_ID = 'safety'
 
 
 class FacilityOp(Enum):
-    """시설 작업 종류. 값은 FacilityOperation.action의 OP_* 상수와 같다."""
+    """
+    시설 작업 종류. 값은 FacilityOperation.action의 OP_* 상수와 같다.
+
+    노드가 값 기준(FacilityOp(request.operation))으로 읽으므로 폐지된 작업의
+    값을 다른 작업에 다시 쓰지 않는다. 2는 폐지된 ROLLBACK(자동 배관 해체)
+    이며 FILL은 인터페이스 상수 값 3을 그대로 유지한다.
+    """
 
     CONNECT = 0
     DISCONNECT = 1
-    ROLLBACK = 2
     FILL = 3
 
 
@@ -161,10 +166,8 @@ def command_id(command: Command) -> str:
 
 
 def command_class(command: Command) -> CommandClass:
-    """명령의 안전 등급. 롤백은 시설 작업이지만 누출 대응의 안전 동작이다."""
+    """공급 차단·정지 요청과 정상 작업의 명령 등급을 구분한다."""
     if isinstance(command, (SafetyRequest, CutoffCommand)):
-        return CommandClass.SAFETY
-    if isinstance(command, FacilityCommand) and command.key.task_id == SAFETY_TASK_ID:
         return CommandClass.SAFETY
     if isinstance(command, CloseValveCommand):
         return CommandClass.LEAK_RESPONSE
@@ -270,6 +273,8 @@ class TaskManagerCore:
         self.slots = slots
         self.frame_id = frame_id
         self.events: list[str] = []
+        self._history_events: list[dict[str, str]] = []
+        self._history_closed_incidents: set[str] = set()
         # 운영자가 바로 봐야 하는 이상. 노드는 error 로그로 남긴다.
         self.errors: list[str] = []
         self._outbox: list[Command] = []
@@ -291,13 +296,13 @@ class TaskManagerCore:
             run_id, STATIONS, ROBOT_IDS, FORKLIFT_ID, now_sec,
             config.observation_max_age_sec, config.cutoff_timeout_sec,
             config.cutoff_max_attempts, config.step_timeout_sec, config.priority_window_sec,
-            rollback_timeout_sec=config.rollback_timeout_sec,
             cleaning_timeout_sec=config.cleaning_timeout_sec,
             stop_timeout_sec=config.stop_timeout_sec,
             startup_grace_sec=config.startup_grace_sec,
             inspect_source_timeout_sec=config.inspect_source_timeout_sec,
             tool_ready_timeout_sec=config.tool_ready_timeout_sec,
-            target_fill_l=config.target_fill_l)
+            target_fill_l=config.target_fill_l,
+            cleaning_max_attempts=2, retry_unknown_cleaning=False)
         self.tracker = SpillTracker(
             run_id, frame_id, config.spill_region_max_age_sec, config.spill_clearance_m,
             config.future_tolerance_sec, closed_event_memory_sec=config.closed_event_memory_sec)
@@ -319,7 +324,7 @@ class TaskManagerCore:
         # 감독기 플래그 하나로 보면 두 번째 사건이 첫 사건의 밸브 확인으로 닫힌다(4차 비평가 C3).
         self._valve_confirmed: set[str] = set()
         self._operator_calls = 0
-        # 이번 실행에서 작업장 실제량이 0보다 컸던 IBC. 롤백 뒤에는 작업장이 양을 보고하지 않아
+        # 이번 실행에서 작업장 실제량이 0보다 컸던 IBC. 분리 뒤에는 작업장이 양을 보고하지 않아
         # (배관 해제) 밸브 대상 선택에 쓸 수 없으므로 액체가 들어간 IBC를 기억해 둔다.
         self._tanks_with_liquid: set[str] = set()
 
@@ -360,7 +365,7 @@ class TaskManagerCore:
 
     # ---- 운영자 명령 ------------------------------------------------------------
     def start(self, now_sec: float) -> tuple[bool, str]:
-        """명시적 Start. 6기 초기 관측과 감독기 상태가 맞아야 시작한다."""
+        """명시적 Start. 8기 초기 관측과 감독기 상태가 맞아야 시작한다."""
         if self._reset is not None:
             return False, '리셋 중에는 시작할 수 없습니다.'
         if not self.supervisor.dispatch_allowed(now_sec):
@@ -368,9 +373,28 @@ class TaskManagerCore:
         if self.controller.state == RunState.INITIALIZING:
             self.controller.prepare(now_sec, True)
         if not self.controller.start(now_sec, True):
-            return False, f'시작 조건 미충족 (상태 {self.controller.state.name}, IBC 관측 확인)'
+            blocker = self._start_blocker(now_sec)
+            return False, (f'시작 조건 미충족 (상태 '
+                           f'{self.controller.state.name}, {blocker})')
         self.events.append(f'[run={self.run_id}] Start')
         return True, '작업을 시작했습니다.'
+
+    def _start_blocker(self, now_sec: float) -> str:
+        """Start 거부 사유를 관측으로 구체화해 알린다. 허용 판단 자체는 그대로다."""
+        stale = self.world.stale_tank_ids(
+            now_sec, self.config.observation_max_age_sec)
+        if stale:
+            return f'IBC 관측 없음: {", ".join(stale)}'
+        snapshot = self.world.snapshot(
+            now_sec, self.config.observation_max_age_sec)
+        offenders = [
+            f'{tank.tank_id}@{tank.location}({tank.phase.name})'
+            for tank in snapshot or ()
+            if tank.phase != TankPhase.EMPTY or tank.location != tank.tank_id
+        ]
+        if offenders:
+            return f'초기 상태 아님: {", ".join(offenders)}'
+        return 'IBC 관측 확인'
 
     def stop(self, now_sec: float, reason: str = '운영자 정지') -> tuple[bool, str]:
         """일반 정지. 감독기가 HOLD로 가고 공급 차단·로봇 정지를 요청한다."""
@@ -537,13 +561,21 @@ class TaskManagerCore:
                                'close_incident → reset')
             return False, (f'복구 불가: {reason}. 정지(HOLD)했습니다. 현장에서 IBC를 정리한 뒤 '
                            '사건 종료(close_incident) → 리셋을 쓰세요.')
+        if self.supervisor.mode == SafetyMode.RECOVERING:
+            blocker = self._recovery_connection_blocker(now_sec)
+            if blocker:
+                return False, f'복구 불가: {blocker}'
+        incident_id = self.supervisor.incident_id
         plans = approve_recovery_with_tracker(self.tracker, self.supervisor, now_sec, True)
         if plans is None:
             blocker = self.supervisor.recovery_blocker(now_sec) or '추적기 청결 미확인'
             return False, f'복구 불가: {blocker}'
         for plan in plans:
-            self._resume_fill(plan)
+            self._resume_fill(plan, now_sec)
         self._rewind_unplugged_fills({plan.station_id for plan in plans})
+        if incident_id:
+            self._record_history('leak_stage', incident_id=incident_id, stage='recovery_approved')
+            self._record_history('leak_finished', incident_id=incident_id, result='success')
         self.events.append(f'[run={self.run_id}] 복구 승인 '
                            + ', '.join(f'{p.station_id}:{p.remaining_l:.0f}L' for p in plans))
         return True, '복구를 승인했습니다.'
@@ -607,7 +639,21 @@ class TaskManagerCore:
             self._build(f'{self._base_run_id}-r{self._reset_count}', now_sec)
             self.events.append(f'[run={previous}] 리셋 완료 → 새 실행 {self.run_id}')
         elif now_sec >= reset.deadline_sec:
-            self._fail_reset(now_sec, f'{self.config.reset_timeout_sec:.0f}초 안에 초기 조건 미확인')
+            self._fail_reset(
+                now_sec, f'{self.config.reset_timeout_sec:.0f}초 안에 초기 조건 미확인'
+                + self._reset_blocker(reset))
+
+    @staticmethod
+    def _reset_blocker(reset: _ResetJob) -> str:
+        """리셋 기한 초과 때 아직 확인 안 된 IBC와 작업장을 알림 문구에 덧붙인다."""
+        tanks = sorted(set(TANK_ORDER) - reset.tanks_ready)
+        stations = sorted(STATION_SET - reset.stations_ready)
+        parts = []
+        if tanks:
+            parts.append('IBC: ' + ', '.join(tanks))
+        if stations:
+            parts.append('작업장: ' + ', '.join(stations))
+        return f' ({", ".join(parts)})' if parts else ''
 
     def _fail_reset(self, now_sec: float, reason: str) -> None:
         self._reset = None
@@ -622,6 +668,8 @@ class TaskManagerCore:
         if not result.accepted or result.incident_id is None:
             return False, result.reason
         if result.is_new:
+            self._record_history('leak_detected', incident_id=result.incident_id,
+                                 zone=detection.zone or 'unknown')
             # CV는 원인을 모르므로 설정의 기본 원인으로 시작하고, 누출원 보고로 판단한다.
             self.events.append(f'[incident={result.incident_id}] 유출 감지 {detection.camera_id}')
             self._queue_actions(self.supervisor.detect_leak(
@@ -684,6 +732,8 @@ class TaskManagerCore:
             if actions is None:
                 return False, self._clean_refusal(attempt, frame_id, stamp_sec, now_sec)
             self.events.append(f'[incident={incident_id}] 청소 {attempt}회차 {verdict.name}')
+            self._record_history('leak_stage', incident_id=incident_id,
+                                 stage=f'clean_{attempt}_{verdict.name.lower()}')
         self._queue_actions(actions, now_sec)
         return True, f'반영됨: {self.supervisor.mode.name}'
 
@@ -941,7 +991,23 @@ class TaskManagerCore:
         carried = self._carried_tanks()
         if carried:
             return f'운반 중이던 IBC {", ".join(carried)}가 경로 중간에 내려짐(사건 종료 후 리셋)'
-        return self.supervisor.recovery_blocker(now_sec) or ''
+        return (self.supervisor.recovery_blocker(now_sec)
+                or self._recovery_connection_blocker(now_sec))
+
+    def _recovery_connection_blocker(self, now_sec: float) -> str:
+        """복구할 주입 작업과 최신 배관 관측의 대상이 일치하는지 확인한다."""
+        for job in self.jobs.values():
+            if not isinstance(job, _FillJob) or job.done:
+                continue
+            work = job.assignment.work
+            snapshot = self.stations.get(work.station)
+            if (snapshot is None or snapshot.pipe_connected is None
+                    or not 0 <= now_sec - snapshot.stamp_sec
+                    <= self.config.observation_max_age_sec):
+                return f'[station={work.station}] 최신 배관 상태 미확인'
+            if snapshot.pipe_connected and snapshot.tank_id != work.tank_id:
+                return f'[station={work.station}] 연결 대상과 작업 IBC 불일치'
+        return ''
 
     def status(self, now_sec: float) -> CoreStatus:
         """현재 상태 요약."""
@@ -964,6 +1030,22 @@ class TaskManagerCore:
                 assignment.key, assignment.work, now_sec, slots=self.slots))
         self.jobs[assignment.key] = job
         self.controller.receive(assignment.key, CommandPhase.ACCEPTED, now_sec)
+        self._record_task_history('task_started', assignment)
+
+    def _record_history(self, kind: str, **fields: str) -> None:
+        self._history_events.append({'kind': kind, 'run_id': self.run_id, **fields})
+
+    def take_history_events(self) -> list[dict[str, str]]:
+        """노드가 저장 계층으로 전달할 이력 이벤트를 꺼낸다."""
+        events, self._history_events = self._history_events, []
+        return events
+
+    def _record_task_history(self, kind: str, assignment: Assignment, **fields: str) -> None:
+        work = assignment.work
+        self._record_history(
+            kind, task_id=assignment.key.command_id, zone=work.station,
+            task_type='waste_fill' if work.kind is WorkKind.FILL else 'tank_transport',
+            tank_id=work.tank_id, **fields)
 
     def _advance(self, job: Union[_ForkliftJob, _FillJob], now_sec: float) -> None:
         if isinstance(job, _FillJob):
@@ -1006,37 +1088,47 @@ class TaskManagerCore:
             if job.faulted:
                 self.controller.receive(key, CommandPhase.FAILED, now_sec)
                 self.events.append(f'[task={key.command_id}] 작업 실패')
+                self._record_task_history('task_finished', job.assignment,
+                                          result='failed', failure_code='TASK_FAILED')
                 del self.jobs[key]
             elif job.done and self.controller.receive(key, CommandPhase.SUCCEEDED, now_sec):
                 work = job.assignment.work
                 self.events.append(
                     f'[task={key.command_id}][tank={work.tank_id}] {work.kind.name} 완료')
+                self._record_task_history('task_finished', job.assignment, result='success')
                 del self.jobs[key]
 
-    def _resume_fill(self, plan: ResumePlan) -> None:
+    def _resume_fill(self, plan: ResumePlan, now_sec: float) -> None:
         for job in self.jobs.values():
             if isinstance(job, _FillJob) and job.assignment.work.station == plan.station_id:
                 job.attempt += 1
                 job.sent_key = None
                 job.faulted = False
-                # 롤백으로 배관이 이미 풀렸다. 잔량이 있으면 재연결부터, 없으면 끝이다.
+                snapshot = self.stations.get(plan.station_id)
+                connected = (
+                    snapshot is not None and snapshot.pipe_connected is True
+                    and snapshot.tank_id == job.assignment.work.tank_id
+                    and 0 <= now_sec - snapshot.stamp_sec
+                    <= self.config.observation_max_age_sec)
+                if connected:
+                    # 배관을 자동 해체하지 않으므로 연결된 주입은 잔량 재주입으로
+                    # 이어간다. 잔량이 없으면(이미 찬 경우) 해제 단계로 넘어간다.
+                    fill_index = job.operations.index(FacilityOp.FILL)
+                    job.index = (fill_index if plan.remaining_l > 0
+                                 else job.operations.index(FacilityOp.DISCONNECT))
+                    continue
+                # 실제 관측상 이미 분리된 경우의 방어: 잔량이 있으면 연결부터,
+                # 없으면 끝이다.
                 job.index = 0 if plan.remaining_l > 0 else len(job.operations)
 
     def _rewind_unplugged_fills(self, planned: set[str]) -> None:
-        """
-        복구 계획에 없는 작업장의 미완료 주입을 실제 배관 상태에 맞춘다.
-
-        5차 비평가 C1: 감지 순간 연결 중이던 작업장은 감지 시점 '미연결'이라 복구 계획에서
-        빠지는데, 대응 중 연결이 성공해 단계가 주입으로 넘어간 뒤 롤백으로 배관이 다시 풀린다.
-        그대로 두면 승인 직후 풀린 배관으로 주입을 보내 실패·정지한다. 배관이 연결로 관측되지
-        않으면 주입 전이면 연결부터 새 시도로, 주입이 끝난 뒤면(롤백이 이미 해제) 끝난 것으로 본다.
-        """
+        """복구 계획이 없는 작업은 실제 분리 관측에 맞춰 단계를 조정한다."""
         for job in self.jobs.values():
             if not isinstance(job, _FillJob) or job.done or job.index == 0:
                 continue
             station = job.assignment.work.station
             snapshot = self.stations.get(station)
-            if station in planned or (snapshot is not None and snapshot.pipe_connected is True):
+            if station in planned or snapshot is None or snapshot.pipe_connected is not False:
                 continue
             filled = job.index > job.operations.index(FacilityOp.FILL)
             job.index = len(job.operations) if filled else 0
@@ -1044,22 +1136,22 @@ class TaskManagerCore:
             job.sent_key = None
             job.faulted = False
             self.events.append(f'[task={job.assignment.key.command_id}][station={station}] '
-                               + ('주입 완료, 롤백으로 해제됨' if filled
+                               + ('주입 완료 상태, 실제 분리 관측' if filled
                                   else '배관 풀림, 연결부터 다시'))
 
     def _queue_actions(self, actions: tuple[SafetyAction, ...], now_sec: float) -> None:
         incident = self.supervisor.incident_id or ''
+        if (incident and incident not in self._history_closed_incidents
+                and self.supervisor.mode in (SafetyMode.HOLD, SafetyMode.ESTOP)):
+            self._history_closed_incidents.add(incident)
+            self._record_history('leak_finished', incident_id=incident, result='failed',
+                                 failure_code=self.supervisor.mode.name)
         no_target = ''
         for action in actions:
             if action.kind == ActionKind.CUTOFF_SUPPLY:
                 self._outbox.append(CutoffCommand(
                     CommandKey(self.run_id, SAFETY_TASK_ID, action.action_id),
                     action.target, action.reason))
-            elif action.kind == ActionKind.ROLLBACK_PIPE:
-                station = self.stations.get(action.target)
-                self._outbox.append(FacilityCommand(
-                    CommandKey(self.run_id, SAFETY_TASK_ID, action.action_id),
-                    FacilityOp.ROLLBACK, action.target, station.tank_id if station else ''))
             elif action.kind == ActionKind.CLOSE_IBC_VALVE and incident:
                 tank_id, why = self._valve_target(incident, now_sec)
                 if tank_id is None:

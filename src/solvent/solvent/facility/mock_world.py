@@ -248,8 +248,10 @@ class MockWorld:
         if isinstance(command, FacilityCommand):
             if command.operation == FacilityOp.CONNECT:
                 ok = self.facility.connect_pipe(command.station_id, command.tank_id).success
-            else:
+            elif command.operation == FacilityOp.DISCONNECT:
                 ok = self.facility.disconnect_pipe(command.station_id).success
+            else:
+                ok = False
             return Result('facility', command.key, ok)
         if isinstance(command, CloseValveCommand):
             return Result('close_valve', success=True, incident_id=command.incident_id)

@@ -131,7 +131,8 @@ def _actions(context) -> list:
             'use_sim_time': 'true', 'autostart': 'true', 'slam': 'False'}),
         _include('solvent', 'leak_response.launch.py', {
             'robot': 'real', 'clean': value('clean'), 'facility': value('facility'),
-            'leak_cause': value('leak_cause'), 'slow_sim': str(slow)}),
+            'leak_cause': value('leak_cause'), 'slow_sim': str(slow),
+            'db_path': value('db_path')}),
         _include('rosbridge_server', 'rosbridge_websocket_launch.xml', {}),
         Node(package='web_video_server', executable='web_video_server', output='screen'),
         ExecuteProcess(cmd=['python3', '-u', str(repo / FRONTEND_SERVER)], output='screen'),
@@ -154,6 +155,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('repo_dir', default_value=str(SOURCE_REPO), description='저장소 폴더'),
         DeclareLaunchArgument('rviz', default_value='true', description='true | false'),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
+        DeclareLaunchArgument('db_path', default_value='', description='선택적 이력 SQLite 경로'),
         DeclareLaunchArgument('clean', default_value='physical', choices=['sweep', 'physical'],
                               description='청소 방식'),
         DeclareLaunchArgument('leak_cause', default_value='UNKNOWN',

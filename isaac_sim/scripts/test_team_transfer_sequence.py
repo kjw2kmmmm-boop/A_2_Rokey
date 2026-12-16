@@ -189,3 +189,68 @@ def test_failed_step_halts_further_commands():
             drive.execute(command('lift', 'N_1', 'N_1'), lambda *_: None)
 
     run(scenario())
+
+
+# ---- 병행 허용·관측 원천 (5-2 리뷰) ----------------------------------------
+def _sequence_at(source, target=None):
+    """출발~인양(도착지 확정)까지 진행한 TransferSequence를 만든다."""
+    from isaac_sim.scripts.forklift_transfer_plan import TransferSequence
+    steps = transfer(source, target or '?')
+    sequence = TransferSequence()
+    for step in steps[:4]:
+        sequence.check(*step, 'N_1')
+        sequence.advance()
+    if target:
+        sequence.check(*steps[4], 'N_1')
+    return sequence
+
+
+def test_active_station_holds_without_explicit_separation_observation():
+    """다른 작업장 활성 시 명시적 분리 관측 없으면 HOLD, 모의 판정으로만 허용."""
+    from isaac_sim.scripts.team_n1_transfer import work_area_reason
+
+    class RealLikeScene:
+        def folded(self, site):
+            return site != 'B'      # B 활성
+
+        def area_separated(self, source, destination):
+            return None             # 실제 씬: 명시적 분리 관측 없음(기본)
+
+    reason = work_area_reason(RealLikeScene(), SLOTS,
+                              _sequence_at('N_1', 'A'), lambda: True)
+    assert '명시적인 최신 경로 분리 관측이 없어 HOLD' in reason
+
+    class MockScene(RealLikeScene):
+        def area_separated(self, source, destination):
+            from isaac_sim.scripts.forklift_transfer_plan import lane_separated
+            return lane_separated(SLOTS, source, destination, ['B'])[0]
+
+    assert work_area_reason(MockScene(), SLOTS,
+                            _sequence_at('N_1', 'A'), lambda: True) == ''
+
+
+def test_lane_separation_uses_segment_minimum_distance():
+    """코너는 멀어도 확정된 통로 구간 중간이 반경 안이면 분리로 보지 않는다."""
+    from isaac_sim.scripts.forklift_transfer_plan import lane_separated
+
+    near_aisle = dict(SLOTS)
+    near_aisle['X'] = SimpleNamespace(x_m=4.8, y_m=4.3)   # 통로(y=3.5)에서 0.8 m
+    allowed, reason = lane_separated(near_aisle, 'N_1', 'S_3', ['X'])
+    assert not allowed and '최소 거리' in reason
+    assert lane_separated(SLOTS, 'N_1', 'S_3', ['B'])[0]      # 실제 B는 분리
+
+
+def test_unmeasured_values_are_none_and_serialize_without_nan():
+    """측정 없는 값은 원천 None(송신 allow_nan=False 안전), ROS에서 NaN 변환 대상."""
+    import json
+
+    from isaac_sim.scripts.team_n1_transfer import _TeamScene
+
+    scene = _TeamScene(None, SLOTS)
+    assert scene.supply_observation('A').volume_l is None
+    assert scene.area_separated('N_1', 'A') is None
+    row = {'tank_id': 'N_1', 'location': 'N_1', 'phase': 1,
+           'volume_l': None, 'mass_kg': None}
+    assert json.dumps({'kind': 'state', 'tanks': [row]}, allow_nan=False)
+    with pytest.raises(ValueError):
+        json.dumps({'volume_l': float('nan')}, allow_nan=False)

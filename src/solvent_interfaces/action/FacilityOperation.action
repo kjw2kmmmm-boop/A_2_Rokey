@@ -2,7 +2,6 @@
 CommandKey command
 uint8 OP_CONNECT=0
 uint8 OP_DISCONNECT=1
-uint8 OP_ROLLBACK=2
 uint8 OP_FILL=3
 uint8 operation
 string station_id

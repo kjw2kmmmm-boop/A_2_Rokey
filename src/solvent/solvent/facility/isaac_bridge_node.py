@@ -38,6 +38,7 @@ class IsaacBridgeNode(Node):
             raise ValueError('Isaac 연결 기한은 양의 유한값이어야 합니다.')
         self._last_observation = None
         self._pending = {}
+        self._feedback_stamps: dict[str, float] = {}
         self._command = self.create_publisher(String, COMMAND_TOPIC, TRAFFIC_QOS_DEPTH)
         self._station = self.create_publisher(StationState, names.STATION_STATE_TOPIC, 10)
         self._tank = self.create_publisher(TankState, names.TANK_STATE_TOPIC, 20)
@@ -86,6 +87,13 @@ class IsaacBridgeNode(Node):
 
     async def _facility(self, goal):
         request = goal.request
+        if request.operation not in (
+                FacilityOperation.Goal.OP_CONNECT, FacilityOperation.Goal.OP_DISCONNECT,
+                FacilityOperation.Goal.OP_FILL):
+            return self._finish(goal, FacilityOperation.Result(final_volume_l=float('nan')), {
+                'success': False, 'failure_code': 'INVALID_OPERATION',
+                'message': '지원하지 않는 시설 동작입니다.',
+            })
         target_l = request.target_l if isfinite(request.target_l) else None
         data = await self._request('facility', goal, {
             'command': _key(request.command), 'operation': request.operation,
@@ -136,6 +144,7 @@ class IsaacBridgeNode(Node):
             if cancelled or monotonic() >= deadline or not self._online():
                 self._send('cancel', request_id=request_id)
                 del self._pending[request_id]
+                self._feedback_stamps.pop(request_id, None)
                 future.set_result({'success': False,
                                    'failure_code': 'CANCELLED' if cancelled else 'ISAAC_TIMEOUT'})
 
@@ -151,6 +160,8 @@ class IsaacBridgeNode(Node):
             packet = json.loads(message.data)
             if packet['kind'] == 'result':
                 self._receive_result(packet)
+            elif packet['kind'] == 'facility_feedback':
+                self._receive_facility_feedback(packet)
             elif packet['kind'] == 'state':
                 self._publish_observed(packet)
                 self._last_observation = monotonic()
@@ -164,9 +175,38 @@ class IsaacBridgeNode(Node):
         for key in ('failure_code', 'message'):
             if not isinstance(packet.get(key, ''), str):
                 raise ValueError(f'결과의 {key} 필드는 문자열이어야 합니다.')
-        pending = self._pending.pop(packet['request_id'], None)
+        request_id = packet['request_id']
+        pending = self._pending.pop(request_id, None)
+        self._feedback_stamps.pop(request_id, None)
         if pending is not None:
             pending[0].set_result(packet)
+
+    def _receive_facility_feedback(self, packet: dict) -> None:
+        """활성 주입 목표와 일치하는 최신 관측만 Feedback으로 보낸다."""
+        request_id = packet['request_id']
+        pending = self._pending.get(request_id)
+        if pending is None:
+            return
+        _, goal, deadline = pending
+        if (goal is None or goal.is_cancel_requested or monotonic() >= deadline
+                or not self._online()):
+            return
+        request = goal.request
+        if (not isinstance(request, FacilityOperation.Goal)
+                or request.operation != FacilityOperation.Goal.OP_FILL
+                or packet['command'] != _key(request.command)
+                or packet['station_id'] != request.station_id
+                or packet['tank_id'] != request.tank_id):
+            return
+        stamp = _optional_float(packet['stamp_sec'])
+        published = _optional_float(packet['published_sec'])
+        volume_l = _optional_float(packet['volume_l'])
+        if (not 0 <= published - stamp <= self._max_age or not stamp >= 0
+                or not stamp > self._feedback_stamps.get(request_id, float('-inf'))
+                or not volume_l >= 0):
+            return
+        goal.publish_feedback(FacilityOperation.Feedback(volume_l=volume_l))
+        self._feedback_stamps[request_id] = stamp
 
     def _publish_observed(self, packet: dict) -> None:
         from rclpy.time import Time

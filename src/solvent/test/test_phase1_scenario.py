@@ -83,7 +83,6 @@ class Phase1Harness:
             RUN, STATIONS, (MASTER, FORKLIFT), FORKLIFT, 0.0,
             config.observation_max_age_sec, config.cutoff_timeout_sec,
             config.cutoff_max_attempts, config.step_timeout_sec, config.priority_window_sec,
-            rollback_timeout_sec=config.rollback_timeout_sec,
             cleaning_timeout_sec=config.cleaning_timeout_sec)
         self.tracker = SpillTracker(
             RUN, FRAME, config.spill_region_max_age_sec, config.spill_clearance_m,
@@ -142,8 +141,6 @@ class Phase1Harness:
                 self.pending_cutoffs.add(action.target)
             elif action.kind in (ActionKind.SAFE_STOP_ROBOT, ActionKind.EMERGENCY_STOP_ROBOT):
                 self.robot_stopped[action.target] = True
-            elif action.kind == ActionKind.ROLLBACK_PIPE:
-                assert self.facility.disconnect_pipe(action.target).success
             elif action.kind == ActionKind.START_CLEANING:
                 self.cleaning_requests.append(action)
             elif action.kind == ActionKind.REQUEST_OPERATOR:
@@ -232,7 +229,7 @@ class Phase1Harness:
 
     # ---- 유출 인터럽트 --------------------------------------------------------
     def handle_leak(self, station_id: str, tank_id: str) -> None:
-        """CP-01 감지 → 차단·롤백 → CP-02 청소(REMAIN 후 CLEAN) → 복구·잔량 재주입."""
+        """감지 → 차단·정지 → 연결 유지 중 청소 → 복구·잔량 재주입."""
         result = self.tracker.report_detection(
             Detection('cctv-ne-floor-1', 'cctv_ne', 'floor', FRAME, self.now, (SPILL,)),
             self.now)
@@ -249,7 +246,7 @@ class Phase1Harness:
         assert self.supervisor.leak_phase == LeakPhase.INSPECT_SOURCE
         assert all(self.robot_stopped.values())
         stopped = self.facility.query_tank(tank_id)
-        assert 0.0 < stopped.volume_l < TARGET_L and stopped.connected_station_id is None
+        assert 0.0 < stopped.volume_l < TARGET_L and stopped.connected_station_id == station_id
         assert not self.facility.query_station(station_id).valve_state == VALVE_OPEN
 
         self.execute(self.supervisor.report_source(self.now, incident, True))
@@ -282,7 +279,6 @@ class Phase1Harness:
         self.record(f'{RUN}/{incident}/recovered', '누출', f'remaining={plans[0].remaining_l}')
 
         self.robot_stopped = {MASTER: False, FORKLIFT: False}
-        assert self.facility.connect_pipe(station_id, tank_id).success
         assert self.facility.begin_fill(station_id, tank_id, TARGET_L).success
         assert self.facility.query_tank(tank_id).volume_l == stopped.volume_l
 

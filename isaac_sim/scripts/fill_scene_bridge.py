@@ -70,8 +70,6 @@ class FillSceneBridge:
         self._read_valve_open = read_valve_open
         if automate_pipe_motion:
             self._pipe_motion = SwingPipeMotion(stage, extra_drop_m=coupler_extra_drop_m)
-            if supervisor.rollback_timeout_sec <= self._pipe_motion.rollback_duration_sec:
-                raise ValueError('롤백 대기 기한은 상승·회전 시간의 합보다 길어야 합니다.')
         self._supplies = {key: StationSupply(key) for key in ('A', 'B')}
         self._tank_paths: dict[str, str] = {}
         self._last_step_sec = world.current_time
@@ -140,7 +138,7 @@ class FillSceneBridge:
         if self.supply_observation(station_id).state is not SupplyState.STOPPED:
             raise ValueError('공급 정지 확인 후에만 배관을 접을 수 있습니다.')
         self._couplers.disconnect(station_id)
-        self._pipe_motion.request(station_id, 'rollback', self._world.current_time)
+        self._pipe_motion.request(station_id, 'fold', self._world.current_time)
 
     def _valve_is_open(self, station_id: str) -> bool:
         return self._read_valve_open is not None and self._read_valve_open(station_id) is True
@@ -151,17 +149,6 @@ class FillSceneBridge:
             if (action.kind is ActionKind.CUTOFF_SUPPLY
                     and action.target in self._supplies):
                 self._supplies[action.target].request_cutoff()
-
-    def apply_facility_actions(self, actions: Iterable[SafetyAction]) -> None:
-        """Task가 보낸 공급 차단과 배관 롤백을 씬에서 실행한다."""
-        actions = tuple(actions)
-        self.apply_cutoffs(actions)
-        for action in actions:
-            if action.kind is ActionKind.ROLLBACK_PIPE and self._pipe_motion is not None:
-                if not all(supply.observe().state is SupplyState.STOPPED
-                           for supply in self._supplies.values()):
-                    raise ValueError('A/B 공급 정지 확인 후에만 배관을 접을 수 있습니다.')
-                self.fold_pipe(action.target)
 
     def _step(self, dt_sec: float) -> None:
         now_sec = self._world.current_time

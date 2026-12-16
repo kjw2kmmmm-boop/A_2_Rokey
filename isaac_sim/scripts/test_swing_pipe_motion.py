@@ -14,12 +14,12 @@ def _assert_motion_timing(motion: SwingPipeMotion) -> None:
     assert not motion.is_at('A', 'deployed')
     motion.step(12.5)
     assert motion.is_at('A', 'deployed') and motion.is_at('B', 'folded')
-    motion.request('A', 'rollback', 13.0)
+    motion.request('A', 'fold', 13.0)
     motion.step(23.0)
     assert not motion.is_at('A', 'folded')
     motion.step(24.5)
     assert motion.is_at('A', 'folded')
-    assert motion.rollback_duration_sec == 11.5
+    assert motion.fold_duration_sec == 11.5
 
 
 def test_pipe_rotation_time_without_usd(monkeypatch) -> None:
@@ -77,10 +77,10 @@ def test_extra_drop_only_changes_vertical_phase(monkeypatch) -> None:
     assert frames == {'A': 132, 'B': 132}
     motion.step(10. + descent_sec + .001)
     assert all(motion.is_at(station, 'deployed') for station in ('A', 'B'))
-    motion.request('A', 'rollback', 20.)
+    motion.request('A', 'fold', 20.)
     motion.step(20. + descent_sec)
     assert frames['A'] == pytest.approx(348.)
-    assert motion.rollback_duration_sec == pytest.approx(10. + descent_sec)
+    assert motion.fold_duration_sec == pytest.approx(10. + descent_sec)
 
 
 def test_authored_ab_seat_matches_upper_ibc_neck() -> None:

@@ -52,6 +52,7 @@ setup(
             'mock_master = solvent.facility.mock_master_node:main',
             'mock_world = solvent.facility.mock_world_node:main',
             'history_query = solvent.history.history_query_node:main',
+            'history_write = solvent.history.history_write_node:main',
         ],
     },
 )

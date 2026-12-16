@@ -6,7 +6,6 @@ uint8 KIND_SAFE_STOP_ROBOT=1       # 현재 단위 동작을 안전하게 끝내
 uint8 KIND_EMERGENCY_STOP_ROBOT=2  # 즉시 정지
 uint8 KIND_CUTOFF_SUPPLY=3         # 작업장 공급 차단 (CutoffSupply 서비스로도 호출)
 uint8 KIND_LOWER_FORKS=4
-uint8 KIND_ROLLBACK_PIPE=5         # 배관 롤백 (FacilityOperation 액션으로도 호출)
 uint8 KIND_CLOSE_IBC_VALVE=6
 uint8 KIND_START_CLEANING=7        # 마스터 로봇 청소 시작. 결과는 /task_manager/leak_report 로 보고
 uint8 KIND_REQUEST_OPERATOR=8      # 운영자 확인 요청

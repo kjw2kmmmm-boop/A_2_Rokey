@@ -1,4 +1,4 @@
-# 저장 칸(N_1~S_3)과 작업장(A, B)의 배치 기준 좌표.
+# 저장 칸(N_1~S_4)과 작업장(A, B)의 배치 기준 좌표.
 #
 # 출처: isaac_sim/scenes/solvent_warehouse.usda (metersPerUnit = 1, upAxis = Z)
 #   x_m, y_m  = /World/IBC 아래 각 Xform의 xformOp:translate (m)
@@ -29,6 +29,11 @@ slots:
   x_m: 6.5
   y_m: 6.0
   yaw_deg: 0.0
+- name: N_4
+  usd_prim_path: /World/IBC/Storage/North_4
+  x_m: 8.2
+  y_m: 6.0
+  yaw_deg: 0.0
 - name: S_1
   usd_prim_path: /World/IBC/Storage/South_1
   x_m: 3.1
@@ -42,6 +47,11 @@ slots:
 - name: S_3
   usd_prim_path: /World/IBC/Storage/South_3
   x_m: 6.5
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: S_4
+  usd_prim_path: /World/IBC/Storage/South_4
+  x_m: 8.2
   y_m: 1.0
   yaw_deg: 180.0
 - name: A

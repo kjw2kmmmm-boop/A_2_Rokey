@@ -60,6 +60,7 @@ def test_isaac_endpoint_routes_observations_and_commands_through_ros() -> None:
     commands = []
     folded = set()
     supply = dict.fromkeys(('A', 'B'), SupplyState.FLOWING)
+    volumes = dict.fromkeys(('A', 'B'), 42.0)
 
     def fold(station: str) -> None:
         folded.add(station)
@@ -72,10 +73,11 @@ def test_isaac_endpoint_routes_observations_and_commands_through_ros() -> None:
         done(True, '도착')
 
     scene = SimpleNamespace(
-        supply_observation=lambda station: SupplyObservation(station, supply[station], 42),
+        supply_observation=lambda station: SupplyObservation(station, supply[station], volumes[station]),
         connected_tank_path=lambda station: None if station in folded else '/World/Tank1',
         request_cutoff=cutoff, fold_pipe=fold, pipe_at=lambda station, pose: station in folded,
         stop_station=cutoff,
+        begin_fill=lambda station, target_l: supply.update({station: SupplyState.FLOWING}),
     )
     lift = SimpleNamespace(execute=drive, stop=lambda: None,
                            observe=lambda: {'motion': 1, 'forks': 1, 'load_tank_id': ''})
@@ -91,7 +93,8 @@ def test_isaac_endpoint_routes_observations_and_commands_through_ros() -> None:
             task.get_clock().set_ros_time_override(Time(seconds=world.current_time))
             for station in supply:
                 port.observe_station(port.run_id, world.current_time, StationObservation(
-                    station, supply[station] is SupplyState.FLOWING, station not in folded, 42.0))
+                    station, supply[station] is SupplyState.FLOWING,
+                    station not in folded, volumes[station]))
             endpoint.step()
             executor.spin_once(timeout_sec=0.015)
 
@@ -110,8 +113,52 @@ def test_isaac_endpoint_routes_observations_and_commands_through_ros() -> None:
 
         facility = ActionClient(client, FacilityOperation, '/facility/operation')
         spin_until(facility.server_is_ready)
+        feedback = []
+        fill = FacilityOperation.Goal(
+            station_id='A', tank_id='N_1', target_l=50.0,
+            operation=FacilityOperation.Goal.OP_FILL)
+        fill.command.run_id = task.run_id
+        fill.command.task_id = 'N_1'
+        fill.command.command_id = 'fill-1'
+        fill_goal = facility.send_goal_async(
+            fill, feedback_callback=lambda message: feedback.append(message.feedback.volume_l))
+        spin_until(fill_goal.done)
+        fill_result = fill_goal.result().get_result_async()
+        spin_until(lambda: bool(feedback))
+        assert feedback and all(volume == 42.0 for volume in feedback)
+        request_id = endpoint._active['A']['request_id']
+        current_stamp = bridge._feedback_stamps[request_id]
+        packet = {
+            'request_id': request_id, 'command': endpoint._active['A']['command'],
+            'station_id': 'A', 'tank_id': 'N_1', 'stamp_sec': current_stamp,
+            'published_sec': current_stamp, 'volume_l': 777.0,
+        }
+        bridge._receive_facility_feedback(packet)
+        bridge._receive_facility_feedback({
+            **packet, 'tank_id': 'N_2', 'stamp_sec': current_stamp + 0.01,
+            'published_sec': current_stamp + 0.01,
+        })
+        volumes['A'] = 50.0
+        spin_until(lambda: 50.0 in feedback)
+        assert 777.0 not in feedback
+        assert not fill_result.done()
+        supply['A'] = SupplyState.STOPPED
+        spin_until(fill_result.done)
+        assert fill_result.result().result.success
+        assert fill_result.result().result.final_volume_l == 50.0
+
         facility_goal = FacilityOperation.Goal(station_id='A', operation=2)
         facility_goal.command.run_id = task.run_id
+        goal_future = facility.send_goal_async(facility_goal)
+        spin_until(goal_future.done)
+        result = goal_future.result().get_result_async()
+        spin_until(result.done)
+        assert not result.result().result.success
+        assert result.result().result.failure_code == 'INVALID_OPERATION'
+        assert not folded
+        assert task.core.stations['A'].pipe_connected is True
+
+        facility_goal.operation = FacilityOperation.Goal.OP_DISCONNECT
         goal_future = facility.send_goal_async(facility_goal)
         spin_until(goal_future.done)
         result = goal_future.result().get_result_async()

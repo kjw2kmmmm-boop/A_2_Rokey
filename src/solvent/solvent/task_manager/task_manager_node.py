@@ -81,6 +81,7 @@ task_manager_node: 1차 통합 중앙 지휘 노드.
 """
 
 from datetime import datetime, timezone
+import json
 import math
 from pathlib import Path
 from typing import Callable, Optional
@@ -224,6 +225,7 @@ class TaskManagerNode(Node):
         """토픽·서비스·액션 클라이언트를 만든다."""
         self.status_pub = self.create_publisher(SafetyStatus, names.SAFETY_STATUS_TOPIC, 10)
         self.action_pub = self.create_publisher(SafetyActionMsg, names.SAFETY_ACTION_TOPIC, 10)
+        self.history_pub = self.create_publisher(String, names.HISTORY_EVENT_TOPIC, 50)
         for msg_type, topic, handler, depth in (
                 (StationState, names.STATION_STATE_TOPIC, self._on_station, 10),
                 (TankState, names.TANK_STATE_TOPIC, self._on_tank, 20),
@@ -510,6 +512,9 @@ class TaskManagerNode(Node):
             if not self._send(command) and command not in self._retry:
                 self._retry.append(command)
         self._publish_status(now)
+        for event in self.core.take_history_events():
+            event['event_utc'] = datetime.now(timezone.utc).isoformat()
+            self.history_pub.publish(String(data=json.dumps(event)))
         for event in self.core.events[self._logged_events:]:
             self.get_logger().info(event)
         self._logged_events = len(self.core.events)
@@ -587,9 +592,14 @@ class TaskManagerNode(Node):
                 command=key_msg(command.key), operation=command.operation.value,
                 station_id=command.station_id, tank_id=command.tank_id,
                 target_l=command.target_l)
+            identifier = command_id(command)
             return self._send_goal(self.facility_client, names.FACILITY_OPERATION_ACTION, goal,
                                    lambda ok: core.on_facility_result(
-                                       command.key, ok, self._now()), command_id(command))
+                                       command.key, ok, self._now()), identifier,
+                                   feedback_callback=self._guarded(
+                                       '시설 주입량',
+                                       lambda message: self._on_fill_feedback(
+                                           identifier, command, message.feedback.volume_l)))
         if isinstance(command, CloseValveCommand):
             goal = CloseValve.Goal(valve_id=command.valve_id, navigate=True)
             return self._send_goal(self.valve_client, names.CLOSE_VALVE_ACTION, goal,
@@ -638,8 +648,18 @@ class TaskManagerNode(Node):
                                throttle_duration_sec=5.0)
         return False
 
+    def _on_fill_feedback(self, identifier: str, command: FacilityCommand,
+                          volume_l: float) -> None:
+        """진행 중 시설 액션의 수량을 기록한다. 완료 처리는 Result가 맡는다."""
+        if identifier in self._goal_handles and math.isfinite(volume_l) and volume_l >= 0:
+            self.get_logger().debug(
+                f'run={command.key.run_id} task={command.key.task_id} '
+                f'cmd={command.key.command_id} target={command.tank_id}@{command.station_id} '
+                f'stage=fill result=progress volume_l={volume_l:.2f}',
+                throttle_duration_sec=1.0)
+
     def _send_goal(self, client: ActionClient, name: str, goal, on_result,
-                   identifier: str) -> bool:
+                   identifier: str, feedback_callback: Callable | None = None) -> bool:
         if not client.server_is_ready():
             return self._not_ready(name)
 
@@ -675,7 +695,8 @@ class TaskManagerNode(Node):
                 self._guarded(f'{name} 결과', on_done, run_when_faulted=True))
 
         self._pending_goals.add(identifier)
-        client.send_goal_async(goal).add_done_callback(
+        goal_options = {} if feedback_callback is None else {'feedback_callback': feedback_callback}
+        client.send_goal_async(goal, **goal_options).add_done_callback(
             self._guarded(f'{name} 수락', on_goal, run_when_faulted=True))
         return True
 

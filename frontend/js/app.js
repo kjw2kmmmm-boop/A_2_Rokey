@@ -105,10 +105,42 @@ for (const r of CONFIG.robots) {
     cameras.setRobotState(r.id, s);
   });
 }
-on(CONFIG.topics.tankStatus, A.toTanks, (t) => {
-  site.setTanks(t);
-  cameras.setTanks(t);
+// 5-3 실측 경로: /facility/tank_state(8기)·station_state(A·B)만 본다.
+// 기존 /tank_status 모의 경로(std_msgs/String)와 실측값을 섞지 않는다.
+let latestTanks = {};
+let latestStations = {};
+let simClock = null;
+const emitFacility = () => {
+  const wallNow = Date.now();
+  const receiptNow = performance.now();
+  const snapshot = A.facilitySnapshot(
+    latestTanks, latestStations, simClock ?? wallNow, CONFIG.staleSec * 1000, receiptNow);
+  site.setFacility(snapshot);
+  site.setTanks(A.toMapTanks(snapshot));
+  cameras.setTanks(A.toMapTanks(snapshot));
+};
+function acceptFacilityRow(rows, id, observation) {
+  if (observation.stampMs === null
+      || (rows[id] && observation.stampMs <= rows[id].stampMs)) return;
+  rows[id] = { ...observation, receivedMs: performance.now() };
+  emitFacility();
+}
+if (!mock) {
+  on({ name: '/clock', type: 'rosgraph_msgs/msg/Clock' }, (msg) => A.rosTimeMs(msg.clock), (stamp) => {
+    if (simClock !== null && stamp < simClock) {
+      latestTanks = {};
+      latestStations = {};
+    }
+    simClock = stamp;
+  });
+}
+on(CONFIG.topics.tankState, A.toTankState, (t) => {
+  if (A.TANK_IDS.includes(t.tankId)) acceptFacilityRow(latestTanks, t.tankId, t);
 });
+on(CONFIG.topics.stationState, A.toStationState, (s) => {
+  if (A.STATION_IDS.includes(s.stationId)) acceptFacilityRow(latestStations, s.stationId, s);
+});
+setInterval(emitFacility, 1000);
 on(CONFIG.topics.leakEvent, A.toLeakEvent, (l) => leak.update(l));
 let safetyMode = 0;
 on(CONFIG.topics.safetyStatus, A.toSafetyStatus, (s) => {

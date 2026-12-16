@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="UTF-8" /><title>facility state test</title></head>
+<body data-result="RUNNING">
+<pre id="result">RUNNING</pre>
+<div id="site"></div>
+<script type="module">
+import {
+  TANK_IDS, STATION_IDS, toTankState, toStationState,
+  facilitySnapshot, toMapTanks,
+} from '../js/adapters.js';
+import { CONFIG } from '../js/config.js';
+import { createSiteView } from '../js/views/site.js';
+
+const failures = [];
+function check(name, ok, detail = '') {
+  if (!ok) failures.push(`${name}${detail ? ` (${detail})` : ''}`);
+}
+
+const nowMs = 10_000;
+const staleMs = CONFIG.staleSec * 1000;
+
+// 8기 매핑: TankState 메시지 → 스냅숏 행이 8기 ID 순서대로 채워진다.
+const tankMsg = (id, location, phase, volumeL) => ({
+  header: { stamp: { sec: 9, nanosec: 500_000_000 } },
+  tank_id: id, location, phase, volume_l: volumeL, mass_kg: NaN,
+});
+const stationMsg = (id, flow, pipe, tankId, volumeL) => ({
+  header: { stamp: { sec: 9, nanosec: 500_000_000 } },
+  station_id: id, supply_flow: flow, pipe_state: pipe, tank_id: tankId,
+  volume_l: volumeL, remaining_fill_sec: NaN,
+});
+
+const t1 = toTankState(tankMsg('N_1', 'A', 3, 300));
+check('tank adapter id', t1.tankId === 'N_1');
+check('tank volume kept', t1.volumeL === 300, String(t1.volumeL));
+const nanTank = toTankState(tankMsg('N_2', 'N_2', 0, NaN));
+check('nan volume is unknown', nanTank.volumeL === null, String(nanTank.volumeL));
+check('station adapter', toStationState(stationMsg('A', 2, 2, 'N_1', 300)).flow === 2);
+check('bad tank id rejected', toTankState({ tank_id: '' }) === null);
+check('bad station id rejected', toStationState({}) === null);
+
+const tanksById = {};
+for (const msg of [tankMsg('N_1', 'A', 3, 300), tankMsg('S_4', 'S_4', 6, 900)]) {
+  const t = toTankState(msg);
+  tanksById[t.tankId] = t;
+}
+const stationsById = {};
+for (const msg of [stationMsg('A', 2, 2, 'N_1', 300), stationMsg('B', 1, 1, '', NaN)]) {
+  const s = toStationState(msg);
+  stationsById[s.stationId] = s;
+}
+const snapshot = facilitySnapshot(tanksById, stationsById, nowMs, staleMs);
+
+// 8기 매핑: 관측이 없는 IBC도 미확인 행으로 채워 행 수와 순서가 유지된다.
+check('8 tank rows', snapshot.tanks.length === 8 && TANK_IDS.length === 8);
+check('8 order kept', snapshot.tanks.map((r) => r.id).join(',') === TANK_IDS.join(','));
+check('2 station rows', snapshot.stations.length === 2 && STATION_IDS.length === 2);
+
+// 미확인 판정: 관측 없음, 지연, NaN은 정상값 자리에 두지 않는다.
+const missing = snapshot.tanks.find((row) => row.id === 'N_3');
+check('missing row unknown', missing.unknown && missing.reason === '관측 없음', missing.reason);
+const fresh = snapshot.tanks.find((row) => row.id === 'N_1');
+check('fresh row has value', !fresh.unknown && fresh.volumeText.includes('300.0'), fresh.volumeText);
+check('nan row unknown', facilitySnapshot({ N_2: nanTank }, {}, nowMs, staleMs)
+  .tanks.find((r) => r.id === 'N_2').volumeText === '미확인');
+
+// 지연 관측: stamp가 유효기간보다 오래되면 미확인이다.
+const lateById = { N_1: toTankState(tankMsg('N_1', 'A', 3, 300)) };
+lateById.N_1.stampMs = 1_000;
+const lateSnapshot = facilitySnapshot(lateById, {}, nowMs, staleMs);
+check('stale observation unknown', lateSnapshot.tanks[0].unknown
+  && lateSnapshot.tanks[0].reason === '관측 지연', lateSnapshot.tanks[0].reason);
+
+// A·B는 작업장이다: 저장 칸 목록에 없고, 연결·흐름을 보여준다.
+check('ab not tanks', !TANK_IDS.includes('A') && !TANK_IDS.includes('B'));
+check('station flow label', snapshot.stations[0].flowLabel === '공급 중');
+check('station pipe label', snapshot.stations[0].pipeLabel === '연결');
+check('station b unknown volume', snapshot.stations[1].volumeText === '미확인');
+
+// 지도 칸 표시: 실측량 → %, NaN은 null(바를 그리지 않음).
+const mapRows = toMapTanks(snapshot);
+check('map fill percent', mapRows.find((r) => r.id === 'N_1').fill === 33,
+  String(mapRows.find((r) => r.id === 'N_1').fill));
+check('map unknown fill null', mapRows.find((r) => r.id === 'N_2').fill === null);
+
+// 화면 결선: 실측 스냅숏이 실측 패널에 그려진다(8기 + 작업장 2행).
+const root = document.getElementById('site');
+const view = createSiteView(root, CONFIG, { mock: null, onOpenCamera: () => {} });
+view.setFacility(snapshot);
+const text = root.textContent;
+check('panel shows eight ids', TANK_IDS.every((id) => text.includes(id)));
+check('panel shows stations', text.includes('작업장 A') && text.includes('작업장 B'));
+check('panel shows unknown', text.includes('미확인'));
+check('panel shows volume', text.includes('300.0 L'));
+
+const text2 = failures.length ? `FAIL: ${failures.join(' | ')}` : 'PASS';
+document.getElementById('result').textContent = text2;
+document.body.dataset.result = failures.length ? 'FAIL' : 'PASS';
+</script>
+</body>

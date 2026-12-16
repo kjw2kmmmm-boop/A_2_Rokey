@@ -94,6 +94,13 @@ def _nodes(context) -> list:
         node('leak_response', 'leak_response', response),
         node('leak_scenario', 'leak_scenario', [_config('leak_scenario.yaml')]),
     ]
+    db_path = LaunchConfiguration('db_path').perform(context)
+    if db_path:
+        history = [{'db_path': db_path}]
+        nodes.extend([
+            node('history_write', 'db_node', history),
+            node('history_query', 'history_query', history),
+        ])
     if facility == 'mock':
         nodes.append(node('mock_world', 'mock_world', [MOCK_WORLD],
                           remappings=MOCK_WORLD_REMAPS))
@@ -118,6 +125,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument('robot', default_value='mock', description='mock | real'),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
+        DeclareLaunchArgument('db_path', default_value='', description='선택적 이력 SQLite 경로'),
         DeclareLaunchArgument('clean', default_value='sweep', choices=['sweep', 'physical'],
                               description='청소 방식'),
         DeclareLaunchArgument('leak_cause', default_value='UNKNOWN',

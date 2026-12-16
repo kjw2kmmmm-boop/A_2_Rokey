@@ -6,6 +6,7 @@ target come from the commands themselves, so the same driver handles storage →
 (N_1 → A) and the return trip (A → N_1), one transfer after another.
 """
 from dataclasses import dataclass
+from math import hypot
 from typing import Optional
 
 PICKUP_ACTIONS = ('drive', 'align_pickup', 'insert_forks', 'lift')
@@ -18,6 +19,75 @@ CARRYING_STEPS = (4, 5)
 # reverse _retreat accepts (m).
 AISLE_CENTER_Y_M = 3.5
 RETREAT_MIN_DISTANCE_M = 0.8
+
+# Active-station work area radius (m) around the station slot. Scene value that
+# covers the swing-pipe zone and docking approach, and stays below the 2.5 m
+# aisle-to-station distance so the shared aisle is never inside it. This is
+# mock-side geometry only: a real scene still needs an explicit, fresh
+# path-separation observation before a parallel transfer is allowed.
+WORK_AREA_RADIUS_M = 1.2
+
+
+def lane_segments(slots, source, destination):
+    """
+    Return the confirmed part of the transfer lane as ((start, end), label).
+
+    The source leg is confirmed once the pickup slot is fixed; the shared-aisle
+    run and the destination leg are confirmed only after the target step has
+    fixed the destination. Unconfirmed parts of the plan are not verified.
+    """
+    segments = []
+    if source:
+        slot = slots[source]
+        segments.append((
+            ((slot.x_m, slot.y_m), (slot.x_m, AISLE_CENTER_Y_M)),
+            f'출발 차로 {source}'))
+    if destination:
+        slot = slots[destination]
+        leave = (slot.x_m, AISLE_CENTER_Y_M)
+        if source:
+            source_slot = slots[source]
+            segments.append((
+                ((source_slot.x_m, AISLE_CENTER_Y_M), leave),
+                f'공용 통로 {source}→{destination}'))
+        segments.append((
+            (leave, (slot.x_m, slot.y_m)), f'도착 차로 {destination}'))
+    return tuple(segments)
+
+
+def point_segment_distance(point, start, end) -> float:
+    """Return the distance (m) from a 2-D point to the segment start→end."""
+    start_x, start_y = start
+    end_x, end_y = end
+    dx, dy = end_x - start_x, end_y - start_y
+    length_sq = dx * dx + dy * dy
+    if length_sq == 0.:
+        return hypot(point[0] - start_x, point[1] - start_y)
+    ratio = max(0., min(1., (
+        (point[0] - start_x) * dx + (point[1] - start_y) * dy) / length_sq))
+    return hypot(point[0] - (start_x + ratio * dx),
+                 point[1] - (start_y + ratio * dy))
+
+
+def lane_separated(slots, source, destination, active_sites,
+                   radius_m=WORK_AREA_RADIUS_M):
+    """Mock-side lane geometry: keep the confirmed lane from active areas.
+
+    Uses the minimum distance from each active station slot to every confirmed
+    lane segment. Returns (True, '') when all segments keep `radius_m` away,
+    otherwise (False, reason naming the closest violation). A real scene must
+    not use this as an observation: it only turns mock inputs into the
+    explicit separation verdict that work_area_reason requires.
+    """
+    for site in active_sites:
+        slot = slots[site]
+        center = (slot.x_m, slot.y_m)
+        for (start, end), label in lane_segments(slots, source, destination):
+            gap_m = point_segment_distance(center, start, end)
+            if gap_m < radius_m:
+                return False, (f'[station={site}] 작업 영역과 {label} '
+                               f'최소 거리 {gap_m:.2f} m < {radius_m:.1f} m')
+    return True, ''
 
 
 def transfer_steps(source: str, target: str) -> tuple:

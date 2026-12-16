@@ -19,6 +19,7 @@ TASK_CONFIRM_VALVE_SERVICE = '/task_manager/confirm_valve_closed'  # 운영자 I
 TASK_CLOSE_INCIDENT_SERVICE = '/task_manager/close_incident'  # 운영자 사건 종료(이후 리셋만)
 SAFETY_STATUS_TOPIC = '/task_manager/safety_status'
 SAFETY_ACTION_TOPIC = '/task_manager/safety_actions'
+HISTORY_EVENT_TOPIC = '/task_manager/history_event'
 
 # 시설 (Isaac 또는 mock_world_node)
 STATION_STATE_TOPIC = '/facility/station_state'

@@ -9,7 +9,7 @@ dataclasses.
 
 Covered requests: connect_pipe, disconnect_pipe, begin_fill, stop_fill,
 resume_fill, query_station, query_tank, can_move_tank, advance (virtual
-time). Not covered: rollback_pipe, emergency_cutoff, real valve feedback.
+time). Real valve feedback is outside this model.
 """
 from dataclasses import dataclass
 from typing import Dict, Iterable, Optional

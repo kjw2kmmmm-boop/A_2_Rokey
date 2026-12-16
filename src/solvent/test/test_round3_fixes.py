@@ -275,13 +275,12 @@ def test_report_for_finished_incident_is_acknowledged() -> None:
     assert not ok
 
 
-# ---- 비상정지는 배관 롤백도 취소 ------------------------------------------------------
-def test_estop_cancels_rollback_but_hold_does_not() -> None:
-    guard = SafetyGuard({'facility': 60.0})
+def test_estop_cancels_in_flight_valve_action_but_hold_does_not() -> None:
+    guard = SafetyGuard({'valve': 60.0})
     guard.cancels_on_mode(SafetyMode.LEAK_RESPONSE)
-    guard.track('facility:rollback', 'facility', CommandClass.SAFETY, 0.0)
+    guard.track('valve:incident', 'valve', CommandClass.LEAK_RESPONSE, 0.0)
     assert guard.cancels_on_mode(SafetyMode.HOLD) == ()
-    assert guard.cancels_on_mode(SafetyMode.ESTOP) == ('facility:rollback',)
+    assert guard.cancels_on_mode(SafetyMode.ESTOP) == ('valve:incident',)
 
 
 # ---- /leak_event 큰 정수 -------------------------------------------------------------

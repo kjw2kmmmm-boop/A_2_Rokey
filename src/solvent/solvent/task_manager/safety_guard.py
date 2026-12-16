@@ -24,7 +24,7 @@ from .safety_supervisor import SafetyMode
 class CommandClass(Enum):
     """명령의 안전 등급. 등급마다 내보낼 수 있는 상태가 다르다."""
 
-    SAFETY = auto()         # 정지, 공급 차단, 배관 롤백, 운영자 요청: 언제나 통과
+    SAFETY = auto()         # 정지, 공급 차단, 운영자 요청: 언제나 통과
     LEAK_RESPONSE = auto()  # 밸브 잠금 등 누출 대응 동작: 누출 대응 중에만
     WORK = auto()           # 정상 작업(지게차, 배관 연결·주입·해제): 정상 실행 중에만
     RESET = auto()          # 시설 초기화: 감독기가 CLEAR 또는 HOLD이고 리셋 중일 때만
@@ -114,9 +114,8 @@ class SafetyGuard:
         """
         감독기 상태가 바뀐 순간 취소할 진행 중 명령.
 
-        CLEAR를 벗어나면 정상 작업을, 비상정지로 가면 누출 대응 동작과 배관 롤백 같은
-        안전 등급 동작까지 취소한다(비상정지는 모든 움직임을 멈춘다). 결과 추적 대상인
-        안전 등급 명령은 배관 롤백뿐이라 공급 차단은 취소되지 않는다.
+        CLEAR를 벗어나면 정상 작업을, 비상정지에서는 진행 중인 누출 대응 동작도
+        취소한다. 공급 차단 요청은 결과 추적 대상이 아니므로 취소되지 않는다.
         결과가 오거나 기한이 지날 때까지 추적은 유지한다.
         """
         previous, self._last_mode = self._last_mode, mode
@@ -124,6 +123,6 @@ class SafetyGuard:
             return ()
         targets = {CommandClass.WORK} if mode != SafetyMode.CLEAR else set()
         if mode == SafetyMode.ESTOP:
-            targets |= {CommandClass.LEAK_RESPONSE, CommandClass.SAFETY}
+            targets.add(CommandClass.LEAK_RESPONSE)
         return tuple(command_id for command_id, item in self._in_flight.items()
                      if item.command_class in targets)

@@ -7,12 +7,11 @@ ROS 비의존 순수 모듈이다. 근거는 SYSTEM_ARCHITECTURE A05/A06, IMPLEM
 
 핵심 규칙
 - 비상정지는 어느 상태에서든 우선한다. 해제만으로 자동 재가동하지 않고 HOLD로 간다.
-- 명령을 보냈다는 사실과 실제 관측을 구분한다. 차단·정지·하강·롤백·IBC 밸브 폐쇄는
+- 명령을 보냈다는 사실과 실제 관측을 구분한다. 차단·정지·하강·IBC 밸브 폐쇄는
   요청 시각보다 늦은 신선한 관측으로만 완료로 본다.
 - 누출 시 신규 배정을 멈추고, 모든 로봇을 안전 정지시키고, A/B 공급을 모두 차단한다.
-  차단이 실제로 확인되기 전에는 배관 롤백·청소를 시작하지 않는다. 격리 이후에도
-  공급 정지·배관 해제가 깨지면 즉시 HOLD로 간다.
-- 15초 우선순위는 모두 차단한 뒤의 배관 롤백 순서에 쓴다. 롤백은 한 번에 한 작업장씩 한다.
+  차단과 정지를 확인한 뒤 누출원을 확인한다. 격리 이후에도 공급이 재개되거나
+  배관 상태가 미확인이면 즉시 HOLD로 간다.
 - 필요한 관측이 오래되면(통신 단절) HOLD로 간다. 모르는 값(None/UNKNOWN)은 안전 쪽으로 판단한다.
 - 기한 초과, 재시도 소진, 지속 누출, IBC 본체 파손, 청소 3회 실패는 HOLD로 간다.
   기한이 지난 뒤 도착한 결과는 받아들이지 않는다.
@@ -55,7 +54,7 @@ class SafetyMode(Enum):
 class LeakPhase(Enum):
     """누출 대응 단계. FREEZE_DISPATCH와 SAFE_INTERRUPT는 감지 즉시 수행된다."""
 
-    ISOLATING = auto()       # 공급 차단, 로봇 정지, 포크 하강, 배관 롤백 확인
+    ISOLATING = auto()       # 공급 차단, 로봇 정지, 포크 하강 확인
     INSPECT_SOURCE = auto()  # 누출원 해결(및 IBC 밸브 폐쇄) 확인 대기
     AWAIT_TOOL = auto()      # 청소 도구 준비 대기
     CLEANING = auto()        # 청소와 CV 재확인
@@ -81,16 +80,21 @@ class CleanResult(Enum):
 
 
 class ActionKind(Enum):
-    """어댑터에 전달할 안전 동작 종류."""
+    """
+    어댑터에 전달할 안전 동작 종류. 값은 SafetyAction.msg의 KIND_* 상수와 같다.
 
-    SAFE_STOP_ROBOT = auto()       # 현재 단위 동작을 안전하게 끝내고 정지
-    EMERGENCY_STOP_ROBOT = auto()  # 위험 동작 즉시 중단
-    CUTOFF_SUPPLY = auto()         # 작업장 공급 차단 (메인 밸브 제외)
-    LOWER_FORKS = auto()
-    ROLLBACK_PIPE = auto()
-    CLOSE_IBC_VALVE = auto()
-    START_CLEANING = auto()
-    REQUEST_OPERATOR = auto()
+    브리지가 값 기준(ActionKind(msg.kind))으로 읽으므로 폐지된 동작의 값을
+    다른 동작에 다시 쓰지 않는다. 5는 폐지된 ROLLBACK_PIPE(자동 배관 해체)
+    이며, 남은 항목은 ROS 상수 값(6, 7, 8)을 그대로 유지한다.
+    """
+
+    SAFE_STOP_ROBOT = 1           # 현재 단위 동작을 안전하게 끝내고 정지
+    EMERGENCY_STOP_ROBOT = 2      # 위험 동작 즉시 중단
+    CUTOFF_SUPPLY = 3             # 작업장 공급 차단 (메인 밸브 제외)
+    LOWER_FORKS = 4
+    CLOSE_IBC_VALVE = 6
+    START_CLEANING = 7
+    REQUEST_OPERATOR = 8
 
 
 @dataclass(frozen=True)
@@ -165,19 +169,21 @@ class SafetySupervisor:
         forklift_id: str, now_sec: float, observation_max_age_sec: float,
         cutoff_timeout_sec: float, cutoff_max_attempts: int, step_timeout_sec: float,
         priority_window_sec: float = DEFAULT_PRIORITY_WINDOW_SEC,
-        *, rollback_timeout_sec: Optional[float] = None,
-        cleaning_timeout_sec: Optional[float] = None,
+        *, cleaning_timeout_sec: Optional[float] = None,
         stop_timeout_sec: Optional[float] = None,
         startup_grace_sec: Optional[float] = None,
         inspect_source_timeout_sec: Optional[float] = None,
         tool_ready_timeout_sec: Optional[float] = None,
         target_fill_l: float = MAX_TANK_VOLUME_L,
+        cleaning_max_attempts: int = MAX_CLEANING_ATTEMPTS,
+        retry_unknown_cleaning: bool = True,
     ) -> None:
         """
         감시 대상과 기한을 받는다. 시각과 기한은 같은 시계의 초 단위다.
 
-        step_timeout_sec는 로봇 정지, 포크 하강, 롤백, 누출원 확인, 도구 준비,
-        청소 결과 각각의 기본 대기 기한이다. 배관 롤백과 청소는 별도 기한을 지정할 수 있다.
+        step_timeout_sec는 로봇 정지, 포크 하강, 누출원 확인, 도구 준비,
+        청소 결과 각각의 기본 대기 기한이다. 청소는 별도 기한을 지정할 수 있다.
+        누출 대응 중에는 배관을 자동 해체(롤백)하지 않고 연결 상태를 유지한다.
         stop_timeout_sec는 누출 대응 중 로봇 정지 확인 기한이다(넘으면 비상정지 격상).
         startup_grace_sec는 시작 후 모든 대상이 처음 한 번 관측될 때까지 기다리는 시간이다.
         inspect_source_timeout_sec, tool_ready_timeout_sec는 누출원 확인(밸브 폐쇄 포함)과
@@ -187,8 +193,6 @@ class SafetySupervisor:
         """
         _check_now(now_sec)
         self._target_fill_l = target_fill_l
-        if rollback_timeout_sec is None:
-            rollback_timeout_sec = step_timeout_sec
         if cleaning_timeout_sec is None:
             cleaning_timeout_sec = step_timeout_sec
         if stop_timeout_sec is None:
@@ -200,9 +204,10 @@ class SafetySupervisor:
         if tool_ready_timeout_sec is None:
             tool_ready_timeout_sec = step_timeout_sec
         for seconds in (observation_max_age_sec, cutoff_timeout_sec,
-                        step_timeout_sec, priority_window_sec, rollback_timeout_sec,
-                        cleaning_timeout_sec, stop_timeout_sec, startup_grace_sec,
-                        inspect_source_timeout_sec, tool_ready_timeout_sec):
+                        step_timeout_sec, priority_window_sec,
+                        cleaning_timeout_sec, stop_timeout_sec,
+                        startup_grace_sec, inspect_source_timeout_sec,
+                        tool_ready_timeout_sec):
             if not _is_time(seconds) or seconds <= 0:
                 raise ValueError('유효기간과 기한은 양의 유한값이어야 합니다.')
         if not station_ids or not robot_ids or forklift_id not in robot_ids:
@@ -225,7 +230,6 @@ class SafetySupervisor:
                                     LeakPhase.AWAIT_TOOL: tool_ready_timeout_sec,
                                     LeakPhase.CLEANING: cleaning_timeout_sec}
         self._all_seen = False
-        self.rollback_timeout_sec = rollback_timeout_sec
         self._priority_window_sec = priority_window_sec
         # 아직 관측이 없는 대상은 유효기간이 지나면 단절로 판단한다. 그 전에도 배정은 막는다.
         self._created_sec = now_sec
@@ -250,7 +254,8 @@ class SafetySupervisor:
         self._phase_deadline_sec = float('inf')
         self._connected_at_detection: set[str] = set()
         self._volume_at_cutoff_l: dict[str, Optional[float]] = {}
-        self._cleaning = RetryBudget(MAX_CLEANING_ATTEMPTS)
+        self._cleaning = RetryBudget(cleaning_max_attempts)
+        self._retry_unknown_cleaning = retry_unknown_cleaning
         self._source_resolved = False
         self._ibc_valve_closed = False
         self._stop_alarm_sent = False
@@ -369,12 +374,17 @@ class SafetySupervisor:
         return stale
 
     def _isolation_broken(self, now_sec: float) -> Optional[str]:
-        """격리 이후 공급 정지와 배관 해제가 유지되는지 본다. 모르면 깨진 것으로 본다."""
+        """
+        격리 이후 공급 정지 유지와 배관 상태 관측 유지를 본다.
+
+        배관은 자동 해체하지 않으므로 연결·분리 모두 허용하고, 최신 관측으로
+        상태를 알 수 없으면 깨진 것으로 본다(모르는 값을 안전으로 가정하지 않는다).
+        """
         for station_id in self.station_ids:
             if self._station_value(now_sec, station_id, 'supply_flowing') is not False:
                 return f'[station={station_id}] 공급 정지 유지 미확인'
-            if self._station_value(now_sec, station_id, 'pipe_connected') is not False:
-                return f'[station={station_id}] 배관 해제 유지 미확인'
+            if self._station_value(now_sec, station_id, 'pipe_connected') is None:
+                return f'[station={station_id}] 배관 상태 미확인'
         return None
 
     # ---- 동작 요청 공통 ------------------------------------------------------
@@ -416,9 +426,7 @@ class SafetySupervisor:
         if self._confirmed_after(kind, target, table, now_sec, done):
             return _DONE
         request = self._requests[(kind, target)]
-        if kind is ActionKind.ROLLBACK_PIPE:
-            timeout_sec = self.rollback_timeout_sec
-        elif kind is ActionKind.SAFE_STOP_ROBOT:
+        if kind is ActionKind.SAFE_STOP_ROBOT:
             timeout_sec = self._stop_timeout_sec
         else:
             timeout_sec = self._step_timeout_sec
@@ -665,7 +673,7 @@ class SafetySupervisor:
         self.cause = cause
         self._new_epoch()
         self._volume_at_cutoff_l = {}
-        self._cleaning = RetryBudget(MAX_CLEANING_ATTEMPTS)
+        self._cleaning = RetryBudget(self._cleaning.max_attempts)
         self._source_resolved = False
         self._ibc_valve_closed = False
         self._fsm.transition(
@@ -762,6 +770,8 @@ class SafetySupervisor:
             self._fsm.transition(
                 SafetyMode.RECOVERING, now_sec, f'[incident={incident_id}] 청결 확인')
             return ()
+        if result == CleanResult.UNKNOWN and not self._retry_unknown_cleaning:
+            return self._hold(now_sec, f'[incident={incident_id}] 청결 판정 불가')
         # 재작업 회차에는 기존 거리 조정·관측(도구 준비) 시간 예산도 허용한다.
         self._phase_deadline_sec = (now_sec + self._cleaning_timeout_sec
                                     + self._phase_timeouts_sec[LeakPhase.AWAIT_TOOL])
@@ -771,7 +781,7 @@ class SafetySupervisor:
         attempt = self._cleaning.try_next()
         if attempt is None:
             return self._hold(now_sec, f'[incident={self.incident_id}] 청소 '
-                                       f'{MAX_CLEANING_ATTEMPTS}회 실패')
+                                       f'{self._cleaning.max_attempts}회 실패')
         return (self._action(ActionKind.START_CLEANING, 'spill', attempt,
                              f'청소 {attempt}회차'),)
 
@@ -826,11 +836,12 @@ class SafetySupervisor:
         robots_stopped = all(state == _DONE for state in robot_states.values())
 
         forks = self._progress_forks(now_sec, actions)
-        pipes = self._progress_rollback(now_sec, actions) if all_cut else _WAITING
-        if _TIMEOUT in (forks, pipes):
+        if forks == _TIMEOUT:
             return self._hold(
-                now_sec, f'[incident={self.incident_id}] 포크 하강 또는 배관 롤백 미확인')
-        if all_cut and robots_stopped and forks == _DONE and pipes == _DONE:
+                now_sec, f'[incident={self.incident_id}] 포크 하강 미확인')
+        # 배관은 자동 해체(롤백)하지 않고 연결 상태를 유지한다. 차단·정지·
+        # 포크가 관측으로 확인되면 곧바로 누출원 확인(하부 잠금)으로 넘어간다.
+        if all_cut and robots_stopped and forks == _DONE:
             self._enter_phase(LeakPhase.INSPECT_SOURCE, now_sec)
             if self.cause == LeakCause.IBC_VALVE:
                 actions.append(self._request(ActionKind.CLOSE_IBC_VALVE, 'ibc', now_sec,
@@ -853,25 +864,6 @@ class SafetySupervisor:
         return self._step_state(ActionKind.LOWER_FORKS, self.forklift_id, self._robots,
                                 now_sec, lambda observation: observation.forks_raised is False)
 
-    def _progress_rollback(self, now_sec: float, actions: list[SafetyAction]) -> str:
-        """공급 차단이 모두 확인된 뒤, 우선순위 순서로 한 작업장씩 배관을 롤백한다."""
-        for station_id in self.priority(now_sec).order:
-            if (ActionKind.ROLLBACK_PIPE, station_id) in self._requests:
-                state = self._step_state(
-                    ActionKind.ROLLBACK_PIPE, station_id, self._stations, now_sec,
-                    lambda observation: observation.pipe_connected is False)
-                if state != _DONE:
-                    return state
-                continue
-            connected = self._station_value(now_sec, station_id, 'pipe_connected')
-            if connected is False:
-                continue
-            # 연결 여부를 모르면 롤백을 요청하고 실제 해제 관측을 기다린다.
-            actions.append(self._request(ActionKind.ROLLBACK_PIPE, station_id, now_sec,
-                                         '공급 차단 확인, 배관 롤백'))
-            return _WAITING
-        return _DONE
-
     # ---- 복구 --------------------------------------------------------------
     def recovery_blocker(self, now_sec: float) -> Optional[str]:
         """복구 승인을 막는 이유. 없으면 None."""
@@ -892,10 +884,16 @@ class SafetySupervisor:
         if self.cause == LeakCause.IBC_VALVE and not self._ibc_valve_closed:
             return 'IBC 하부 밸브 폐쇄 미확인'
         for station_id in self._stations_needing_plan():
-            volume_l = self._volume_at_cutoff_l.get(station_id)
+            volume_l = self._recovery_volume_l(now_sec, station_id)
             if volume_l is None or not isfinite(volume_l) or volume_l < 0:
-                return f'[station={station_id}] 차단 시점 실제량 미확인'
+                return f'[station={station_id}] 복구 기준 실제량 미확인'
         return None
+
+    def _recovery_volume_l(self, now_sec: float, station_id: str) -> Optional[float]:
+        """연결이 유지된 작업장은 승인 시점의 최신 실제량을 사용한다."""
+        if self._station_value(now_sec, station_id, 'pipe_connected') is True:
+            return self._station_value(now_sec, station_id, 'volume_l')
+        return self._volume_at_cutoff_l.get(station_id)
 
     def _stations_needing_plan(self) -> list[str]:
         # 연결돼 있었거나 일부라도 채워진 작업장은 잔량 계산이 필요하다.
@@ -919,7 +917,7 @@ class SafetySupervisor:
             return None
         plans = tuple(
             resume_plan(station_id,
-                        min(self._volume_at_cutoff_l[station_id], self._target_fill_l),
+                        min(self._recovery_volume_l(now_sec, station_id), self._target_fill_l),
                         self._target_fill_l)
             for station_id in self._stations_needing_plan())
         self._fsm.transition(SafetyMode.CLEAR, now_sec,

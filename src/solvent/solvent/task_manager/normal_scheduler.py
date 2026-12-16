@@ -7,7 +7,9 @@ from math import isfinite
 from .reservations import Resource, ResourceKind
 
 
-TANK_ORDER = ('N_1', 'N_2', 'N_3', 'S_1', 'S_2', 'S_3')
+# 정상 운영이 반입·주입·회수하는 IBC 8기와 처리 우선순위.
+# facility_slots.yaml의 slots 이름과 valves.yaml의 IBC_*_<n>_Outlet 밸브에 대응한다.
+TANK_ORDER = ('N_1', 'N_2', 'N_3', 'N_4', 'S_1', 'S_2', 'S_3', 'S_4')
 STATIONS = ('A', 'B')
 LIFT = 'lift'
 MASTER = 'master'

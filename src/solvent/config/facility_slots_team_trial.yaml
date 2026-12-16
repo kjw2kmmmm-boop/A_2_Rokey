@@ -16,6 +16,11 @@ slots:
   x_m: 6.5
   y_m: 6.0
   yaw_deg: 0.0
+- name: N_4
+  usd_prim_path: /World/IBC/Storage/North_4
+  x_m: 8.2
+  y_m: 6.0
+  yaw_deg: 0.0
 - name: S_1
   usd_prim_path: /World/IBC/Storage/South_1
   x_m: 3.1
@@ -29,6 +34,11 @@ slots:
 - name: S_3
   usd_prim_path: /World/IBC/Storage/South_3
   x_m: 6.5
+  y_m: 1.0
+  yaw_deg: 180.0
+- name: S_4
+  usd_prim_path: /World/IBC/Storage/South_4
+  x_m: 8.2
   y_m: 1.0
   yaw_deg: 180.0
 - name: A

@@ -8,6 +8,7 @@ from time import monotonic
 
 from solvent.facility.isaac_transport import COMMAND_TOPIC, OBSERVATION_TOPIC, TRAFFIC_QOS_DEPTH
 from solvent.task_manager.safety_supervisor import StationObservation
+from solvent.task_manager.task_manager_core import FacilityOp
 
 from .fill_scene_bridge import FillSceneBridge
 from .fill_supply_controller import SupplyState
@@ -29,9 +30,8 @@ class TankPlacement:
 class SceneStationPort:
     """씬 브리지의 관측을 모으고, 승인된 Task 명령을 실행할 때만 허용한다."""
 
-    def __init__(self, run_id: str, *, rollback_timeout_sec: float = 60.0) -> None:
+    def __init__(self, run_id: str) -> None:
         self.run_id = run_id
-        self.rollback_timeout_sec = rollback_timeout_sec
         self.permitted = False
         self.states: dict[str, tuple[float, StationObservation]] = {}
 
@@ -158,34 +158,41 @@ class IsaacTaskEndpoint:
             raise ValueError('현재 Isaac 실행과 명령의 run_id가 다릅니다.')
 
     def _start_facility(self, command: dict) -> None:
-        station, operation = command['station_id'], command['operation']
-        if station not in _STATIONS or station in self._active or operation not in range(4):
+        station = command['station_id']
+        operation = FacilityOp(command['operation'])
+        if station not in _STATIONS or station in self._active:
             raise ValueError('유효한 유휴 작업장과 시설 동작이 필요합니다.')
+        if operation is FacilityOp.FILL:
+            other_active = any(active['operation'] == FacilityOp.FILL.value
+                               for active in self._active.values())
+            other_stopped = all(
+                self._scene.supply_observation(other).state is SupplyState.STOPPED
+                for other in _STATIONS if other != station)
+            if other_active or not other_stopped:
+                raise ValueError('다른 작업장이 실제로 정지한 뒤에만 주입할 수 있습니다.')
         self._stations.permitted = True
         try:
-            if operation == 0:
+            if operation is FacilityOp.CONNECT:
                 placement = self._placement(station, command['tank_id'])
                 if placement is None:
                     raise ValueError('해당 IBC의 실제 작업장 배치가 필요합니다.')
                 if placement.coupling_blocked:
                     raise ValueError(placement.coupling_blocked)
                 self._scene.deploy_pipe(station, tank_placed=True)
-            elif operation == 3:
+            elif operation is FacilityOp.FILL:
                 path = self._scene.connected_tank_path(station)
                 if self._tank_ids.get(path) != command['tank_id'] or command['target_l'] is None:
                     raise ValueError('연결된 대상 IBC와 주입 목표량이 필요합니다.')
                 self._scene.begin_fill(station, target_l=command['target_l'])
             else:
-                if operation == 2 and not all(self._supply_stopped(key) for key in _STATIONS):
-                    raise ValueError('롤백에는 A/B 모두 공급 정지 관측이 필요합니다.')
                 self._scene.fold_pipe(station)
         finally:
             self._stations.permitted = False
-        self._active[station] = command
+        self._active[station] = {**command, 'started_sec': self._world.current_time}
 
     def _poll_facility(self, station: str, command: dict) -> None:
-        operation = command['operation']
-        if operation == 0:
+        operation = FacilityOp(command['operation'])
+        if operation is FacilityOp.CONNECT:
             path = self._scene.connected_tank_path(station)
             if self._tank_ids.get(path) == command['tank_id']:
                 self._complete_station(station, True)
@@ -199,16 +206,24 @@ class IsaacTaskEndpoint:
                         options['world_frames'] = seat.world_frames
                     self._scene.connect_coupler(station, seat.body_path, seat.mating_point_path,
                                                 **options)
-        elif operation == 3:
-            supply = self._scene.supply_observation(station)
-            if supply.state is SupplyState.STOPPED:
-                self._complete_station(station, supply.volume_l >= command['target_l'],
-                                       volume_l=supply.volume_l)
+        elif operation is FacilityOp.FILL:
+            sample = self._stations.states.get(station)
+            if sample is None:
+                return
+            observed_sec, observed = sample
+            if (observed_sec <= command['started_sec']
+                    or not 0 <= self._world.current_time - observed_sec <= self._timeout):
+                return
+            if self._tank_ids.get(self._scene.connected_tank_path(station)) != command['tank_id']:
+                raise ValueError('주입 중 연결된 IBC가 명령 대상과 일치하지 않습니다.')
+            volume_l = observed.volume_l
+            if (observed.pipe_connected is True and observed.supply_flowing is False
+                    and volume_l is not None and isfinite(volume_l) and volume_l >= 0
+                    and self._scene.supply_observation(station).state is SupplyState.STOPPED):
+                self._complete_station(station, volume_l >= command['target_l'],
+                                       volume_l=volume_l)
         elif self._scene.pipe_at(station, 'folded'):
             self._complete_station(station, True)
-
-    def _supply_stopped(self, station: str) -> bool:
-        return self._scene.supply_observation(station).state is SupplyState.STOPPED
 
     def _start_lift(self, command: dict) -> None:
         if self._lift_request is not None or command['frame_id'] != self._frame_id:
@@ -264,6 +279,18 @@ class IsaacTaskEndpoint:
                          'tank_id': self._tank_ids.get(tank_path, ''),
                          'volume_l': status.volume_l,
                          'remaining_fill_sec': status.remaining_fill_sec})
+            active = self._active.get(station)
+            if (active is not None and active['operation'] == FacilityOp.FILL.value
+                    and observed_sec > active['started_sec'] and status.pipe_connected is True
+                    and self._tank_ids.get(tank_path) == active['tank_id']
+                    and status.volume_l is not None and isfinite(status.volume_l)
+                    and status.volume_l >= 0):
+                self._send({
+                    'kind': 'facility_feedback', 'request_id': active['request_id'],
+                    'command': active['command'], 'station_id': station,
+                    'tank_id': active['tank_id'], 'stamp_sec': observed_sec,
+                    'published_sec': stamp, 'volume_l': status.volume_l,
+                })
         self._send({'kind': 'state', 'stamp_sec': stamp, 'frame_id': self._frame_id,
                     'stations': rows, 'tanks': list(self._read_tanks()),
                     'lift': self._forklift.observe()})

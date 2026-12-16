@@ -123,7 +123,7 @@ class NormalController:
             tank.phase == TankPhase.RETURNED and tank.location == tank.tank_id
             for tank in snapshot
         ):
-            self._fsm.transition(RunState.COMPLETED, now_sec, '6기 원위치 확인')
+            self._fsm.transition(RunState.COMPLETED, now_sec, '8기 원위치 확인')
             return ()
         if self._n1_delivery_trial:
             if self._active or not any(tank.tank_id == 'N_1' and tank.location == 'N_1'

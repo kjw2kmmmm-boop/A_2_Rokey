@@ -50,9 +50,12 @@ export const CONFIG = {
   ],
   thumbQuery: 'type=mjpeg&qos_profile=sensor_data&width=320&height=240&quality=50', // 작은 화면(썸네일)은 더 낮은 화질로 받는다
 
-  // 공용 구독 토픽. std_msgs/String 은 인터페이스 확정 전 임시 형식 (data 에 JSON 문자열).
+  // 공용 구독 토픽. tankStatus는 5-3 이전 모의 경로로, 실측 경로와 섞지 않는다.
   topics: {
     tankStatus: { name: '/tank_status', type: 'std_msgs/msg/String' },
+    // 5-3 실측 경로: 시설 관측(TankState 8기, StationState A·B).
+    tankState: { name: '/facility/tank_state', type: 'solvent_interfaces/msg/TankState' },
+    stationState: { name: '/facility/station_state', type: 'solvent_interfaces/msg/StationState' },
     leakEvent: { name: '/leak_event', type: 'std_msgs/msg/String' },
     safetyStatus: { name: '/task_manager/safety_status', type: 'solvent_interfaces/msg/SafetyStatus' },
     leakScenario: { name: '/leak_scenario/state', type: 'std_msgs/msg/String' }, // 누출 시험: 고를 수 있는 탱크, 지금 누출

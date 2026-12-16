@@ -6,6 +6,7 @@
 //   → 지게차가 가득 찬 통을 빈 보관 칸으로 옮김 → 반복. 45초쯤 보관 중인 통에서 누출 1회.
 // 상단의 '신호 끊기' 버튼으로 토픽을 몇 초 끊어 '신호 끊김' 표시를 확인할 수 있다.
 import { FACILITY_LAYOUT } from './facility_layout.js';
+import { TANK_IDS } from './adapters.js';
 import { quaternionFromYaw } from './common/geometry.js';
 
 const TICK_MS = 100;
@@ -225,7 +226,39 @@ export class MockRosClient extends EventTarget {
       this._emit(robot.stateTopic.name, { data: JSON.stringify({ state: r.state, task: r.task, battery: Math.round(r.battery) }) });
     }
     if (this.cutRemaining('tanks') <= 0) {
-      this._emit(T.tankStatus.name, { data: JSON.stringify({ tanks: this.tanks.map((x) => ({ ...x, fill: Math.round(x.fill) })) }) });
+      // 5-3 실측 경로: /facility/tank_state(8기)·station_state(A·B)를 실제
+      // 메시지 형식으로 보낸다. 구 /tank_status(JSON String)는 더 이상 안 쓴다.
+      const nowMs = Date.now();
+      const stamp = { sec: Math.floor(nowMs / 1000), nanosec: (nowMs % 1000) * 1e6 };
+      const phaseByState = { EMPTY: 1, WAITING: 1, INJECTING: 3, FULL: 4, CARRYING: 2, STORED: 6, DONE: 6 };
+      const zoneToTank = { N1: 'N_1', N2: 'N_2', N3: 'N_3', S1: 'S_1', S2: 'S_2' };
+      const phaseById = Object.fromEntries(TANK_IDS.map((id) => [id, 1]));
+      const volumeById = {};
+      const locationById = Object.fromEntries(TANK_IDS.map((id) => [id, id]));
+      for (const x of this.tanks) {
+        const id = zoneToTank[x.zone];
+        if (!id) continue;
+        phaseById[id] = phaseByState[x.state] ?? 0;
+        volumeById[id] = Math.round((x.fill / 100) * 900 * 10) / 10;
+        if (x.state === 'INJECTING' || x.state === 'CARRYING') locationById[id] = 'A';
+      }
+      for (const id of TANK_IDS) {
+        this._emit(T.tankState.name, {
+          header: { stamp }, tank_id: id, location: locationById[id],
+          phase: phaseById[id], volume_l: volumeById[id] ?? NaN, mass_kg: NaN,
+        });
+      }
+      const injecting = this.tanks.find((x) => x.state === 'INJECTING');
+      this._emit(T.stationState.name, {
+        header: { stamp }, station_id: 'A', supply_flow: injecting ? 2 : 1,
+        pipe_state: injecting ? 2 : 1, tank_id: injecting ? (zoneToTank[injecting.zone] ?? '') : '',
+        volume_l: injecting ? Math.round((injecting.fill / 100) * 900 * 10) / 10 : NaN,
+        remaining_fill_sec: NaN,
+      });
+      this._emit(T.stationState.name, {
+        header: { stamp }, station_id: 'B', supply_flow: 1, pipe_state: 1,
+        tank_id: '', volume_l: NaN, remaining_fill_sec: NaN,
+      });
     }
 
     // 누출: 보관 중인 통 하나에서 1회 자동으로, 그 밖에는 '누출 시험' 버튼으로

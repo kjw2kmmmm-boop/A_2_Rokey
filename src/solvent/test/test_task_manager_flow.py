@@ -20,6 +20,8 @@ from solvent.task_manager.task_config import load_task_config, TASK_CONFIG_FILE
 from solvent.task_manager.task_manager_core import (
     _ForkliftJob,
     CloseValveCommand,
+    FacilityCommand,
+    FacilityOp,
     LeakReportKind,
     ResetCommand,
     SafetyRequest,
@@ -98,11 +100,12 @@ def test_core_runs_six_tanks_to_completion() -> None:
 
 @pytest.mark.parametrize('valve_close_by', ['robot_report', 'action'])
 def test_core_leak_close_valve_clean_and_resume(valve_close_by: str) -> None:
-    """A 주입 중 유출 → 차단·롤백 → 밸브 잠금 → 청소 REMAIN·CLEAN → 승인 → 잔량 재주입 → 완료."""
+    """A 주입 중 유출에서 배관을 유지하고 승인 후 잔량 재주입과 정상 해체를 확인한다."""
     core, world = make_core(valve_close_by)
     start(core, world)
     sent: list = []
     leaked = recovered = False
+    leak_commands_start = 0
     reported: set[LeakPhase] = set()
     for _ in range(MAX_STEPS):
         cycle(core, world, sent)
@@ -110,6 +113,7 @@ def test_core_leak_close_valve_clean_and_resume(valve_close_by: str) -> None:
         if not leaked and station_a.volume_l and station_a.volume_l >= 300.0:
             ok, _ = core.report_detection(world.leak_detection('cctv-ne-1', SPILL), world.now)
             assert ok and core.supervisor.mode == SafetyMode.LEAK_RESPONSE
+            leak_commands_start = len(sent)
             leaked = True
         incident = core.supervisor.incident_id
         phase = core.supervisor.leak_phase
@@ -122,6 +126,9 @@ def test_core_leak_close_valve_clean_and_resume(valve_close_by: str) -> None:
             if core.report_leak_step(world.now, LeakReportKind.TOOL_READY, incident)[0]:
                 reported.add(phase)
         if core.supervisor.mode == SafetyMode.RECOVERING and not recovered:
+            assert station_a.tank_id == 'N_1'
+            assert not any(isinstance(command, FacilityCommand)
+                           for command in sent[leak_commands_start:])
             ok, message = core.approve_recovery(world.now)
             if ok:
                 recovered = True
@@ -138,10 +145,27 @@ def test_core_leak_close_valve_clean_and_resume(valve_close_by: str) -> None:
     requests = [c.action.target for c in sent if isinstance(c, SafetyRequest)
                 and c.action.kind == ActionKind.CLOSE_IBC_VALVE]
     assert requests == ['N_1']
+    assert [command.operation for command in sent
+            if isinstance(command, FacilityCommand) and command.tank_id == 'N_1'] == [
+                FacilityOp.CONNECT, FacilityOp.FILL, FacilityOp.FILL, FacilityOp.DISCONNECT,
+            ]
     assert all(world.facility.query_tank(t).volume_l == 900.0 for t in TANK_ORDER)
     assert world.operator_alarms == []
     assert any('청소 1회차 REMAIN' in e for e in core.events)
     assert any('청소 2회차 CLEAN' in e for e in core.events)
+    history = core.take_history_events()
+    incident_events = [event for event in history if 'incident_id' in event]
+    assert [event['kind'] for event in incident_events] == [
+        'leak_detected', 'leak_stage', 'leak_stage', 'leak_stage', 'leak_finished',
+    ]
+    assert [event['stage'] for event in incident_events if event['kind'] == 'leak_stage'] == [
+        'clean_1_remain', 'clean_2_clean', 'recovery_approved',
+    ]
+    assert len({event['incident_id'] for event in incident_events}) == 1
+    assert incident_events[-1]['result'] == 'success'
+    task_starts = {event['task_id'] for event in history if event['kind'] == 'task_started'}
+    task_finishes = {event['task_id'] for event in history if event['kind'] == 'task_finished'}
+    assert task_starts and task_starts == task_finishes
 
 
 def test_start_is_refused_without_tank_observations() -> None:

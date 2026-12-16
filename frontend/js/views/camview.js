@@ -106,7 +106,7 @@ export function createCameraView(root, config, { mock, isActive }) {
             ? inView.map((t) => el('div', 'camview-tank',
               el('strong', null, t.zone), el('span', null, `탱크 ${t.id}`),
               el('span', 'muted', TANK_STATE_LABELS[t.state] ?? t.state),
-              el('span', `pill ${t.valve === 'OPEN' ? 'pill-warn' : 'pill-ok'}`, t.valve === 'OPEN' ? '밸브 열림' : '밸브 닫힘')))
+              el('span', 'pill pill-warn', '밸브 미확인')))
             : [el('p', 'empty', '이 구역에 탱크 없음')])));
     }
     renderBadge();

@@ -10,7 +10,6 @@ from isaac_sim.scripts.scene_pipe_observation import (
 )
 import pytest
 from solvent.task_manager.safety_supervisor import (
-    ActionKind,
     LeakCause,
     LeakPhase,
     RobotObservation,
@@ -66,7 +65,7 @@ def test_joint_reader_distinguishes_unknown_disabled_and_connected() -> None:
 
 
 def test_scene_callback_delivers_cutoff_feedback_to_supervisor(monkeypatch) -> None:
-    """씬 스텝에서 차단을 적용하고 양쪽 정지 후에만 롤백한다."""
+    """양쪽 공급 정지를 확인하고 유출 대응 중 배관 연결을 유지한다."""
     volumes = {'/World/TankA': 0.0, '/World/TankB': 0.0}
     valves = dict.fromkeys(('A', 'B'))
     world = TestWorld()
@@ -125,7 +124,9 @@ def test_scene_callback_delivers_cutoff_feedback_to_supervisor(monkeypatch) -> N
     bridge.apply_cutoffs(action for action in actions if action.target == 'B')
     world.tick()
     actions = supervisor.tick(world.current_time)
-    assert any(action.kind is ActionKind.ROLLBACK_PIPE for action in actions)
+    # 유출 대응의 자동 해체는 사라졌다: 롤백 요청 없이 연결이 유지된다.
+    assert actions == ()
+    assert supervisor.leak_phase is LeakPhase.INSPECT_SOURCE
     assert volumes == {'/World/TankA': 2.5, '/World/TankB': 5.0}
 
     events = []
@@ -135,8 +136,7 @@ def test_scene_callback_delivers_cutoff_feedback_to_supervisor(monkeypatch) -> N
     monkeypatch.setattr(bridge, '_pipe_motion', SimpleNamespace(
         request=lambda target, kind, now: events.append((kind, target)),
     ))
-    bridge.apply_facility_actions(actions)
-    target = next(action.target for action in actions if action.kind is ActionKind.ROLLBACK_PIPE)
-    assert events == [('disconnect', target), ('rollback', target)]
+    bridge.apply_cutoffs(actions)
+    assert events == []
     bridge.close()
     assert world.callback is None

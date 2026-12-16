@@ -11,8 +11,8 @@ from solvent.task_manager.safety_supervisor import (
 )
 
 
-def test_both_cutoffs_require_observation_before_rollback() -> None:
-    """B의 정지 관측 전에는 배정과 롤백을 막고 실제 모의량을 보존한다."""
+def test_both_cutoffs_require_observation_before_isolation() -> None:
+    """B의 정지 관측 전에는 배정과 잠금·청소 진행을 막고 실제 모의량을 보존한다."""
     run_id = 'integration-run'
     stations = ('A', 'B')
     facility = MockFacility()
@@ -54,6 +54,10 @@ def test_both_cutoffs_require_observation_before_rollback() -> None:
     snapshot = facility.query_station('B')
     assert supervisor.observe_station(run_id, snapshot.stamp_sec, StationObservation(
         'B', snapshot.valve_state == VALVE_OPEN, True, snapshot.volume_l, None, None))
-    assert any(action.kind == ActionKind.ROLLBACK_PIPE for action in supervisor.tick(1.75))
+    tick_actions = supervisor.tick(1.75)
+    # 유출 대응의 자동 해체는 사라졌다: 롤백 요청 없이 연결이 유지된다.
+    assert tick_actions == ()
+    assert supervisor.leak_phase == LeakPhase.INSPECT_SOURCE
+    assert facility.query_station('B').tank_id == 'B'
     assert facility.query_tank('A').volume_l == 10.0
     assert facility.query_tank('B').volume_l == 15.0
