@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(v0603cr3_tf_audit LANGUAGES CXX)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(tf2_msgs REQUIRED)
+add_executable(tf_gid_audit tf_gid_audit.cpp)
+target_compile_features(tf_gid_audit PRIVATE cxx_std_17)
+ament_target_dependencies(tf_gid_audit rclcpp tf2_msgs)

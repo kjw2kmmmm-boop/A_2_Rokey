@@ -1,0 +1,23 @@
+{
+  "status": "PASS_DIAGNOSTIC_ONLY",
+  "checks": {
+    "sim_complete": true,
+    "ros_complete": true,
+    "source_unchanged": true,
+    "sensor_valid": true,
+    "ros_checks": true,
+    "no_motion_or_traffic": true,
+    "exits_ok": true,
+    "writer_evidence_verified": true,
+    "tool_isolation_verified": true
+  },
+  "errors": [],
+  "map_alignment_recalibrated": false,
+  "p01_independent_landmarks_verified": false,
+  "traffic_permission": false,
+  "physical_navigation_verified": false,
+  "slam_mapping_verified": false,
+  "tool_integration_verified": false,
+  "diagnostic_scope": "master_localization_without_cleaning_tools",
+  "last_sim_progress": "first_sensor_packet_sent"
+}

@@ -1,0 +1,201 @@
+{
+  "status": "STATIC_TEST_COMPLETE",
+  "scene": "/home/rokey/ROKEY/fourwheel_v051_lab/results/v0600r2_integration.2kvT5L/model/ridgeback_m0609_v0600r2_candidate.usda",
+  "script_sha256": "a2e98a9610f67963725391fae4b2de2fa2c17715c2a52eed1a03079a06f7d598",
+  "candidate_sha256_expected": "ad1fcc7be025c62e54642555a554ff7c4a986978cdd814121be783dc8a49768a",
+  "motion_command": "zero wheel velocity only; no arm command",
+  "source_edits": false,
+  "baseline_runtime_com_m": [
+    0.003978094086050987,
+    -0.0007603827398270369,
+    0.3454006314277649
+  ],
+  "load_derived_com_delta_m": [
+    -0.071784470040331,
+    -0.010292213647934116,
+    0.0
+  ],
+  "candidate_com_m": [
+    -0.06780637595428002,
+    -0.011052596387761153,
+    0.3454006314277649
+  ],
+  "overlay_status": "SAVED",
+  "settle_s": 5,
+  "measure_s": 10,
+  "dt_s": 0.008333333333333333,
+  "limits": {
+    "support_sum_fraction_error": 0.1,
+    "wheel_min_n": 1.0,
+    "chassis_contact_max_n": 1.0,
+    "support_ratio_max": 1.2,
+    "wheel_fz_std_max_n": 30.0,
+    "support_center_max_mm": 10.0,
+    "stationary_xy_drift_max_mm": 2.0,
+    "roll_pitch_max_deg": 0.5,
+    "settled_z_range_max_mm": 1.0,
+    "stop_speed_max_m_s": 0.005,
+    "stop_yaw_rate_max_rad_s": 0.01
+  },
+  "team_sha256": "ffd5769c5524bec52d13cdb880d0e7fc4502d33009d37418534fac0df79176ef",
+  "candidate_sha256": "ad1fcc7be025c62e54642555a554ff7c4a986978cdd814121be783dc8a49768a",
+  "disabled_graph_roots_session_only": [
+    "/ROS2",
+    "/World/Graph/camera_graph"
+  ],
+  "base_authored_mass_kg": 165.8000030517578,
+  "base_com_authored": false,
+  "base_inertia_authored": false,
+  "authored_body_masses_kg": {
+    "/ridgeback/base_link": 165.8000030517578,
+    "/ridgeback/m0609_rg2_d455/base_link": 3.180000066757202,
+    "/ridgeback/m0609_rg2_d455/link_1": 5.019999980926514,
+    "/ridgeback/m0609_rg2_d455/link_2": 8.039999961853027,
+    "/ridgeback/m0609_rg2_d455/link_3": 3.5999999046325684,
+    "/ridgeback/m0609_rg2_d455/link_4": 3.569999933242798,
+    "/ridgeback/m0609_rg2_d455/link_5": 2.8299999237060547,
+    "/ridgeback/m0609_rg2_d455/link_6": 1.159999966621399,
+    "/ridgeback/m0609_rg2_d455/quick_changer": 0.05802030488848686,
+    "/ridgeback/m0609_rg2_d455/angle_bracket": 0.197570338845253,
+    "/ridgeback/m0609_rg2_d455/gripper_body": 0.5707794427871704,
+    "/ridgeback/m0609_rg2_d455/right_outer_knuckle": 0.04158368706703186,
+    "/ridgeback/m0609_rg2_d455/right_inner_finger": 0.03203868120908737,
+    "/ridgeback/m0609_rg2_d455/left_inner_knuckle": 0.024337518960237503,
+    "/ridgeback/m0609_rg2_d455/left_outer_knuckle": 0.04158368706703186,
+    "/ridgeback/m0609_rg2_d455/left_inner_finger": 0.03203868120908737,
+    "/ridgeback/m0609_rg2_d455/right_inner_knuckle": 0.024337518960237503,
+    "/ridgeback/front_left_wheel": 2.0,
+    "/ridgeback/front_left_v0547_carrier": 0.30000001192092896,
+    "/ridgeback/front_right_wheel": 2.0,
+    "/ridgeback/front_right_v0547_carrier": 0.30000001192092896,
+    "/ridgeback/rear_left_wheel": 2.0,
+    "/ridgeback/rear_left_v0547_carrier": 0.30000001192092896,
+    "/ridgeback/rear_right_wheel": 2.0,
+    "/ridgeback/rear_right_v0547_carrier": 0.30000001192092896
+  },
+  "nominal_total_mass_kg": 203.42229269817472,
+  "dof_indices": {
+    "wheel": [
+      14,
+      15,
+      16,
+      17
+    ],
+    "suspension": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "arm": [
+      5,
+      4,
+      2,
+      0,
+      1,
+      3
+    ]
+  },
+  "runtime_com": [
+    [
+      [
+        [
+          -0.06780637800693512,
+          -0.011052596382796764,
+          0.3454006314277649
+        ]
+      ]
+    ],
+    [
+      [
+        [
+          0.944681704044342,
+          0.3273276090621948,
+          -0.007909727282822132,
+          0.019252149388194084
+        ]
+      ]
+    ]
+  ],
+  "runtime_inertia": [
+    [
+      14.483222007751465,
+      -0.1311415135860443,
+      -0.1156691461801529,
+      -0.13114148378372192,
+      18.66055679321289,
+      0.017564773559570312,
+      -0.1156691163778305,
+      0.017564773559570312,
+      18.651248931884766
+    ]
+  ],
+  "runtime_mass": [
+    165.8000030517578
+  ],
+  "settled_arm_rad": [
+    -9.281538950745016e-07,
+    0.004738586489111185,
+    1.5817679166793823,
+    -0.00010821574687724933,
+    1.6004310846328735,
+    -3.91066862448497e-07
+  ],
+  "static": {
+    "samples": 1200,
+    "mean_floor_fz_n": {
+      "front_left": 511.5217430114746,
+      "front_right": 485.34448300679526,
+      "rear_left": 505.49249885559084,
+      "rear_right": 489.21857879638674
+    },
+    "std_floor_fz_n": {
+      "front_left": 0.014064021857408248,
+      "front_right": 0.028994504673178278,
+      "rear_left": 0.012189854483116467,
+      "rear_right": 0.007956139102739304
+    },
+    "min_floor_fz_n": 485.2167663574219,
+    "low_contact_fraction": 0.0,
+    "total_mean_fz_n": 1991.5773036702474,
+    "support_sum_fraction_error": 0.0020021258639821697,
+    "max_min_mean_ratio": 1.0539354230267677,
+    "nominal_support_center_mm": [
+      0.34519992147945877,
+      5.872380693456782
+    ],
+    "support_center_is_not_direct_com": true,
+    "max_chassis_floor_fz_n": 0.0,
+    "peak_xy_drift_mm": 0.0009765346872843854,
+    "max_roll_pitch_deg": 0.02011275507555131,
+    "settled_z_range_mm": 0.00035762786865234375,
+    "max_speed_m_s": 0.0018364906950877943,
+    "max_yaw_rate_rad_s": 0.00012212803994771093,
+    "suspension_near_limit_fraction": 0.0,
+    "max_abs_suspension_mm": 0.2447450824547559,
+    "settled_position_m": [
+      -0.0014840960502624512,
+      -0.015015079639852047,
+      0.03715524077415466
+    ],
+    "max_arm_change_deg": 0.0011692759421929513
+  },
+  "checks": {
+    "contact": true,
+    "support_total": true,
+    "chassis_clear": true,
+    "load_balance": true,
+    "load_std": true,
+    "support_center": true,
+    "stationary": true,
+    "tilt": true,
+    "z_stability": true,
+    "suspension_limits": true,
+    "arm_stability": true
+  },
+  "static_targets_pass": true,
+  "candidate_unchanged": true,
+  "team_unchanged": true,
+  "balanced_usd": "/home/rokey/ROKEY/fourwheel_v051_lab/results/v0601r1_balance.RY3s2n/static/ridgeback_m0609_v0601r1_balanced.usda",
+  "balanced_sha256": "2b4951a873c930443948742c6cfd75f0dbac46722d9581953b575be59643953b"
+}

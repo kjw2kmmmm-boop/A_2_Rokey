@@ -1,0 +1,42 @@
+{
+  "source_archive": "v0603d_plan_motion.gvypLc.tar.gz",
+  "map_png_sha256": "1d6c5d58b9901b229fef25a2f48cede085e425a18112bb50e0cdf778dd64bd25",
+  "map_png_hash_matches_record": true,
+  "radius_m": 0.75,
+  "scan_points": 836,
+  "live_costmap_verified": false,
+  "replay": [
+    {
+      "distance_m": 0.75,
+      "map_pass": false,
+      "reason": "blocked_cell=60,127,value=100",
+      "conservative_grid_margin_m": -0.009952218095785947,
+      "archived_scan_min_distance_m": 0.7687866708583481,
+      "archived_scan_pass": true
+    },
+    {
+      "distance_m": 0.6,
+      "map_pass": true,
+      "reason": "clear",
+      "conservative_grid_margin_m": 0.13998243710676017,
+      "archived_scan_min_distance_m": 0.9187862460247446,
+      "archived_scan_pass": true
+    },
+    {
+      "distance_m": 0.5,
+      "map_pass": true,
+      "reason": "clear",
+      "conservative_grid_margin_m": 0.23964466094067294,
+      "archived_scan_min_distance_m": 0.9992515449852464,
+      "archived_scan_pass": true
+    },
+    {
+      "distance_m": 0.4,
+      "map_pass": true,
+      "reason": "clear",
+      "conservative_grid_margin_m": 0.23964466094067294,
+      "archived_scan_min_distance_m": 0.9992515449852464,
+      "archived_scan_pass": true
+    }
+  ]
+}

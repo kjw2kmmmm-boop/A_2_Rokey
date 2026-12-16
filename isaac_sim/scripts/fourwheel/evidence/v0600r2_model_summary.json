@@ -1,0 +1,136 @@
+{
+  "status": "AUTHORED_CANDIDATE_READY_PREVIEW_ONLY",
+  "motion_test": false,
+  "source_edits": false,
+  "notes": [
+    "Latest body, SDF collider, arm, LiDAR and camera subtrees retained. No old base COM/inertia copied.",
+    "Legacy ridgeback_drive graph disabled; shared arm command routing must be restored separately. Do not use as a team runtime model yet.",
+    "Ground Truth odometry graph remains authored; no EKF or hybrid controller is connected.",
+    "No Play or dynamic test. Check collider clearances, effective COM/inertia, support loads and articulation at next stage.",
+    "Candidate uses absolute team asset sublayer path; inspect on same GPU PC. Preview floor is not warehouse floor."
+  ],
+  "source": {
+    "team": "/home/rokey/ROKEY/A_2_Rokey_packages/isaac_sim/assets/ridgeback_m0609/ridgeback_m0609.usd",
+    "team_sha256": "ffd5769c5524bec52d13cdb880d0e7fc4502d33009d37418534fac0df79176ef",
+    "old": "/home/rokey/ROKEY/fourwheel_v051_lab/ridgeback_m0609/v0527_com_centered/ridgeback_m0609_4wheel_v051_test.usda",
+    "old_sha256": "4fea35516a1b909842e6b1c23a43a564477e35752519684c9506ac3c79f83757"
+  },
+  "git_head": "5f38f811ef765931016310768b2f5f514474bc4d",
+  "composition_checks": {
+    "team_source": {
+      "method": "PrimIndex.localErrors (active prims)",
+      "errors": []
+    },
+    "old_source": {
+      "method": "PrimIndex.localErrors (active prims)",
+      "errors": []
+    },
+    "composed_source": {
+      "method": "PrimIndex.localErrors (active prims)",
+      "errors": []
+    },
+    "candidate_before_save": {
+      "method": "PrimIndex.localErrors (active prims)",
+      "errors": []
+    },
+    "candidate_reopened": {
+      "method": "PrimIndex.localErrors (active prims)",
+      "errors": []
+    }
+  },
+  "mass": {
+    "team_base_original_kg": 175.0,
+    "candidate_base_kg": 165.8,
+    "nominal_total_kg": 203.4222895987332,
+    "preload_m": -0.004763301652408932,
+    "com_inertia": "latest geometry auto; no old COM correction applied"
+  },
+  "wheels": [
+    {
+      "wheel": "/ridgeback/front_left_wheel",
+      "carrier": "/ridgeback/front_left_v0547_carrier",
+      "joint": "/ridgeback/front_left_wheel_joint",
+      "suspension_joint": "/ridgeback/front_left_v0547_suspension_joint",
+      "mount_m": [
+        0.319,
+        0.2755,
+        0.05
+      ]
+    },
+    {
+      "wheel": "/ridgeback/front_right_wheel",
+      "carrier": "/ridgeback/front_right_v0547_carrier",
+      "joint": "/ridgeback/front_right_wheel_joint",
+      "suspension_joint": "/ridgeback/front_right_v0547_suspension_joint",
+      "mount_m": [
+        0.319,
+        -0.2755,
+        0.05
+      ]
+    },
+    {
+      "wheel": "/ridgeback/rear_left_wheel",
+      "carrier": "/ridgeback/rear_left_v0547_carrier",
+      "joint": "/ridgeback/rear_left_wheel_joint",
+      "suspension_joint": "/ridgeback/rear_left_v0547_suspension_joint",
+      "mount_m": [
+        -0.319,
+        0.2755,
+        0.05
+      ]
+    },
+    {
+      "wheel": "/ridgeback/rear_right_wheel",
+      "carrier": "/ridgeback/rear_right_v0547_carrier",
+      "joint": "/ridgeback/rear_right_wheel_joint",
+      "suspension_joint": "/ridgeback/rear_right_v0547_suspension_joint",
+      "mount_m": [
+        -0.319,
+        -0.2755,
+        0.05
+      ]
+    }
+  ],
+  "preview_floor_z_m": 0.011716775920490169,
+  "last_completed_step": "reopened_structure_checks",
+  "body_collider_bounds": [
+    {
+      "path": "/ridgeback/base_link/collisions/mesh_0",
+      "min_z_m": 0.04140828251088006,
+      "clearance_to_preview_floor_m": 0.02969150659038989
+    },
+    {
+      "path": "/ridgeback/base_link/collisions/mesh_5",
+      "min_z_m": 0.3112667918265664,
+      "clearance_to_preview_floor_m": 0.2995500159060762
+    },
+    {
+      "path": "/ridgeback/base_link/upper_housing/node_/mesh_",
+      "min_z_m": 0.3144467620262581,
+      "clearance_to_preview_floor_m": 0.30272998610576796
+    }
+  ],
+  "floor_overlap_candidates": [],
+  "floor_clearance_is_aabb_only": true,
+  "protected_subtrees": {
+    "/ridgeback/base_link/upper_housing": true,
+    "/ridgeback/m0609_rg2_d455": true,
+    "/ridgeback/base_link/lidar_2d": true,
+    "/ridgeback/FixedJoint_Base_M0609": true,
+    "/ROS2/ros_lidar": true,
+    "/ROS2/transform_tree_odometry": true,
+    "/World/Graph/camera_graph": true
+  },
+  "reopened_protected_subtrees": {
+    "/ridgeback/base_link/upper_housing": true,
+    "/ridgeback/m0609_rg2_d455": true,
+    "/ridgeback/base_link/lidar_2d": true,
+    "/ridgeback/FixedJoint_Base_M0609": true,
+    "/ROS2/ros_lidar": true,
+    "/ROS2/transform_tree_odometry": true,
+    "/World/Graph/camera_graph": true
+  },
+  "reopened_joint_topology_pass": true,
+  "candidate": "/home/rokey/ROKEY/fourwheel_v051_lab/results/v0600r2_integration.2kvT5L/model/ridgeback_m0609_v0600r2_candidate.usda",
+  "candidate_sha256": "ad1fcc7be025c62e54642555a554ff7c4a986978cdd814121be783dc8a49768a"
+}

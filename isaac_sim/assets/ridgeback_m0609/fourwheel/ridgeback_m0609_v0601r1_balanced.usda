@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "ridgeback"
+    metersPerUnit = 1
+    subLayers = [
+        @ridgeback_m0609_v0600r2_candidate.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "ridgeback"
+{
+    over "base_link"
+    {
+        point3f physics:centerOfMass = (-0.06780638, -0.011052596, 0.34540063)
+    }
+}
+

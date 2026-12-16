@@ -1,0 +1,226 @@
+{
+  "goal_pass": false,
+  "checks": {
+    "sim_complete": true,
+    "transport": true,
+    "finish_ack": true,
+    "all_four_goals": false,
+    "sources_unchanged": true,
+    "sensors": true,
+    "no_curves": true,
+    "stop_interlock": true,
+    "final_stop": true,
+    "physical_critical": true
+  },
+  "goals": [
+    {
+      "index": 1,
+      "mode": "straight",
+      "target": 0.5,
+      "estimated_achieved": 0.4964850050720297,
+      "estimated_error": 0.003514994927970305,
+      "estimated_lateral": 9.023526950016279e-05,
+      "estimated_yaw": 0.0005285608300298364,
+      "start_t": 1.0083333859220147,
+      "end_t": 9.308333818800747,
+      "corrections": 0,
+      "sensor_pass": true,
+      "actual_achieved": 0.4918392387974024,
+      "actual_error": -0.008160761202597622,
+      "actual_lateral_m": -5.214859262502616e-06,
+      "actual_yaw_deg": 0.0009240008334519846,
+      "center_peak_m": 0.49408538370791666,
+      "center_final_m": 0.4918392388250484,
+      "actual_goal_pass": true,
+      "stop_pass": true
+    },
+    {
+      "index": 2,
+      "mode": "pivot",
+      "target": 1.5707963267948966,
+      "estimated_achieved": 1.5604205078643003,
+      "estimated_error": 0.010375818930596248,
+      "estimated_lateral": 0.0019386103867356183,
+      "estimated_yaw": 1.5604205078643003,
+      "start_t": 9.35833382140845,
+      "end_t": 32.808335044421256,
+      "corrections": 0,
+      "sensor_pass": true,
+      "actual_achieved": 1.5606981024487065,
+      "actual_error": -0.01009822434619001,
+      "actual_lateral_m": 0.0018036825721000817,
+      "actual_yaw_deg": 89.42141436438706,
+      "center_peak_m": 0.01843116802208512,
+      "center_final_m": 0.006660270786013582,
+      "actual_goal_pass": true,
+      "stop_pass": true
+    },
+    {
+      "index": 3,
+      "mode": "straight",
+      "target": -0.4,
+      "estimated_achieved": -0.4076783293545614,
+      "estimated_error": 0.007678329354561364,
+      "estimated_lateral": -5.371342092806795e-05,
+      "estimated_yaw": -0.0005112771733839505,
+      "start_t": 32.85833504702896,
+      "end_t": 41.95833552163094,
+      "corrections": 0,
+      "sensor_pass": true,
+      "actual_achieved": -0.40715387867621977,
+      "actual_error": -0.007153878676219749,
+      "actual_lateral_m": -6.926051373824099e-05,
+      "actual_yaw_deg": -0.015989309307165515,
+      "center_peak_m": 0.40722605085353003,
+      "center_final_m": 0.4071538845671359,
+      "actual_goal_pass": true,
+      "stop_pass": true
+    },
+    {
+      "index": 4,
+      "mode": "pivot",
+      "target": -1.5707963267948966,
+      "estimated_achieved": -1.5721914082455495,
+      "estimated_error": 0.001395081450652924,
+      "estimated_lateral": -0.0011393192240141715,
+      "estimated_yaw": -1.5721914082455495,
+      "start_t": 42.008335524238646,
+      "end_t": 69.2583369454369,
+      "corrections": 1,
+      "sensor_pass": true,
+      "actual_achieved": -1.5883118176481132,
+      "actual_error": -0.017515490853216686,
+      "actual_lateral_m": -0.003037455609690588,
+      "actual_yaw_deg": -91.00356370198931,
+      "center_peak_m": 0.016724127510101747,
+      "center_final_m": 0.004988383366393576,
+      "actual_goal_pass": false,
+      "stop_pass": true
+    }
+  ],
+  "physical_checks": {
+    "wheel_contact": true,
+    "chassis_clear": true,
+    "suspension_limits": true,
+    "tilt": true,
+    "height_change": false,
+    "load_std": true
+  },
+  "note": "Isolated canonical ROS topic/TF test; actual team NAV gate; no map/costmap, Nav2, TM zone permission or arm motion. Strict physical checks reported separately.",
+  "team_interface": {
+    "topic_publishers": {
+      "/odom": 1,
+      "/tf": 1,
+      "/clock": 1,
+      "/phase1_b/authorized_cmd_vel": 1
+    },
+    "odom_stamps": 1388,
+    "tf_stamps": 1388,
+    "clock_stamps": 1388,
+    "matched_stamps": 1388,
+    "pose_mismatches": 0,
+    "unexpected_tf": 0,
+    "pass": true,
+    "test_only_gate_bypass": false
+  },
+  "gate_test": {
+    "idle_ack": true,
+    "idle_probe_sent": 10,
+    "nav_ack": true,
+    "final_idle_ack": true,
+    "nonzero_authorized": 1097,
+    "forbidden_authorized": 0,
+    "owner_events": [
+      {
+        "session": null,
+        "owner": "IDLE",
+        "fault": false
+      },
+      {
+        "session": "2bc82a271084f393331a5e375d2b8b1a",
+        "owner": "IDLE",
+        "fault": false
+      },
+      {
+        "session": "2bc82a271084f393331a5e375d2b8b1a",
+        "owner": "NAV",
+        "fault": false
+      },
+      {
+        "session": "2bc82a271084f393331a5e375d2b8b1a",
+        "owner": "IDLE",
+        "fault": false
+      }
+    ],
+    "raw_publishers": 1,
+    "owner_state_publishers": 1,
+    "gate_endpoint_identity": true,
+    "pass": true
+  },
+  "standard_preflight": {
+    "status": "ISOLATED_GATE_TEST_READY",
+    "checks": {
+      "clean_worktree": true,
+      "standard_exact": true,
+      "gate_exact": true,
+      "runtime_tree_matches_base": true
+    },
+    "documents": {
+      "docs/INTEGRATION_STANDARD.md": {
+        "expected": "f0553e416f00731957b36c0730e340c16e36e80c",
+        "actual": "f0553e416f00731957b36c0730e340c16e36e80c",
+        "pass": true
+      },
+      "docs/PHYSICAL_ENVIRONMENT_STANDARD.md": {
+        "expected": "81c1c70a5f022035639ebe0240079755348d588d",
+        "actual": "81c1c70a5f022035639ebe0240079755348d588d",
+        "pass": true
+      },
+      "docs/ROS_INTERFACE_STANDARD.md": {
+        "expected": "e628f02728ebe76734a9fac4c6ecf3f9ce9cca42",
+        "actual": "e628f02728ebe76734a9fac4c6ecf3f9ce9cca42",
+        "pass": true
+      },
+      "docs/INTEGRATION_CHECKLIST.md": {
+        "expected": "211d22d2841f94761ef01b5be1e89e49a097750f",
+        "actual": "211d22d2841f94761ef01b5be1e89e49a097750f",
+        "pass": true
+      },
+      "AGENTS.md": {
+        "expected": "c67161f51a0645f25ee0e4b3ce29085069e99c00",
+        "actual": "c67161f51a0645f25ee0e4b3ce29085069e99c00",
+        "pass": true
+      },
+      "README.md": {
+        "expected": "53c9b57ba1832cfd0742870279ca1e696869f1da",
+        "actual": "53c9b57ba1832cfd0742870279ca1e696869f1da",
+        "pass": true
+      }
+    },
+    "gate_files": {
+      "src/solvent/solvent/phase1_b/control_gate.py": {
+        "expected": "6c1b473a3df06e48909f820e54087359c493a95e",
+        "actual": "6c1b473a3df06e48909f820e54087359c493a95e",
+        "pass": true
+      },
+      "src/solvent/solvent/phase1_b/contract.py": {
+        "expected": "c28ee4a98a7e48a0b4a40caaef95169afc3ca746",
+        "actual": "c28ee4a98a7e48a0b4a40caaef95169afc3ca746",
+        "pass": true
+      }
+    },
+    "pending": [
+      "P-01 common three-point map/world calibration",
+      "P-02/P-05 measured footprints and swept bounds",
+      "B-02/B-05 agreed zone and versioned path permission transport",
+      "P-04 shared traffic and stopping margins",
+      "master_status with real map TF and arm feedback",
+      "ENV-03 supply cutoff/clean/verify/recovery"
+    ],
+    "head": "5f38f811ef765931016310768b2f5f514474bc4d",
+    "branch": "packages",
+    "standard_commit": "fad455be3779bb45ad1ec2f52ff2e47b6722f007"
+  },
+  "basic_motion_pass": false,
+  "interface_pass": false
+}
