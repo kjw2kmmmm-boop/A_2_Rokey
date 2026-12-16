@@ -25,9 +25,9 @@ sys.path[:0] = [str(HERE), str(HERE.parent / 'assets' / 'contamination')]
 from isaac_common.app import open_stage, start_simulation_app  # noqa: E402
 
 SCENE = HERE.parent / 'scenes' / 'ridgeback_m0609_navigation.usda'
-LEAK_XY = (1.8, 6.0)                          # 로봇 시작 위치(1, 6)에서 정면 0.8 m
+LEAK_XY = (2.1, 6.0)                          # 로봇 시작 위치(1, 6)에서 정면 1.1 m
 DIAMETER_M = 0.30
-AREA = [0.74, -0.145, 0.86, 0.145]            # 위 누출에 대한 head_center_area 결과 (base_link, m)
+AREA = [1.04, -0.145, 1.16, 0.145]            # 위 누출에 대한 head_center_area 결과 (base_link, m)
 HOME_Q = [0.0, -1.571, 2.007, 0.0, 1.309, 0.0]   # amr_control.yaml home_joints_rad
 STEP_SEC = 1.0 / 60.0                         # 한 프레임에 나가는 시뮬레이션 시간
 HOME_SEC, SETTLE_SEC, END_SEC = 4.0, 1.0, 2.0      # 시뮬레이션 시간
@@ -143,6 +143,8 @@ def run(app, laptop: Laptop, video: Path, mode: str) -> str:
     import omni.usd
     stage = omni.usd.get_context().get_stage()
     laptop.say('1/4 씬 열림')
+    import two_tool_clean
+    two_tool_clean.prepare()          # 재생 전에 도구를 로봇에 단다
     if mode == 'full':
         import valve_sim_setup
         builtins._leak_valve_sim = valve_sim_setup.start()

@@ -33,8 +33,8 @@ SHARE = Path(get_package_share_directory('solvent'))
 PHASE_TIMEOUTS = {'inspect_source_timeout_sec': 600.0, 'tool_ready_timeout_sec': 400.0,
                   'cleaning_timeout_sec': 400.0}
 # 도구를 집고 돌려놓는 시간까지. 안쪽(arm_control.yaml physical_clean_timeout_sec)부터 차례로 길어야 한다
-PHYSICAL_CLEAN_TIMEOUT = {'clean_timeout_sec': 900.0}
-PHYSICAL_PHASE_TIMEOUT = {'cleaning_timeout_sec': 1000.0}
+PHYSICAL_CLEAN_TIMEOUT = {'clean_timeout_sec': 1600.0}
+PHYSICAL_PHASE_TIMEOUT = {'cleaning_timeout_sec': 1700.0}
 # goal_timeout_sec 는 실제 시간이라 시뮬레이션이 느리면(실시간의 13%) 기본 120초로는 주입이 끝나기 전에 실패한다
 MOCK_WORLD = {'auto_respond': False, 'goal_timeout_sec': 1800.0}
 # 실제 시간으로 재는 제한. slow_sim:=N 이면 N 배로 늘린다

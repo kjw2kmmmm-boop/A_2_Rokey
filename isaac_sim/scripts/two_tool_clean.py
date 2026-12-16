@@ -141,10 +141,18 @@ class TwoToolClean(base_demo.CleanFloorDemo):
             inner = points[np.abs(points[:, 0]).argmin()]
             finger = rigid(usd.world_transform(self.stage, path))
             self.finger_faces.append((path, np.linalg.inv(finger) @ np.linalg.inv(link6) @ np.array([*inner, 1.0])))
+        self.rg2_asset_drive = self._set_rg2_drive(RG2_DRIVE)
+        UsdPhysics.DriveAPI(self.finger_joint, 'angular').GetTargetPositionAttr().Set(RG2_OPEN_DEG)
+
+    def _set_rg2_drive(self, values: tuple) -> tuple:
+        """RG2 드라이브 (강성, 감쇠, 최대 힘)를 바꾸고 전 값을 돌려준다."""
+        from pxr import UsdPhysics
         drive = UsdPhysics.DriveAPI(self.finger_joint, 'angular')
-        for attr, value in zip((drive.GetStiffnessAttr(), drive.GetDampingAttr(), drive.GetMaxForceAttr()), RG2_DRIVE):
+        attrs = (drive.GetStiffnessAttr(), drive.GetDampingAttr(), drive.GetMaxForceAttr())
+        before = tuple(attr.Get() for attr in attrs)
+        for attr, value in zip(attrs, values):
             attr.Set(value)
-        drive.GetTargetPositionAttr().Set(RG2_OPEN_DEG)
+        return before
 
     def _drive_fingers(self, closed: bool, dt: float):
         """RG2 를 close_sec 동안 여닫는다. 닫힌 목표는 블록보다 안쪽이라 정해진 힘으로 누르고 있게 된다."""
@@ -185,7 +193,7 @@ class TwoToolClean(base_demo.CleanFloorDemo):
 
     def _prepare_tool(self, name: str):
         """도구를 거치 자세에 놓고, 볼 관절 제한·수평 유지·잠금 관절을 맞춘다."""
-        from pxr import Gf, UsdPhysics
+        from pxr import UsdPhysics
         tool, prims = self.tools[name], TOOL_PRIMS[name]
         base = rigid(usd.world_transform(self.stage, self.base_path))
         ball = UsdPhysics.SphericalJoint(self.stage.GetPrimAtPath(prims.ball))
@@ -213,10 +221,18 @@ class TwoToolClean(base_demo.CleanFloorDemo):
         old = self.stage.GetPrimAtPath(prims.upright)
         if old.IsValid() and old.IsA(UsdPhysics.Joint):
             phys.set_joint_enabled(self.stage, prims.upright, False)
+        prims.head_rest = np.linalg.inv(base) @ rigid(usd.world_transform(self.stage, prims.head))
+        prims.ball_local = local
+        self._make_upright(name, base)
+        self._fit_grip_collider(name)
+
+    def _make_upright(self, name: str, base: np.ndarray):
+        """헤드를 월드 기준으로 수평하게 잡는 관절. base: 지금 차체 자세 (헤드 방향 0° 의 기준)."""
+        from pxr import Gf, UsdPhysics
+        prims = TOOL_PRIMS[name]
         joint = UsdPhysics.Joint.Define(self.stage, f'{ROOT}/{name}_Upright')
         joint.CreateBody1Rel().SetTargets([prims.head])               # body0 이 없으면 월드
-        head = rigid(usd.world_transform(self.stage, prims.head))
-        for attr, rot in ((joint.CreateLocalRot0Attr(), head[:3, :3] @ X_TO_Z[:3, :3]),
+        for attr, rot in ((joint.CreateLocalRot0Attr(), (base @ prims.head_rest)[:3, :3] @ X_TO_Z[:3, :3]),
                           (joint.CreateLocalRot1Attr(), X_TO_Z[:3, :3])):
             w, x, y, z = rot_to_quat_wxyz(rot)
             attr.Set(Gf.Quatf(float(w), Gf.Vec3f(float(x), float(y), float(z))))
@@ -232,8 +248,6 @@ class TwoToolClean(base_demo.CleanFloorDemo):
             create(value)
         drive.CreateTargetPositionAttr(0.0)
         prims.drive = drive
-        prims.ball_local = local
-        self._fit_grip_collider(name)
 
     def _lock_base(self, base_world: np.ndarray):
         """차체를 지금 자리에 고정한다 (팔을 뻗을 때 밀리지 않게)."""
@@ -372,10 +386,13 @@ class TwoToolClean(base_demo.CleanFloorDemo):
         if self.state == 'PLANNING':
             if self.future.done():
                 self.plan, reports = self.future.result()
+                self.hand_deg = {report['tool']: report['hand_deg'] for report in reports}
                 for report in reports:
                     print(f"[두 도구] {report['tool']}: 줄 {len(report['lanes'])}개, "
                           f"최소 틈 {report['min_clearance_m'] * 1000:.0f} mm ({report['where']})")
                 print(f'[두 도구] 전체 {self.plan.duration_sec:.0f}초')
+                with self.edit():
+                    self._before_motion()
                 self._set_state('CLEANING')
             elif time.monotonic() > self.plan_deadline:
                 raise RuntimeError('경로 계산이 제한 시간 안에 끝나지 않았습니다')
@@ -402,10 +419,17 @@ class TwoToolClean(base_demo.CleanFloorDemo):
         if self.t >= self.plan.duration_sec:
             with self.edit():
                 self._leave(self.segment_index)
+                self._after_motion()
             left = sum(1 for cell in self.cells if cell['depth'] > 0)
             self._set_state('DONE', f'남은 누출 셀 {left}/{len(self.cells)}')
             self.loop.stop()
             self.worker.shutdown(wait=False)
+
+    def _before_motion(self):
+        """경로가 나온 뒤 팔이 움직이기 직전에 할 일."""
+
+    def _after_motion(self):
+        """두 도구를 모두 반납한 뒤 할 일."""
 
     def _align_to_slot(self, seg, dt: float):
         """홈 앞에 멈춘 동안 도구가 계획에서 어긋난 만큼 손을 옮긴다. 놓을 때까지 유지하고 손을 빼며 되돌린다."""
@@ -443,6 +467,9 @@ class TwoToolClean(base_demo.CleanFloorDemo):
 
     def _take_tool(self, name: str):
         """손가락이 블록을 물었는지 보고, 손과 묶은 뒤 거치대 잠금을 푼다 (묶기 전에 풀면 떨어진다)."""
+        tool = self.tools[name]
+        width = plan_lib.jaw_width_m(tool, self.hand_deg[name])          # 손을 돌려 잡으면 블록의 다른 폭을 문다
+        self.params.tool.grip_block_m = (tool.grip_block_m[0], width, tool.grip_block_m[2])
         if not self._check_grip():
             raise RuntimeError(f'{self.tools[name].label} 손잡이를 쥐지 못했습니다')
         palm = rigid(self._body_world(self.palm_path))
@@ -506,6 +533,97 @@ class TwoToolClean(base_demo.CleanFloorDemo):
         if self.spill is not None and self.cleaning_on:
             self.spill.end_cleaning()
         self.cleaning_on = False
+
+
+class RequestedClean(TwoToolClean):
+    """
+    풀사이클용 (leak_clean_bridge.py 가 쓴다): 도구는 Play 전에 로봇에 달아 두고, 청소는 요청이 올 때마다 한다.
+
+    쉬는 동안에는 헤드를 차체에 고정하고 월드 기준 관절은 없앤다 (있으면 차체가 움직이고 도는 것을 막는다).
+    RG2 드라이브도 원래 값으로 돌려놓는다 (밸브 작업에 쓴다). 차체 고정은 부르는 쪽이 한다.
+    """
+
+    def __init__(self, params=None):
+        """시뮬레이션을 멈추고 두 도구를 로봇의 거치대에 단다. 다시 재생하는 것은 부르는 쪽이 한다."""
+        super().__init__(params=params)
+        self.fail_reason, self.kept = '', 1.0
+        with self.edit():
+            self._rest(lambda path: rigid(usd.world_transform(self.stage, path)))
+        self.state = 'IDLE'
+
+    def _rest(self, pose):
+        """쉬는 상태로. pose(경로): 강체의 지금 월드 자세 4x4."""
+        base = pose(self.base_path)
+        for name, prims in TOOL_PRIMS.items():
+            usd.remove_prim_if_exists(self.stage, f'{ROOT}/{name}_Upright')
+            phys.create_fixed_joint(self.stage, f'{ROOT}/{name}_HeadLock', self.base_path, prims.head,
+                                    np.linalg.inv(base) @ pose(prims.head))
+        self._set_rg2_drive(self.rg2_asset_drive)
+
+    def _before_motion(self):
+        self._drive_fingers(True, 1e-3)                                # 다음 프레임의 '벌림'이 새 값으로 전달되게
+        self._set_rg2_drive(RG2_DRIVE)
+        for name in TOOL_PRIMS:
+            self._make_upright(name, self.base_world)
+            phys.set_joint_enabled(self.stage, f'{ROOT}/{name}_HeadLock', False)
+
+    def _after_motion(self):
+        self._rest(lambda path: rigid(self._body_world(path)))
+
+    def begin(self, grid, start_q, spill=None):
+        """
+        요청 한 건을 시작한다. 재생 중이고 차체가 고정돼 있어야 한다. 바닥에 물체가 있으면 RuntimeError.
+
+        grid: 닦을 격자 (base_link, plan_lib.wet_grid 결과), start_q: 지금 팔 관절 (rad 6개).
+        """
+        if self.held or self.state in ('PLANNING', 'CLEANING'):
+            raise RuntimeError('앞 청소가 끝나지 않았습니다')
+        self.spill, self.plan, self.active, self.fail_reason, self.kept = spill, None, None, '', 1.0
+        self.t, self.bad_sec, self.segment_index = 0.0, 0.0, -1
+        self.grip_closed_frac, self.failed, self.align_m = 0.0, False, np.zeros(3)
+        self.base_world = self._body_world(self.base_path)
+        lanes = {name: plan_lib.grid_lanes(grid, tool, self.motion) for name, tool in self.tools.items()}
+        self.motion.floor_z_m = self._checked_floor(lanes)
+        self.worker = ThreadPoolExecutor(max_workers=1)                # 멈춘 요청의 계산이 남아 있어도 기다리지 않는다
+        self.future = self.worker.submit(self._plan, grid, np.asarray(start_q, float))
+        self.plan_deadline = time.monotonic() + PLAN_TIMEOUT_SEC
+        self._set_state('PLANNING')
+        self.loop.start()
+
+    def _checked_floor(self, lanes: dict) -> float:
+        """두 도구의 헤드가 닿을 줄 양 끝이 모두 바닥인지 보고, 그 높이(base_link)의 가운데 값을 돌려준다."""
+        heights = []
+        for name, rows in lanes.items():
+            half = self.tools[name].stroke_head_m()[0] / 2
+            heights += [self._floor_under(self.base_world, x, y)
+                        for y, near, far in rows for x in (near - half, far + half)]
+        return float(np.median(heights))
+
+    def _plan(self, grid, start_q):
+        """다른 스레드: 경로 계산. 손이 안 닿아 줄였으면 남은 자리는 다음 회차가 닦는다."""
+        plan, reports, self.kept = plan_lib.plan_reachable(self.model, self.motion, grid, start_q)
+        return plan, reports
+
+    def _fail(self, reason: str):
+        self.fail_reason = self.fail_reason or reason                  # 처음 이유가 원인이다
+        super()._fail(reason)
+
+    def dock_confirmed(self) -> bool:
+        """손이 비었고 두 도구가 모두 거치 자리에 있는지."""
+        errors = [np.linalg.norm(self._handle_in_base(name)[0] - np.array(tool.ball_rest_m))
+                  for name, tool in self.tools.items()]
+        return not self.held and max(errors) <= RETURN_ERROR_LIMIT_M
+
+
+def prepare() -> RequestedClean:
+    """풀사이클 준비: 재생하기 전에 불러 두 도구를 로봇에 단다. leak_clean_bridge.py 가 이어서 쓴다."""
+    import builtins
+    previous = getattr(builtins, '_leak_cleaner', None)
+    builtins._leak_cleaner = None
+    if previous is not None:
+        previous.stop()
+    builtins._leak_cleaner = RequestedClean()
+    return builtins._leak_cleaner
 
 
 def start(diameter_m: float = 0.65, spill=None, params=None) -> TwoToolClean:

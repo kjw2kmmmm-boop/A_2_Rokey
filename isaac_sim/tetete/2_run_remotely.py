@@ -58,7 +58,7 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         return folder
 
     def stop_previous():
-        for name in ('_leak_clean_bridge', '_leak_scenario', '_leak_valve_sim'):
+        for name in ('_leak_clean_bridge', '_leak_cleaner', '_leak_scenario', '_leak_valve_sim'):
             previous = getattr(builtins, name, None)
             setattr(builtins, name, None)
             if previous is not None:
@@ -115,20 +115,21 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         sys.path[:] = [p for p in sys.path if not str(p).startswith(str(base))]
         sys.path[:0] = [str(scripts), str(assets)]
         # 전에 읽은 같은 이름의 코드가 남아 있으면 새 코드가 안 쓰인다
-        ours = {p.stem for p in (*scripts.glob('*.py'), *assets.glob('*.py'))} | {'isaac_common'}
+        ours = {p.stem for p in (*scripts.glob('*.py'), *assets.glob('*.py'))} | {'isaac_common', 'solvent'}
         for name in [n for n in sys.modules if n.split('.')[0] in ours]:
             del sys.modules[name]
         importlib.invalidate_caches()
+        # 재생(valve_sim_setup 이 한다) 전에 달아야 한다. 떨어져 있으면 도구의 관절이 로봇을 시작 자리에서 끌어낸다
+        importlib.import_module('two_tool_clean').prepare()
+        say('3) 청소 도구 2개: 로봇에 달림')
         builtins._leak_valve_sim = importlib.import_module('valve_sim_setup').start()
-        say('3) 로봇팔·밸브 연결: 켜짐')
+        say('4) 로봇팔·밸브 연결: 켜짐')
         importlib.import_module('cctv_ros2_bridge')     # import 하면 바로 시작한다
-        say('4) CCTV 4대: 켜짐')
+        say('5) CCTV 4대: 켜짐')
         importlib.import_module('leak_scenario')        # import 하면 바로 시작한다
-        say('5) 누출 만들기: 켜짐')
+        say('6) 누출 만들기: 켜짐')
         importlib.import_module('leak_clean_bridge')    # import 하면 바로 시작한다
-        bridge = builtins._leak_clean_bridge
-        preview = bridge.stage.GetPrimAtPath(f'{bridge.base_path}/CleanToolPreview')
-        say(f'6) 실제 도구 청소: 켜짐 (로봇에 청소기 {"달림" if preview.IsValid() else "못 달음, Isaac 콘솔 확인"})')
+        say('7) 두 도구 청소 연결: 켜짐')
 
     say(f'PC {socket.gethostname()}, ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}')
     try:
