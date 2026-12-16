@@ -61,6 +61,13 @@ def run(initial_angle_deg: float | None = None):
     return _ACTIVE_CTRL
 
 
+def run_demo(opening_deg: float = 30.0):
+    """North_1 시연용 개방각을 실제 관절의 음수 방향으로 변환한다."""
+    if not 30.0 <= opening_deg <= 45.0:
+        raise ValueError("시연 개방각은 30~45도입니다.")
+    return run(initial_angle_deg=-float(opening_deg))
+
+
 def set_angle(deg: float) -> None:
     """Set North_1 BottomHandle xformOp:rotateZ (0 to -90 deg) for quick testing."""
     import omni.usd

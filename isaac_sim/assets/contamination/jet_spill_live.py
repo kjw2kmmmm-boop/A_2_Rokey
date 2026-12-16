@@ -14,6 +14,9 @@ DROP_R = 0.0035
 IMPACT_OFFSET = DROP_R
 SURFACE_Z_OFFSET = 0.0002
 
+# 시연용 분출 판정 전용. TM의 밸브 잠금 확인과 독립적이다.
+JET_STOP_DEG = 12.0
+JET_RESTART_DEG = 15.0
 LEVER_CLOSED_DEG = 0.0
 LEVER_OPEN_DEG = -90.0
 MAX_RANGE_M = 1.0
@@ -76,6 +79,7 @@ class JetSpillModel:
         self.cell_m = CELL
         self.threshold = THRESHOLD
         self.freeze_tick = None
+        self.jet_open = False
         self.rng = np.random.default_rng(seed)
         self._amount = 0.0
 
@@ -96,8 +100,13 @@ class JetSpillModel:
             self.max_mesh_radius_m,
         )
 
-        if (self.leaking and self.rate > 0 and math.isfinite(self.lever_angle_deg)
-                and opening > 0.0):
+        angle = self.lever_angle_deg
+        if not self.leaking or not math.isfinite(angle) or angle >= -JET_STOP_DEG:
+            self.jet_open = False
+        elif angle <= -JET_RESTART_DEG:
+            self.jet_open = True
+
+        if self.jet_open and self.rate > 0 and opening > 0.0:
             self._amount += self.rate * STEP
             while self._amount >= 1.0:
                 self._amount -= 1.0

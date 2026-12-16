@@ -11,6 +11,8 @@ IBC 탱크 **바텀 레버(`BottomHandle`, `0° ~ -90°`)** 개도에 따라 지
 
 ## 바텀 레버 각도별 동작
 
+분출은 개방각 12° 이하에서 멈추고 15° 이상에서 시작합니다. 그 사이에서는 직전 상태를 유지합니다. 이 값은 시각 효과 전용입니다. 실제 각도는 물리 관절에서 확인하세요.
+
 | 바텀 레버 각도 | 사거리 | 파티클 오차 반경 |
 |---|---|---|
 | 0° | 신규 분출 정지 | 0 m |
@@ -29,7 +31,7 @@ sys.path.insert(0, "/로컬/저장소/isaac_sim/assets/contamination")
 import horizn_spill_north1
 
 # North_1 검증 + /World/JetSpill 배치 + BottomHandle 자동 연동 시작
-ctrl = horizn_spill_north1.run(initial_angle_deg=-90.0)  # 인자 없이 run() 하면 현재 레버 각도 추종
+ctrl = horizn_spill_north1.run_demo(30)  # 인자 없이 run() 하면 현재 레버 각도 추종
 
 # 테스트용 편의 함수
 horizn_spill_north1.set_angle(-45.0)  # 0.5m 사거리 확인
