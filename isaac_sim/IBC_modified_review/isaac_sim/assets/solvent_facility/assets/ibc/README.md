@@ -1,0 +1,2 @@
+# IBC pallet assembly
+Open `ibc_pallet_preview.usda` as the complete dry IBC assembly. `Base` contains tank and pallet, `TopHandle` and `BottomHandle` are separate articulation links, and `Joints` contains the two Stem-based passive revolute joints. For animated fill open the sibling `ibc_fill/IBC_Fill_Review.usda` under `isaac_sim/assets`. See that README for migration paths, assumptions, and validation limitations.
