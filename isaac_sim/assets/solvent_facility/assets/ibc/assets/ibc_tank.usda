@@ -18,7 +18,7 @@ def Xform "IBCTank"
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor = (0.92, 0.92, 0.88)
                 float inputs:metallic = 0
-                float inputs:opacity = 0.92
+                float inputs:opacity = 1
                 float inputs:roughness = 0.4
                 token outputs:surface
             }

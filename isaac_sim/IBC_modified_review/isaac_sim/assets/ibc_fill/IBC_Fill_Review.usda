@@ -1,0 +1,115 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    startTimeCode = 0
+    endTimeCode = 2760
+    framesPerSecond = 30
+    timeCodesPerSecond = 30
+    metersPerUnit = 1
+    kilogramsPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "World" (
+    variants = {
+        string IBC_View = "Inspection"
+    }
+    prepend variantSets = "IBC_View"
+)
+{
+    def Xform "IBC" (prepend references = @../solvent_facility/assets/ibc/ibc_pallet_preview.usda@)
+    {
+        over "Base"
+        {
+            float physics:mass = 59.73
+            float physics:mass.timeSamples = {
+                0: 59.73,
+                2700: 1031.73,
+                2760: 1031.73,
+            }
+            def Xform "Fill" (prepend references = @./IBC_Fill_900L_90s.usda@)
+            {
+            }
+        }
+    }
+    def PhysicsScene "PhysicsScene" (prepend apiSchemas = ["PhysxSceneAPI"])
+    {
+        vector3f physics:gravityDirection = (0, 0, -1)
+        float physics:gravityMagnitude = 9.81
+        uint physxScene:timeStepsPerSecond = 120
+    }
+    def Cube "Floor" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {
+        double size = 1
+        color3f[] primvars:displayColor = [(0.62, 0.62, 0.62)]
+        double3 xformOp:translate = (0, 0, -0.05)
+        float3 xformOp:scale = (5, 5, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def DomeLight "Light"
+    {
+        float inputs:intensity = 550
+    }
+    def Camera "ReviewCamera"
+    {
+        matrix4d xformOp:transform = ((-0.7459376616, 0.6660157693, 0, 0), (-0.2073895938, -0.2322763451, 0.9502827242, 0), (0.6329032796, 0.7088516732, 0.3113884136, 0), (2.5, 2.8, 1.85, 1))
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+    variantSet "IBC_View" = {
+        "Inspection" {
+            over "IBC"
+            {
+                over "Base"
+                {
+                    over "ibc_tank"
+                    {
+                        over "Looks"
+                        {
+                            over "IBCWhite"
+                            {
+                                over "Surface"
+                                {
+                                    float inputs:opacity = 0.16
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "Operation" {
+            over "IBC"
+            {
+                over "Base"
+                {
+                    over "ibc_tank"
+                    {
+                        over "Looks"
+                        {
+                            over "IBCWhite"
+                            {
+                                over "Surface"
+                                {
+                                    float inputs:opacity = 1
+                                }
+                            }
+                        }
+                    }
+                    over "Fill"
+                    {
+                        over "Liquid"
+                        {
+                            token visibility.timeSamples = {
+                                0: "invisible",
+                                1: "invisible",
+                            }
+                        }
+                        over "JetInsideTank"
+                        {
+                            token visibility = "invisible"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

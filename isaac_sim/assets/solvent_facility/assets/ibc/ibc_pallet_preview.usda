@@ -1,6 +1,33 @@
 #usda 1.0
 (
+    customLayerData = {
+        dictionary cameraSettings = {
+            dictionary Front = {
+                double3 position = (5, 0, 0)
+                double radius = 5
+            }
+            dictionary Perspective = {
+                double3 position = (-2.474459525887203, -1.872495000202273, 1.8687401579916592)
+                double3 target = (4.32475285503063, 3.6772623228495616, -2.781310206072989)
+            }
+            dictionary Right = {
+                double3 position = (0, -5, 0)
+                double radius = 5
+            }
+            dictionary Top = {
+                double3 position = (0, 0, 5)
+                double radius = 5
+            }
+            string boundCamera = "/OmniverseKit_Persp"
+        }
+        dictionary omni_layer = {
+            string authoring_layer = "./ibc_pallet_preview.usda"
+        }
+        dictionary renderSettings = {
+        }
+    }
     defaultPrim = "Items"
+    kilogramsPerUnit = 1
     metersPerUnit = 1
     kilogramsPerUnit = 1
     upAxis = "Z"
