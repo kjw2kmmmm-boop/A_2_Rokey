@@ -2,30 +2,139 @@
 (
     defaultPrim = "Items"
     metersPerUnit = 1
+    kilogramsPerUnit = 1
     upAxis = "Z"
 )
-
-def Xform "Items" (
-    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
-)
+def Xform "Items"
 {
-    float physics:mass = 60
-    bool physics:rigidBodyEnabled = 1
-
-    def Xform "ibc_tank" (
-        prepend references = @./assets/ibc_tank.usda@
+    def Xform "Base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsArticulationRootAPI", "PhysxArticulationAPI"]
     )
     {
-        double3 xformOp:translate = (0, 0, 0.15)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:rigidBodyEnabled = true
+        float physics:mass = 59.73
+        bool physxArticulation:enabledSelfCollisions = false
+        uint physxArticulation:solverPositionIterationCount = 16
+        uint physxArticulation:solverVelocityIterationCount = 4
+        def Xform "ibc_tank" (prepend references = @./assets/ibc_tank.usda@)
+        {
+            double3 xformOp:translate = (0, 0, 0.15)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def Xform "ibc_pallet" (prepend references = @./assets/ibc_pallet.usda@)
+        {
+        }
     }
-
-    def Xform "ibc_pallet" (
-        prepend references = @./assets/ibc_pallet.usda@
-    )
+    def Scope "PhysicsMaterials"
     {
-        double3 xformOp:translate = (0, 0, 0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Material "Grip" (prepend apiSchemas = ["PhysicsMaterialAPI"])
+        {
+            float physics:staticFriction = 0.8
+            float physics:dynamicFriction = 0.6
+            float physics:restitution = 0
+        }
+    }
+    def Xform "TopHandle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+    {
+        bool physics:rigidBodyEnabled = true
+        float physics:mass = 0.15
+        double3 xformOp:translate = (0, -0.035, 1.224)
+        float xformOp:rotateZ = 270
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        def Cylinder "Stem" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
+        {
+            uniform token axis = "X"
+            double radius = 0.013
+            double height = 0.018
+            rel material:binding = </Items/Base/ibc_tank/Looks/Galvanized>
+            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
+        }
+        def Cube "Lever" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
+        {
+            double size = 1
+            float3 xformOp:scale = (0.022, 0.117, 0.016)
+            double3 xformOp:translate = (0.016, 0.044, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            rel material:binding = </Items/Base/ibc_tank/Looks/HandwheelRed>
+            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
+        }
+        def Xform "LeverGrip"
+        {
+            double3 xformOp:translate = (0.016, 0.089, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Xform "BottomHandle" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+    {
+        bool physics:rigidBodyEnabled = true
+        float physics:mass = 0.12
+        double3 xformOp:translate = (0, -0.449, 0.347)
+        float xformOp:rotateZ = 0
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        def Cylinder "Stem" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
+        {
+            uniform token axis = "Z"
+            double radius = 0.011
+            double height = 0.026
+            rel material:binding = </Items/Base/ibc_tank/Looks/Galvanized>
+            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
+        }
+        def Cube "Lever" (prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"])
+        {
+            double size = 1
+            float3 xformOp:scale = (0.093, 0.018, 0.013)
+            double3 xformOp:translate = (0.034, 0, 0.017)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+            rel material:binding = </Items/Base/ibc_tank/Looks/HandwheelRed>
+            rel material:binding:physics = </Items/PhysicsMaterials/Grip>
+        }
+        def Xform "LeverGrip"
+        {
+            double3 xformOp:translate = (0.065, 0, 0.017)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Scope "Joints"
+    {
+        def PhysicsRevoluteJoint "TopHandleJoint" (
+            prepend apiSchemas = ["PhysxJointAPI", "PhysxJointAxisAPI:angular"]
+        )
+        {
+            rel physics:body0 = </Items/Base>
+            rel physics:body1 = </Items/TopHandle>
+            uniform token physics:axis = "X"
+            point3f physics:localPos0 = (0, -0.035, 1.224)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (0.70710678, 0, 0, -0.70710678)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+            float physics:lowerLimit = 0
+            float physics:upperLimit = 90
+            bool physics:collisionEnabled = false
+            float physxJointAxis:angular:staticFrictionEffort = 1.0
+            float physxJointAxis:angular:dynamicFrictionEffort = 0.6
+            float physxJointAxis:angular:viscousFrictionCoefficient = 0.01
+            float physxJointAxis:angular:armature = 0.0003
+            float physxJointAxis:angular:maxJointVelocity = 90
+        }
+        def PhysicsRevoluteJoint "BottomHandleJoint" (
+            prepend apiSchemas = ["PhysxJointAPI", "PhysxJointAxisAPI:angular"]
+        )
+        {
+            rel physics:body0 = </Items/Base>
+            rel physics:body1 = </Items/BottomHandle>
+            uniform token physics:axis = "Z"
+            point3f physics:localPos0 = (0, -0.449, 0.347)
+            point3f physics:localPos1 = (0, 0, 0)
+            quatf physics:localRot0 = (1, 0, 0, 0)
+            quatf physics:localRot1 = (1, 0, 0, 0)
+            float physics:lowerLimit = -90
+            float physics:upperLimit = 0
+            bool physics:collisionEnabled = false
+            float physxJointAxis:angular:staticFrictionEffort = 1.0
+            float physxJointAxis:angular:dynamicFrictionEffort = 0.6
+            float physxJointAxis:angular:viscousFrictionCoefficient = 0.01
+            float physxJointAxis:angular:armature = 0.0003
+            float physxJointAxis:angular:maxJointVelocity = 90
+        }
     }
 }
-
