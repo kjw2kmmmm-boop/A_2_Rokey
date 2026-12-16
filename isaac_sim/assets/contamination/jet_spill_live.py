@@ -5,6 +5,10 @@ from pathlib import Path
 import numpy as np
 
 STEP = 0.01
+# 시연용 설정. 첫 착지부터 시뮬레이션 시간으로 계산한다.
+SPREAD_SECONDS = 3.0
+HEIGHT_SCALE = 0.12
+MAX_HEIGHT_M = 0.002
 GRAVITY = 9.81
 DROP_R = 0.0035
 IMPACT_OFFSET = DROP_R
@@ -41,7 +45,7 @@ def compute_jet_params(
 
 
 class JetSpillModel:
-    """Pure-Python/NumPy parabolic droplet emitter and non-accumulating splash mesh model."""
+    """Pure-Python/NumPy parabolic droplet emitter and persistent floor spill model."""
 
     def __init__(
         self,
@@ -63,12 +67,17 @@ class JetSpillModel:
         self.max_splashes = max(1, int(max_splashes))
         self.tick = 0
         self.born: list[tuple[float, float, float, float, float, float, float]] = []
-        self.splashes: list[tuple[float, float, float, float]] = []
+        # 기존 바닥 모델은 착지와 확산만 담당한다. 자체 낙하 방출은 꺼 둔다.
+        if __package__:
+            from .spill_live import CELL, THRESHOLD, SpillModel
+        else:
+            from spill_live import CELL, THRESHOLD, SpillModel
+        self.puddle = SpillModel(floor)
+        self.cell_m = CELL
+        self.threshold = THRESHOLD
+        self.freeze_tick = None
         self.rng = np.random.default_rng(seed)
         self._amount = 0.0
-
-        angles = np.linspace(0.0, 2.0 * math.pi, CIRCLE_SEGMENTS, endpoint=False)
-        self._unit_circle_xy = np.column_stack((np.cos(angles), np.sin(angles))).astype(np.float32)
 
     def _fall_time(self, z0: float) -> float:
         height = z0 - (self.floor.z + IMPACT_OFFSET)
@@ -80,14 +89,15 @@ class JetSpillModel:
         self.tick += 1
         now = self.tick * STEP
 
-        _, range_m, spread_r, mesh_r = compute_jet_params(
+        opening, range_m, spread_r, mesh_r = compute_jet_params(
             self.lever_angle_deg,
             self.max_range_m,
             self.max_spread_radius_m,
             self.max_mesh_radius_m,
         )
 
-        if self.leaking and self.rate > 0:
+        if (self.leaking and self.rate > 0 and math.isfinite(self.lever_angle_deg)
+                and opening > 0.0):
             self._amount += self.rate * STEP
             while self._amount >= 1.0:
                 self._amount -= 1.0
@@ -116,14 +126,28 @@ class JetSpillModel:
             fall_time = self._fall_time(z0)
             hit_x = x0 + vx * fall_time
             hit_y = y0 + vy * fall_time
-            if self.floor.contains(hit_x, hit_y):
-                self.splashes.append((now, hit_x, hit_y, hit_r))
+            if self._frozen():
+                # 경계 고정 후에는 이미 보이는 셀의 중첩만 허용한다.
+                i, j = np.rint(np.array([hit_x, hit_y]) / self.cell_m).astype(int) - self.puddle.grid_min
+                rows, cols = self.puddle.h.shape
+                if not (0 <= i < cols and 0 <= j < rows and self.puddle.h[j, i] >= self.threshold):
+                    continue
+            self.puddle._deposit(hit_x, hit_y)
+            if self.freeze_tick is None and self.puddle.landed:
+                self.freeze_tick = self.tick + round(SPREAD_SECONDS / STEP)
         self.born = airborne
+        if self.puddle.landed:
+            if self._frozen():
+                if self.puddle.cleaning:
+                    x, y, radius, rate = self.puddle.cleaning
+                    self.puddle._clean_step(x, y, radius, rate * STEP)
+            else:
+                self.puddle.step()
+            # 시연 중 계속 분출돼도 청소할 깊이가 무한히 증가하지 않게 제한한다.
+            np.minimum(self.puddle.h, MAX_HEIGHT_M / HEIGHT_SCALE, out=self.puddle.h)
 
-        cutoff = now - self.splash_lifetime_sec
-        self.splashes = [s for s in self.splashes if s[0] >= cutoff]
-        if len(self.splashes) > self.max_splashes:
-            self.splashes = self.splashes[-self.max_splashes :]
+    def _frozen(self):
+        return self.freeze_tick is not None and self.tick >= self.freeze_tick
 
     def droplets(self) -> np.ndarray:
         now = self.tick * STEP
@@ -136,35 +160,12 @@ class JetSpillModel:
         return np.asarray(positions, dtype=np.float32).reshape(-1, 3)
 
     def mesh(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        if not self.splashes:
-            return (
-                np.zeros((0, 3), dtype=np.float32),
-                np.zeros((0,), dtype=np.int32),
-                np.zeros((0,), dtype=np.int32),
-            )
-
-        z_surface = self.floor.z + SURFACE_Z_OFFSET
-        all_points = []
-        all_indices = []
-        vertex_offset = 0
-        seg = CIRCLE_SEGMENTS
-
-        for _, cx, cy, radius in self.splashes:
-            center = np.array([[cx, cy, z_surface]], dtype=np.float32)
-            ring_xy = self._unit_circle_xy * float(radius) + np.array([[cx, cy]], dtype=np.float32)
-            ring_z = np.full((seg, 1), z_surface, dtype=np.float32)
-            ring = np.hstack((ring_xy, ring_z))
-            all_points.append(center)
-            all_points.append(ring)
-
-            for i in range(seg):
-                all_indices.extend((vertex_offset, vertex_offset + 1 + i, vertex_offset + 1 + ((i + 1) % seg)))
-            vertex_offset += 1 + seg
-
-        points = np.vstack(all_points).astype(np.float32)
-        indices = np.asarray(all_indices, dtype=np.int32)
-        counts = np.full(len(indices) // 3, 3, dtype=np.int32)
-        return points, indices, counts
+        points, indices = self.puddle.mesh()
+        # 바닥과 겹치지 않도록 원본 모델의 표면 오프셋을 보존한다.
+        base = self.floor.z + 0.00015
+        points[:, 2] = np.minimum(base + (points[:, 2] - base) * HEIGHT_SCALE,
+                                  self.floor.z + MAX_HEIGHT_M)
+        return points, indices, np.full(indices.size // 4, 4, dtype=np.int32)
 
 
 class FloorSurface:
@@ -227,6 +228,7 @@ class JetSpillController:
             slab = stage.GetPrimAtPath("/World/Floor/Slab")
             floor_path = "/World/Floor/Slab" if slab else "/World/Floor"
         self.floor = FloorSurface(stage.GetPrimAtPath(floor_path))
+        self.bound_handle = bool(bottom_handle_path)
         self.bottom_handle = stage.GetPrimAtPath(bottom_handle_path) if bottom_handle_path else None
         self.mesh = UsdGeom.Mesh(self.root.GetChild("Puddle"))
         self.drops = UsdGeom.PointInstancer(self.root.GetChild("Droplets"))
@@ -323,7 +325,9 @@ class JetSpillController:
         )
 
         handle_deg = self._read_bottom_handle_deg()
-        if handle_deg is not None:
+        if self.bound_handle and handle_deg is None:
+            self.model.lever_angle_deg = LEVER_CLOSED_DEG
+        elif handle_deg is not None:
             self.model.lever_angle_deg = handle_deg
         else:
             self.model.lever_angle_deg = float(self.root.GetAttribute("spill:leverAngleDeg").Get() or 0.0)
@@ -337,7 +341,7 @@ class JetSpillController:
             if horiz_len > 1e-8:
                 self.model.direction_xy = (float(forward[0] / horiz_len), float(forward[1] / horiz_len))
 
-        if not (self.model.leaking or self.model.born or self.model.splashes):
+        if not (self.model.leaking or self.model.born or self.model.puddle.landed):
             return
 
         self.accumulator += dt

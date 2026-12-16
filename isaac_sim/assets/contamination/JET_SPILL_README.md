@@ -6,18 +6,18 @@ IBC 탱크 **바텀 레버(`BottomHandle`, `0° ~ -90°`)** 개도에 따라 지
 ## 파일 구성
 
 - `Jet_Spill.usda`: 수평 분사용 USD 에셋 (`LiquidMaterial`, `Puddle` 메쉬, `Droplets` PointInstancer)
-- `jet_spill_live.py`: 포물선 궤적·비누적 바닥 원형 메쉬 계산 및 라이브 컨트롤러
+- `jet_spill_live.py`: 포물선 궤적·누적 바닥 오염 메쉬 계산 및 라이브 컨트롤러
 - `horizn_spill_north1.py`: `ridgeback_m0609_navigation.usda`의 `North_1` IBC 하단 밸브(`BottomHandle`) 연동 실행 스크립트
 
 ## 바텀 레버 각도별 동작
 
-| 바텀 레버 각도 | 사거리 (`R`) | 파티클 오차 반경 | 바닥 원형 메쉬 반지름 |
-|---|---|---|---|
-| `0°` (닫힘/최소) | `0.0 m` (수직 낙하) | `0.0 m` | `0.015 m` |
-| `-45°` | `0.5 m` | `0.15 m` | `0.10 m` |
-| `-90°` (최대 개방) | `1.0 m` | `0.30 m` | `0.20 m` |
+| 바텀 레버 각도 | 사거리 | 파티클 오차 반경 |
+|---|---|---|
+| 0° | 신규 분출 정지 | 0 m |
+| -45° | 0.5 m | 0.15 m |
+| -90° | 1.0 m | 0.30 m |
 
-- 바닥 메쉬는 누적 성장하지 않으며, 파티클이 닿은 위치에 현재 레버 개도에 비례한 일정 반지름의 원형 메쉬가 생성됩니다(수명 `1.0 s`, 최대 `24`개 유지).
+기존 spill_live.py의 격자 모델로 착지 흔적을 누적합니다. 첫 착지부터 시뮬레이션 3초 후에는 기존 오염 셀에만 추가하며 표시 높이는 최대 2 mm입니다. 시연용 제한으로 유량 보존 계산에는 사용할 수 없습니다. 밸브를 닫으면 공중에 남은 방울은 착지하고 바닥 오염은 유지됩니다. 초기화하려면 reset()을 사용하세요.
 
 ## Isaac Sim 실행 방법 (`ridgeback_m0609_navigation` 기준)
 
@@ -33,7 +33,7 @@ ctrl = horizn_spill_north1.run(initial_angle_deg=-90.0)  # 인자 없이 run() �
 
 # 테스트용 편의 함수
 horizn_spill_north1.set_angle(-45.0)  # 0.5m 사거리 확인
-horizn_spill_north1.set_angle(0.0)    # 0m 수직 낙하 확인
+horizn_spill_north1.set_angle(0.0)    # 신규 분출 정지 확인
 horizn_spill_north1.stop()            # 누출 중단
 horizn_spill_north1.reset()           # 초기화
 ```
