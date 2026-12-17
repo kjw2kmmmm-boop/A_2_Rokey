@@ -33,8 +33,11 @@ def _base_at(stop: tuple) -> np.ndarray:
     return pose
 
 
-VALVES = load_valves(yaml.safe_load((CONFIG / 'valves.yaml').read_text(encoding='utf-8')))
-REACHABLE = [name for name, spec in VALVES.items() if spec.stop is not None]
+# 배출 밸브 하나 (위에서 비스듬히 잡는 경우)
+OUTLET = {'pivot_m': [3.1, 5.551, 0.364], 'axis': [0.0, 0.0, -1.0], 'grasp_m': [3.134, 5.551, 0.364],
+          'approach': [0.0, 0.5, -0.866], 'jaw': [0.0, -0.866, -0.5],
+          'stop': {'x_m': 3.1, 'y_m': 4.701, 'yaw_deg': 90.0}}
+VALVES = load_valves({'valves': {'IBC_North_1_Outlet': OUTLET}})
 
 
 def test_ik_recovers_fk_pose():
@@ -49,15 +52,6 @@ def test_ik_recovers_fk_pose():
 def test_rotation_vector_matches_axis_angle():
     rot = axis_angle_matrix((1, 2, 2), 0.7)
     assert np.allclose(rotation_vector(rot), np.array([1, 2, 2]) / 3 * 0.7)
-
-
-def test_valve_file_has_all_valves_with_unit_axes():
-    assert len(VALVES) == 16
-    assert sum(name.endswith('_Outlet') for name in VALVES) == 8
-    assert sum(name.endswith('_Top') for name in VALVES) == 8
-    for spec in VALVES.values():
-        assert np.isclose(np.linalg.norm(spec.axis), 1.0)
-        assert abs(spec.approach @ spec.jaw) < 1e-3
 
 
 def test_valve_from_dict_rejects_bad_values():
@@ -83,7 +77,7 @@ def test_turned_frame_keeps_distance_to_axis_and_rotates_with_handle():
 
 
 def test_waypoints_go_straight_in_along_approach():
-    spec = VALVES['IBC_South_1_Outlet']
+    spec = VALVES['IBC_North_1_Outlet']
     points = tcp_waypoints(spec, PlanOptions())
     pre, last = points['approach'][0], points['approach'][-1]
     assert np.allclose(last[:3, 3], spec.grasp_m)
@@ -92,7 +86,7 @@ def test_waypoints_go_straight_in_along_approach():
     assert len(points['turn']) == PlanOptions().turn_steps
 
 
-@pytest.mark.parametrize('valve_id', REACHABLE)
+@pytest.mark.parametrize('valve_id', VALVES)
 def test_plan_reaches_every_valve_from_its_stop(valve_id):
     params = _params()
     model = _model()

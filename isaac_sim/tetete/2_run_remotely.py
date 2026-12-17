@@ -58,7 +58,7 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         return folder
 
     def stop_previous():
-        for name in ('_leak_clean_bridge', '_leak_cleaner', '_leak_scenario', '_leak_valve_sim'):
+        for name in ('_leak_clean_bridge', '_leak_cleaner', '_leak_scenario', '_leak_valve_sim', '_leak_base_brake'):
             previous = getattr(builtins, name, None)
             setattr(builtins, name, None)
             if previous is not None:
@@ -119,11 +119,30 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         for name in [n for n in sys.modules if n.split('.')[0] in ours]:
             del sys.modules[name]
         importlib.invalidate_caches()
+        # 스폰 시점부터 팔이 기본 홈 자세(HOME_Q)를 유지하도록 초기각·드라이브 목표 설정
+        import math
+        import omni.usd
+        from pxr import Usd, UsdPhysics
+        stage = omni.usd.get_context().get_stage()
+        robot = stage.GetPrimAtPath('/ridgeback')
+        home_rad = (0.0, -1.571, 2.007, 0.0, 1.309, 0.0)
+        targets = {f'joint_{i + 1}': math.degrees(r) for i, r in enumerate(home_rad)}
+        for prim in Usd.PrimRange(robot):
+            if prim.GetName() in targets and prim.IsA(UsdPhysics.RevoluteJoint):
+                deg = targets[prim.GetName()]
+                drive = UsdPhysics.DriveAPI.Get(prim, 'angular') or UsdPhysics.DriveAPI.Apply(prim, 'angular')
+                drive.CreateTargetPositionAttr().Set(deg)
+                state = prim.GetAttribute('state:angular:physics:position')
+                if state.IsValid():
+                    state.Set(deg)
+        say('2-1) 로봇팔 기본 자세: 설정됨')
         # 재생(valve_sim_setup 이 한다) 전에 달아야 한다. 떨어져 있으면 도구의 관절이 로봇을 시작 자리에서 끌어낸다
         importlib.import_module('two_tool_clean').prepare()
         say('3) 청소 도구 2개: 로봇에 달림')
         builtins._leak_valve_sim = importlib.import_module('valve_sim_setup').start()
         say('4) 로봇팔·밸브 연결: 켜짐')
+        builtins._leak_base_brake = importlib.import_module('base_brake').start()   # 밸브를 돌릴 때 차체가 밀리지 않게
+        say('4-1) 멈춘 차체 고정: 켜짐')
         importlib.import_module('cctv_ros2_bridge')     # import 하면 바로 시작한다
         say('5) CCTV 4대: 켜짐')
         importlib.import_module('leak_scenario')        # import 하면 바로 시작한다

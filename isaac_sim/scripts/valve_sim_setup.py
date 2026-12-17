@@ -137,7 +137,6 @@ class ValveHandle:
         self.handle_path = f'{root}/Handle'
         handle_world = make_pose(pivot)
         handle = UsdGeom.Xform.Define(stage, self.handle_path).GetPrim()
-        usd.set_matrix_pose(handle, handle_world)
         for part in sim['parts']:
             src = stage.GetPrimAtPath(f"{sim['prim']}/{part}")
             if not src.IsValid():
@@ -146,6 +145,21 @@ class ValveHandle:
             phys.add_collision(_copy_shape(stage, src, f'{self.handle_path}/{part}',
                                            np.linalg.inv(handle_world) @ world))
             _hide(src)
+        open_deg = float(item.get('close_angle_deg', 90.0)) if valve_id.endswith('_Outlet') else 0.0
+        if open_deg != 0.0:
+            axis_u = axis / np.linalg.norm(axis)
+            c, s = math.cos(math.radians(open_deg)), math.sin(math.radians(open_deg))
+            kx, ky, kz = axis_u
+            rot = np.array([
+                [c + kx * kx * (1 - c), kx * ky * (1 - c) - kz * s, kx * kz * (1 - c) + ky * s],
+                [ky * kx * (1 - c) + kz * s, c + ky * ky * (1 - c), ky * kz * (1 - c) - kx * s],
+                [kz * kx * (1 - c) - ky * s, kz * ky * (1 - c) + kx * s, c + kz * kz * (1 - c)],
+            ])
+            spawn_pose = handle_world.copy()
+            spawn_pose[:3, :3] = rot
+            usd.set_matrix_pose(handle, spawn_pose)
+        else:
+            usd.set_matrix_pose(handle, handle_world)
         phys.make_rigid_body(handle, float(sim['handle_mass_kg']))
         phys.bind_physics_material(handle, friction_material)
 

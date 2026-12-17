@@ -111,23 +111,23 @@ class TwoToolParams:
     far_x_m: float = 1.54                 # 45° 로 헤드를 밀 수 있는 가장 먼 거리
     press_x_m: float = 0.98               # 세워서 누르는 곳. 세운 자세는 팔이 x 1.0 부근까지만 닿는다
     press_depth_m: float = 0.002          # 바닥보다 이만큼 아래를 목표로 해 누른다
-    press_sec: float = 0.8                # 눌러서 멈추는 시간
+    press_sec: float = 0.4                # 눌러서 멈추는 시간
     passes_per_lane: int = 2              # 한 줄에서 밀고 당기는 횟수 (2 = 한 번 왕복)
     area_margin_m: float = 0.03           # 누출보다 더 닦는 여유
-    stroke_speed_mps: float = 0.20        # 속도·가속도는 모두 최고값
-    carry_speed_mps: float = 0.25
-    max_accel_mps2: float = 0.4
-    tilt_rate_deg_s: float = 35.0
-    joint_speed_rad_s: float = 0.8
-    joint_accel_rad_s2: float = 3.0
+    stroke_speed_mps: float = 0.28        # 속도·가속도는 모두 최고값
+    carry_speed_mps: float = 0.35
+    max_accel_mps2: float = 0.5
+    tilt_rate_deg_s: float = 45.0
+    joint_speed_rad_s: float = 1.1
+    joint_accel_rad_s2: float = 3.5
     blend_sec: float = 0.15               # 가속도가 바뀌는 데 걸리는 시간 (덜컥거림 방지)
     approach_m: float = 0.13              # 잡기 전 손잡이 위 높이
     lift_m: float = 0.04                  # 거치대 턱(2 cm)을 넘는 높이
     side_gap_m: float = 0.03              # 옆으로 뺐을 때 헤드와 몸체 사이
-    dock_speed_mps: float = 0.06          # 거치 홈을 드나드는 속도 (손잡이와 걸이 사이가 좁다)
-    dock_align_sec: float = 1.5           # 홈에 넣기 전 멈춰서 어긋난 만큼 맞추는 시간
+    dock_speed_mps: float = 0.08          # 거치 홈을 드나드는 속도 (손잡이와 걸이 사이가 좁다)
+    dock_align_sec: float = 0.8           # 홈에 넣기 전 멈춰서 어긋난 만큼 맞추는 시간
     hover_m: float = 0.10                 # 들고 돌 때 헤드 밑면 높이 (바닥에서)
-    grip_sec: float = 1.5
+    grip_sec: float = 1.0
     step_m: float = 0.02                  # 경유점 간격
     step_deg: float = 3.0
     min_clearance_m: float = 0.005        # 팔·도구와 몸체·바닥·다른 도구 사이 최소 틈
@@ -696,11 +696,11 @@ def free_path(model: ArmModel, q0, q1, p: TwoToolParams, standing: Sequence[Clea
     worst = gap(direct)
     if worst >= p.min_clearance_m:
         return direct, (), worst
+    fixed_vias = [np.r_[q1[0], q0[1:]], np.r_[q0[0], q1[1:]], np.asarray(HOME_Q, float)]
     rng = np.random.default_rng(0)
-    vias = [np.r_[q1[0], q0[1:]], np.r_[q0[0], q1[1:]]]
-    vias += [q0 + (q1 - q0) * rng.uniform(0, 1, 6) + rng.normal(0, 0.4, 6) for _ in range(300)]
-    vias.sort(key=lambda via: np.abs(via - q0).max() + np.abs(q1 - via).max())
-    for via in vias:
+    random_vias = [q0 + (q1 - q0) * rng.uniform(0, 1, 6) + rng.normal(0, 0.4, 6) for _ in range(300)]
+    random_vias.sort(key=lambda via: np.abs(via - q0).max() + np.abs(q1 - via).max())
+    for via in fixed_vias + random_vias:
         if np.any(via < model.lower) or np.any(via > model.upper):
             continue
         a, b = _line(q0, via), _line(via, q1)
@@ -732,11 +732,13 @@ def _hold(name, tool, q, seconds: float, closed: bool, attached: bool, tip) -> T
 
 
 def plan_tool(model: ArmModel, p: TwoToolParams, tool: CleaningTool, other: CleaningTool,
-              lanes: Sequence[tuple], start_q) -> tuple:
-    """도구 하나: 집기 → 누르기 → 눕히기 → 왕복 → 반납 → 처음 자세. 반환: (구간들, 검사 결과)."""
+              lanes: Sequence[tuple], start_q, return_home: bool = True,
+              end_q=None) -> tuple:
+    """도구 하나: 집기 → 누르기 → 눕히기 → 왕복 → 반납 (return_home=True 면 end_q/start_q 복귀). 반환: (구간들, 검사 결과)."""
     planner = ToolPlanner(model, p, tool, other)
     hand_deg, solved, worst = planner.solve(lanes)
     home = np.asarray(start_q, float)
+    final_q = np.asarray(end_q if end_q is not None else start_q, float)
     rest = np.array([*tool.ball_rest_m, 0.0, 0.0])
     above_tips, marks = interpolate_tips([rest, rest + [0, 0, p.approach_m, 0, 0]], p.step_m, 1.0)
     above_q = planner.follow(above_tips, solved[0][2][0], hand_deg)
@@ -758,26 +760,36 @@ def plan_tool(model: ArmModel, p: TwoToolParams, tool: CleaningTool, other: Clea
         _hold(ALIGN_STEP, tool, take[1].q[-1], p.dock_align_sec, True, True, take[1].tips[-1]),
         _reversed(take[1], '거치 홈에 넣기'), _reversed(take[0], '거치대에 내려놓기'),
         _hold('놓기', tool, above_q[0], p.grip_sec, False, False, rest), raise_hand,
-        _joint_move('처음 자세로', tool, free_q[::-1], tuple(len(free_q) - 1 - i for i in stops), p),
     ]
+    if return_home:
+        if arm_clearance(model, final_q, p.floor_z_m, (tool, other)) < p.min_clearance_m:
+            # HOME_Q 는 밀대 거치대와 -3.6 mm 로 가까워(min_clearance_m 미만) j1 을 세운 안전 접힘 자세로 복귀한다
+            final_q = np.array([0.0, -1.0, 2.007, 0.0, 1.309, 0.0], float)
+        ret_q, ret_stops, ret_free = free_path(model, above_q[-1], final_q, p, (tool, other))
+        free = min(free, ret_free)
+        segs.append(_joint_move('처음 자세로', tool, ret_q, ret_stops, p))
     # 손잡이 바로 위아래는 잡으러 가는 곳이라 그 도구는 뺀다
     grab = min(arm_clearance(model, q, p.floor_z_m, (other,)) for q in above_q)
     if grab < p.min_clearance_m:
         raise RuntimeError(f'[{tool.name}] 손잡이 위아래의 틈이 부족합니다 ({grab * 1000:.0f} mm)')
     return segs, {'tool': tool.name, 'min_clearance_m': min(worst[0], free, grab), 'where': worst[1],
-                  'hand_deg': hand_deg, 'lanes': list(lanes)}
+                  'hand_deg': hand_deg, 'lanes': list(lanes), 'end_q': above_q[-1]}
 
 
 def plan_two_tool_cleaning(model: ArmModel, p: TwoToolParams, lanes_by_tool: dict,
                            start_q=HOME_Q, tools: Sequence[CleaningTool] = TOOL_ORDER) -> tuple:
-    """오른쪽 도구 → 왼쪽 도구 전체 경로. lanes_by_tool: {도구 이름: up_down_lanes 결과}. 반환: (Plan, 검사 결과들)."""
+    """오른쪽 도구 → 왼쪽 도구 전체 경로 (중간에 홈 자세를 거치지 않고 바로 다음 도구로 이동). 반환: (Plan, 검사 결과들)."""
     if len(tools) != 2 or any(not lanes_by_tool.get(t.name) for t in tools):
         raise ValueError('도구 두 개와 각 도구의 줄이 필요합니다')
     segs, reports = [], []
-    for tool, other in (tuple(tools), tuple(tools)[::-1]):
-        part, report = plan_tool(model, p, tool, other, lanes_by_tool[tool.name], start_q)
+    cur_q = np.asarray(start_q, float)
+    for idx, (tool, other) in enumerate((tuple(tools), tuple(tools)[::-1])):
+        is_last = idx == 1
+        part, report = plan_tool(model, p, tool, other, lanes_by_tool[tool.name], cur_q,
+                                 return_home=is_last, end_q=start_q)
         segs += part
         reports.append(report)
+        cur_q = report['end_q']
     return TwoToolPlan(segs, np.eye(4), np.eye(4)), reports
 
 

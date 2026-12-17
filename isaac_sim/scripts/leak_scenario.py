@@ -55,14 +55,21 @@ import numpy as np  # noqa: E402,I100
 
 ROOT_PATH = '/World/LeakScenario'
 SPILL_PATH = f'{ROOT_PATH}/Spill'
+JET_PATH = f'{ROOT_PATH}/Jet'          # 열린 밸브에서 뿜는 줄기 (leak_jet.py)
 TOOL_PATH = f'{ROOT_PATH}/Tool'
 COMMAND_TOPIC = '/sim/leak_command'          # solvent/common/constants.py SIM_LEAK_* 와 같다
+SEVERITY_TOPIC = '/sim/leak_severity'
 STATE_TOPIC = '/sim/leak_state'
 PUBLISH_PERIOD_SEC = 0.5                      # 실제 시간. 느린 시뮬레이션에서도 연결이 끊긴 것으로 보이지 않게
 
 DROP_HEIGHT_M = 0.05                          # 방울이 떨어지는 높이 (바닥 위)
 SEVERITY = 'Strong'
 GROW_SPEED = 3.0                              # 웅덩이가 커지는 속도 배율 (지름 0.3 m 까지 약 6초)
+SEVERITY_SPEEDS = {'Weak': 1.0, 'Medium': 2.0, 'Strong': 3.0}
+VALVE_OPEN_RAD, VALVE_CLOSED_RAD = math.radians(60.0), math.radians(10.0)
+INSTANT = 'Instant'                           # 이 속도를 고르면 번지지 않고 처음부터 다 퍼져 있다
+INSTANT_DEPTH_M = 0.0005                      # 한 번에 만드는 누출의 두께
+INSTANT_WIDTH_M = 0.46                        # 한 번에 만드는 누출의 좌우(x) 최대 폭 (앞뒤는 지름 그대로)
 MIN_AREA_M2 = 0.001                           # 남은 넓이가 이보다 작으면 다 닦인 것
 
 # 도구 치수: config/amr_control.yaml tcp_offset_m, config/clean_area.yaml 과 같다
@@ -128,6 +135,11 @@ class LeakScenario:
         self.center = (0.0, 0.0)
         self.target_diameter = 0.0
         self.growing = False
+        self.valve_id, self.valve_opened = None, False      # 지금 새는 밸브
+        self.jet = None                                      # 그 밸브에서 뿜는 줄기 (leak_jet.LeakJet)
+        self.instant = False
+        self.severity = SEVERITY
+        self.grow_speed = GROW_SPEED
         self.external_cleaner = False     # True: leak_clean_bridge 가 실제 도구로 닦는다
         self.reply = None
         self.published_sec = 0.0
@@ -181,12 +193,72 @@ class LeakScenario:
         translate = UsdGeom.Xformable(prim).AddTranslateOp()
         self.controller = self.spill_live.SpillController(self.stage, SPILL_PATH)
         translate.Set(Gf.Vec3d(x, y, self.controller.floor.z + DROP_HEIGHT_M))
-        self.controller.start(SEVERITY)
+        self.controller.start(self.severity)
         self.center, self.target_diameter, self.growing = (x, y), diameter_m, True
+
+    def _fill(self, x: float, y: float, diameter_m: float) -> None:
+        """번지는 과정 없이 지름 diameter_m 의 누출을 바로 깐다."""
+        model, cell = self.controller.model, self.spill_live.CELL
+        half = int(diameter_m / 2.0 / cell) + 20                 # 둘레에 마른 칸을 남긴다
+        model.grid_min = np.rint(np.array([x, y]) / cell).astype(int) - half
+        model.h = np.zeros((2 * half + 1, 2 * half + 1))
+        model._grid()
+        # 임시(2026-12-17): 새 누출 에셋 전까지 통로 방향(y)으로 diameter_m, 탱크 폭 방향(x)으로 INSTANT_WIDTH_M 이하인 타원.
+        # 로봇이 탱크 오른쪽 옆에서 밸브를 잠글 때 차체와 5 cm 떨어지는 폭이다 (valves.yaml side_stop_tank)
+        half_x, half_y = min(diameter_m, INSTANT_WIDTH_M) / 2.0, diameter_m / 2.0
+        inside = ((model.x - x) / half_x) ** 2 + ((model.y - y) / half_y) ** 2 <= 1.0
+        model.h[inside & model.wettable] = INSTANT_DEPTH_M
+        model.landed = 1
+        self.instant = False
+        self._freeze()
+        self.controller.draw()
+
+    def _open_valve(self, x: float, y: float) -> None:
+        """새는 탱크의 아래 밸브를 연다. 로봇이 이걸 잠그는 것부터 대응이 시작된다."""
+        import builtins
+        import valve_turn
+        self.valve_opened = False
+        self.valve_id = valve_turn.open_leaking_valve(getattr(builtins, '_leak_valve_sim', None), x, y)
+        self._start_jet(x, y)
+
+    def _valve(self):
+        """지금 새는 밸브 (valve_sim_setup.ValveHandle). 없으면 None."""
+        import builtins
+        sim = getattr(builtins, '_leak_valve_sim', None)
+        if self.valve_id is None or sim is None:
+            return None, None
+        return sim, next((v for v in sim.valves if v.valve_id == self.valve_id), None)
+
+    def _start_jet(self, x: float, y: float) -> None:
+        """새는 밸브 손잡이에서 바닥 누출 가운데로 뿜는 줄기를 붙인다. 밸브가 없으면 줄기 없이 간다."""
+        import leak_jet
+        self._remove_jet()
+        sim, valve = self._valve()
+        if valve is None:
+            print('[누출] 새는 밸브가 없어 줄기를 만들지 않음')
+            return
+        try:
+            self.jet = leak_jet.LeakJet(self.stage, JET_PATH, sim._body_world(valve.handle_path)[:3, 3], (x, y))
+        except (ImportError, ValueError, RuntimeError) as error:
+            print(f'[누출] 밸브 줄기를 만들지 못함 (바닥 누출만 진행): {error}')
+            self.jet = None
+
+    def _update_jet(self, dt_sec: float) -> None:
+        sim, valve = self._valve()
+        if valve is None:
+            self._remove_jet()
+            return
+        self.jet.update(dt_sec, math.degrees(valve.angle_rad(sim._body_world)))
+
+    def _remove_jet(self) -> None:
+        if self.jet is not None:
+            self.jet.remove()
+            self.jet = None
 
     def _clear(self) -> None:
         from isaac_common import usd_utils
         self.controller, self.growing = None, False
+        self._remove_jet()
         usd_utils.remove_prim_if_exists(self.stage, SPILL_PATH)
 
     # ── ROS ──────────────────────────────────────────────
@@ -200,7 +272,16 @@ class LeakScenario:
             rclpy.init()
         node = rclpy.create_node(f'leak_scenario_sim_{os.getpid()}')
         node.create_subscription(String, COMMAND_TOPIC, self._on_command, 10)
+        node.create_subscription(String, SEVERITY_TOPIC, self._on_severity, 10)
         return node, node.create_publisher(String, STATE_TOPIC, 10)
+
+    def _on_severity(self, message) -> None:
+        value = str(message.data).strip()
+        self.instant = value == INSTANT
+        if value in SEVERITY_SPEEDS:
+            self.severity = value
+            self.grow_speed = SEVERITY_SPEEDS[value]
+            print(f'[누출] 속도 설정: {self.severity} (배율 {self.grow_speed})')
 
     def _on_command(self, message) -> None:
         request_id, success, text = None, True, ''
@@ -212,6 +293,9 @@ class LeakScenario:
                 if not all(map(math.isfinite, values)) or values[2] <= 0.0:
                     raise ValueError(f'위치·지름이 잘못됨: {values}')
                 self._spawn(*values)
+                self._open_valve(values[0], values[1])
+                if self.instant:
+                    self._fill(*values)
             elif data['action'] == 'clear':
                 self._clear()
             else:
@@ -238,10 +322,13 @@ class LeakScenario:
     def _on_update(self, dt_sec: float) -> None:
         self._rclpy.spin_once(self.node, timeout_sec=0.0)
         head, downward = self._update_tool()
+        if self.jet is not None:
+            self._update_jet(dt_sec)       # 웅덩이를 다 깔았어도 밸브가 열려 있으면 계속 뿜는다
         if self.controller is not None:
             if self.growing:
-                self.controller.advance(dt_sec * GROW_SPEED)
+                self.controller.advance(dt_sec * self.grow_speed)
                 self._check_grown()
+                self._check_valve()
             else:
                 self._clean(head, downward, dt_sec)
         if time.monotonic() - self.published_sec >= PUBLISH_PERIOD_SEC:
@@ -249,12 +336,28 @@ class LeakScenario:
             self._publish()
 
     def _check_grown(self) -> None:
-        if self._size()[0] < self.target_diameter:
+        if self._size()[0] >= self.target_diameter:
+            self._freeze()
+
+    def _check_valve(self) -> None:
+        """열렸던 밸브가 잠기면 목표 크기가 안 됐어도 그만 샌다."""
+        import builtins
+        if self.valve_id is None:
             return
+        sim = builtins._leak_valve_sim
+        angle = next(v.angle_rad(sim._body_world) for v in sim.valves if v.valve_id == self.valve_id)
+        self.valve_opened = self.valve_opened or angle > VALVE_OPEN_RAD
+        if self.valve_opened and angle < VALVE_CLOSED_RAD:
+            print(f'[누출] {self.valve_id} 잠김: 누출을 멈춤')
+            self._freeze()
+
+    def _freeze(self) -> None:
         self.controller.resolve()
         self.controller.model.born.clear()               # 떨어지던 방울은 버린다
         self.controller.model.mobility[:] = 0.0          # 더 퍼지지 않게 굳힌다
         self.growing = False
+        self.severity = SEVERITY
+        self.grow_speed = GROW_SPEED
         print(f'[누출] 지름 {self._size()[0]:.2f} m 에서 멈춤')
 
     def _clean(self, head: np.ndarray, downward: float, dt_sec: float) -> None:

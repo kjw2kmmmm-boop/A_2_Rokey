@@ -73,10 +73,10 @@ def test_wet_grid_covers_the_leak(diameter_m, with_points):
 
 
 def test_biggest_leak_at_clean_distance_has_a_plan():
-    """leak_response.yaml 의 거리에서 가장 큰 누출도 두 도구가 전부 닦는다."""
+    """leak_response.yaml 의 거리에서 한 번에 닦는 깊이만 한 누출은 두 도구가 전부 닦는다."""
     response = _config('leak_response.yaml')
     params = plan_lib.TwoToolParams(floor_z_m=_config('arm_control.yaml')['floor_z_m'])
-    grid = plan_lib.wet_grid(*_request(response['max_clean_diameter_m'], response['clean_distance_m']))
+    grid = plan_lib.wet_grid(*_request(response['clean_depth_m'], response['clean_distance_m']))
     plan, reports, kept = plan_lib.plan_reachable(plan_lib.default_model(params), params, grid, HOME)
     assert kept == 1.0 and min(report['min_clearance_m'] for report in reports) >= params.min_clearance_m
     assert np.allclose(plan.segments[0].q[0], HOME)

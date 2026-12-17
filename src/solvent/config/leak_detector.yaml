@@ -46,7 +46,7 @@ leak_detector:
                   3.1, 1.0, 4.8, 1.0, 6.5, 1.0, 8.2, 1.0, 10.4, 1.0]
       size_m: [1.2, 1.0]          # IBC + 팔레트 바닥 크기 (x, y)
       height_m: 1.27              # 탱크 높이 (몸통 뒤 바닥은 안 보이므로 뺀다)
-      ring_m: 1.2                 # 자리 둘레 몇 m 바닥까지 볼지
+      ring_m: 2.0                 # 자리 둘레 몇 m 바닥까지 볼지. 누출이 탱크 앞 1.2 m(앞뒤 1 m)에 나와 통로 가운데(탱크 앞 2 m)까지 본다
       names: ['North_1', 'North_2', 'North_3', 'North_4', 'Filling_A',
               'South_1', 'South_2', 'South_3', 'South_4', 'Filling_B']   # centers_m 순서, 로그에 씀
 

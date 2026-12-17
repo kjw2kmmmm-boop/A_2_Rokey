@@ -43,6 +43,8 @@ SLOW_RESPONSE = ('arm_timeout_sec', 'nav_timeout_sec', 'clean_timeout_sec', 'ver
 SLOW_NAVIGATION = ('motion_timeout_sec', 'freshness_sec', 'grid_freshness_sec', 'stop_timeout_sec',
                    'readiness_timeout_sec', 'clock_stall_sec')
 SLOW_STATUS = ('sensor_timeout_sec', 'joint_window_sec')
+# 누출은 그 탱크 중심에서 1.7 m (탱크 앞면 1.2 m), 옆 탱크에서는 2.4 m. 옆 탱크의 밸브를 잘못 잠그지 않게 그 사이 값
+VALVE_TARGET_DISTANCE_M = 2.0   # 누출 중심 ↔ 탱크 가운데. 새 누출은 탱크 앞면 1.2 m(가운데에서 1.7 m), 옆 탱크는 2.4 m
 UNUSED = '/mock_world/unused'
 MOCK_WORLD_REMAPS = [(name, UNUSED + name) for name in (
     '/master/status', '/amr_control/close_valve', '/task_manager/leak_report', '/leak_event')]
@@ -79,6 +81,8 @@ def _nodes(context) -> list:
 
     phases = {**PHASE_TIMEOUTS, **(PHYSICAL_PHASE_TIMEOUT if physical else {})}
     manager = {'default_leak_cause': LaunchConfiguration('leak_cause').perform(context),
+               'allow_empty_valve_target': True,
+               'valve_target_max_distance_m': VALVE_TARGET_DISTANCE_M,
                **{name: seconds * slow for name, seconds in phases.items()}}
     limits = scaled('leak_response.yaml', SLOW_RESPONSE)
     if physical:

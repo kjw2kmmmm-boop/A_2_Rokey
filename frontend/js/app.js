@@ -48,7 +48,10 @@ const site = createSiteView($('site'), CONFIG, {
   },
 });
 const control = createControlView($('control'), CONFIG, client, { onResult: (r) => toast(r.text, r.ok) });
-const leakTest = createLeakTestView(control.extra, CONFIG, { run: control.run });
+const leakTest = createLeakTestView(control.extra, CONFIG, {
+  run: control.run,
+  publish: (t, m) => client.publish(t.name, t.type, m),
+});
 createHistoryView($('history'), CONFIG, client);
 const leak = createLeakAlert($('leak-alert'), CONFIG, {
   mock,

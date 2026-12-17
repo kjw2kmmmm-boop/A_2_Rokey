@@ -181,6 +181,8 @@ class TaskManagerNode(Node):
         share = Path(get_package_share_directory('solvent')) / 'config'
         self._config = self._load_config(share / TASK_CONFIG_FILE)
         self._n1_delivery_trial = self.declare_parameter('n1_delivery_trial', False).value
+        self._allow_empty_valve_target = bool(
+            self.declare_parameter('allow_empty_valve_target', False).value)
         slots_file = 'facility_slots_team_trial.yaml' if self._n1_delivery_trial else FACILITY_SLOTS_FILE
         self._slots = load_facility_slots(share / slots_file)
         default_frame = self._slots['A'].frame_id if self._n1_delivery_trial else 'map'
@@ -263,8 +265,10 @@ class TaskManagerNode(Node):
     def _ensure_core(self, now: float) -> bool:
         """유효한 시각(> 0)이 생기면 코어를 만든다. 이미 있거나 만들었으면 True."""
         if self.core is None and now > 0:
-            self.core = TaskManagerCore(self.run_id, self._config, self._slots, now,
-                                        self.frame_id, n1_delivery_trial=self._n1_delivery_trial)
+            self.core = TaskManagerCore(
+                self.run_id, self._config, self._slots, now,
+                self.frame_id, n1_delivery_trial=self._n1_delivery_trial,
+                allow_empty_valve_target=self._allow_empty_valve_target)
         return self.core is not None
 
     def _now(self) -> float:

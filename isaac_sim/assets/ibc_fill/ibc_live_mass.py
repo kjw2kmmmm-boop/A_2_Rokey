@@ -10,14 +10,15 @@ import omni.usd
 
 
 class MassLink:
-    def __init__(self, body_path="/World/IBC"):
+    def __init__(self, body_path="/World/IBC/Base"):
         self.stage = omni.usd.get_context().get_stage()
         self.body_path = body_path
         fill = self.stage.GetPrimAtPath(body_path + "/Fill")
         if not fill:
             raise ValueError(f"Fill prim missing below {body_path}")
         self.volume = fill.GetAttribute("fill:volumeLiters")
-        self.tare = fill.GetAttribute("fill:emptyMassKg").Get()
+        self.handle_mass = 0.27
+        self.tare = fill.GetAttribute("fill:emptyMassKg").Get() - self.handle_mass
         self.density = fill.GetAttribute("fill:fluidDensityKgPerLiter").Get()
         self.data = np.zeros((1, 1), dtype=np.float32)
         self.indices = np.array([0], dtype=np.int32)
@@ -72,7 +73,7 @@ class MassLink:
         self.last_mass = mass
 
     def get_mass_kg(self):
-        return None if self.body is None else float(self.body.get_masses()[0, 0])
+        return None if self.body is None else float(self.body.get_masses()[0, 0]) + self.handle_mass
 
     def _unbind(self):
         if self.pending is not None:
@@ -85,7 +86,7 @@ class MassLink:
         self.events = None
 
 
-def install(body_path="/World/IBC"):
+def install(body_path="/World/IBC/Base"):
     link = MassLink(body_path)
     if link.timeline.is_playing():
         link.start()

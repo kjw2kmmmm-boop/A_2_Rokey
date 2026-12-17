@@ -53,6 +53,13 @@ export class RosClient extends EventTarget {
     });
   }
 
+  /** 토픽 발행. 연결된 상태일 때만 전송한다. */
+  publish(name, type, payload) {
+    if (!this.connected) return;
+    const topic = new ROSLIB.Topic({ ros: this.ros, name, messageType: type });
+    topic.publish(new ROSLIB.Message(payload));
+  }
+
   /** 서비스 호출. 연결 안 됨 / 실패 / 타임아웃이면 reject */
   callService(name, type, request, timeoutMs) {
     return new Promise((resolve, reject) => {

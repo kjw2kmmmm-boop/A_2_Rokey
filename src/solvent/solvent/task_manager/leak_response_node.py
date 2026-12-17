@@ -25,17 +25,19 @@ task_manager 는 '무엇을 할 단계인지'(공급 차단 → 확인 → 준�
   - 모든 호출에 시간 제한이 있다. 넘으면 취소하고 매니저에 정지를 요청한다
   - 로봇을 직접 움직이지 않는다. 각 액션 서버가 자기 정지를 확인한다
 """
-from dataclasses import fields
+from dataclasses import fields, replace
 import math
 import time
 from typing import Optional
 
 from action_msgs.msg import GoalStatus
+from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.time import Time
 from solvent.common.async_call import PendingCall
 from solvent.common.constants import (
+    LEAK_CLEAN_PASSES_TOPIC,
     BASE_FRAME, CLEAN_AREA_ACTION, CLOSE_VALVE_ACTION, LEAK_EVENT_TOPIC, MAP_FRAME,
     MOVE_ARM_ACTION, NAVIGATE_TO_SPILL_ACTION, ROBOT_IDS, SPILL_DETECTION_TOPIC,
     TASK_STOP_SERVICE, VERIFY_AREA_SERVICE,
@@ -43,7 +45,9 @@ from solvent.common.constants import (
 from solvent.common.geometry import quaternion_to_yaw
 from solvent.common.node_runner import run_node
 from solvent.common.payloads import leak_event, LEAK_STAGE_DETECTED
-from solvent.common.ros_msgs import parse_json_string, require_positive, to_json_string
+from solvent.common.ros_msgs import (
+    make_pose_stamped, parse_json_string, require_positive, to_json_string,
+)
 from solvent.common.watchdog import FreshnessWatch
 from solvent.task_manager.leak_response_flow import (
     Command, FlowConfig, LeakResponseFlow, Observation, Op, State, Verdict,
@@ -57,7 +61,7 @@ from solvent.vision.spill_tracker import Box
 from solvent_interfaces.action import CleanArea, CloseValve, MoveArm, NavigateToSpill
 from solvent_interfaces.msg import SafetyAction, SafetyStatus, SpillDetection, SpillRegion, SpillCircle
 from solvent_interfaces.srv import LeakReport, VerifyArea
-from std_msgs.msg import String
+from std_msgs.msg import String, UInt8
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -124,8 +128,10 @@ class ActionCall:
                                         self._result_sec, self._label)
             return None
         done = reply.result
-        success = reply.status == GoalStatus.STATUS_SUCCEEDED and done.success
-        return success, done.message, done
+        arrived = reply.status == GoalStatus.STATUS_SUCCEEDED
+        if not hasattr(done, 'success'):    # Nav2 결과에는 success·message 가 없다
+            return arrived, '' if arrived else f'{self._label} 실패 (상태 {reply.status})', done
+        return arrived and done.success, done.message, done
 
     def cancel(self) -> None:
         """서버에 취소를 보낸다. 접수 전이면 접수되는 순간 취소한다."""
@@ -196,9 +202,12 @@ class LeakResponseNode(Node):
         self.create_subscription(SafetyStatus, SAFETY_STATUS_TOPIC, self._on_status, 10)
         self.create_subscription(SafetyAction, SAFETY_ACTION_TOPIC, self._on_action, 50)
         self.create_subscription(String, LEAK_EVENT_TOPIC, self._on_leak_event, 20)
+        self.create_subscription(UInt8, LEAK_CLEAN_PASSES_TOPIC, self._on_clean_passes, 10)
         self.create_subscription(SpillDetection, SPILL_DETECTION_TOPIC, self._on_spill, 20)
         self.event_pub = self.create_publisher(String, LEAK_EVENT_TOPIC, 10)
         self.nav_client = ActionClient(self, NavigateToSpill, NAVIGATE_TO_SPILL_ACTION)
+        self.back_off_client = ActionClient(
+            self, NavigateToPose, self.declare_parameter('nav_action_name', 'navigate_to_pose').value)
         self.arm_client = ActionClient(self, MoveArm, MOVE_ARM_ACTION)
         self.clean_client = ActionClient(self, CleanArea, CLEAN_AREA_ACTION)
         self.valve_client = ActionClient(self, CloseValve, CLOSE_VALVE_ACTION)
@@ -224,6 +233,15 @@ class LeakResponseNode(Node):
             self.get_logger().info(text)
 
     # ── 구독 ─────────────────────────────────────────────
+    def _on_clean_passes(self, msg: UInt8) -> None:
+        """화면에서 고른 청소 횟수 (1 = 첫 반만, 2 = 반씩 두 번). 다음 재확인부터 쓴다."""
+        try:
+            self.flow.config = replace(self.flow.config, clean_passes=int(msg.data))
+        except ValueError as error:
+            self.get_logger().warn(f'청소 횟수 무시: {error}')
+            return
+        self.get_logger().info(f'청소 횟수 {msg.data}번으로 설정')
+
     def _on_leak_event(self, msg: String) -> None:
         data = parse_json_string(msg)
         if data is None or data.get('stage') != LEAK_STAGE_DETECTED:
@@ -375,6 +393,9 @@ class LeakResponseNode(Node):
             client, name, limit = self.arm_client, '팔 자세', 'arm'
             pose = MoveArm.Goal.POSE_HOME if command.op == Op.FOLD else MoveArm.Goal.POSE_LOOK_DOWN
             goal = MoveArm.Goal(pose=pose, incident_id=incident, regions=regions)
+        elif command.op == Op.BACK_OFF:
+            client, name, limit = self.back_off_client, '뒤로 물러나기', 'nav'
+            goal = self._back_off_goal(command.distance_m)
         elif command.op in (Op.APPROACH, Op.ADJUST):
             client, name, limit = self.nav_client, '누출 앞 이동', 'nav'
             mode = (NavigateToSpill.Goal.MODE_APPROACH if command.op == Op.APPROACH
@@ -391,12 +412,22 @@ class LeakResponseNode(Node):
             if command.grid is not None:
                 goal.use_grid = True
                 goal.grid = command.grid
-        if command.op != Op.CLOSE_VALVE:
+        if command.op not in (Op.CLOSE_VALVE, Op.BACK_OFF):   # 이 둘은 header 가 없다
             goal.header.frame_id = MAP_FRAME
             goal.header.stamp = self.get_clock().now().to_msg()
         if not client.server_is_ready():
             raise RuntimeError(f'{name} 액션 서버가 없음')
         return ActionCall(client, goal, name, self.timeouts['server'], self.timeouts[limit])
+
+    def _back_off_goal(self, distance_m: float) -> NavigateToPose.Goal:
+        """지금 방향 그대로 distance_m(m) 뒤의 Nav2 목표. 위치를 모르면 RuntimeError."""
+        pose = self._robot_pose()
+        if pose is None:
+            raise RuntimeError('로봇 위치를 몰라 물러날 수 없음')
+        x_m, y_m, yaw_rad = pose
+        return NavigateToPose.Goal(pose=make_pose_stamped(
+            x_m - distance_m * math.cos(yaw_rad), y_m - distance_m * math.sin(yaw_rad), yaw_rad,
+            MAP_FRAME, self.get_clock().now().to_msg()))
 
     def _read_verify(self, reply: VerifyArea.Response) -> tuple:
         if not reply.success:

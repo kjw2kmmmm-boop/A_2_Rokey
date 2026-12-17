@@ -122,7 +122,7 @@ def test_fine_translation_buffer() -> None:
         (0., 0., 0.), target, W, CFG['lateral_tolerance_m'], CFG['max_adjustment_m'])
     assert delta == pytest.approx(.07)
     assert clear_spills((0., 0.), (delta, 0.), R, (Disk(*target, D),), M+B)
-    assert CFG['fine_speed_mps'] == .03
+    assert CFG['fine_speed_mps'] == .08   # 2026-12-17 0.03 은 너무 느렸다
 
 
 def test_nav2_config() -> None:

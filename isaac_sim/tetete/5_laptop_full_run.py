@@ -194,7 +194,7 @@ class Run:
         self.wait(future.done, seconds, f'{name} 이 답하지 않습니다')
         return future.result()
 
-    def prepare(self) -> None:
+    def prepare(self, leak_cause: str = 'IBC_VALVE') -> None:
         """Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다."""
         # 청소 연결은 Run Remotely 가 마지막에 켠다. 이게 오면 나머지도 켜져 있다
         self.wait(lambda: self.sim_ready and self.odom, ISAAC_WAIT_SEC,
@@ -207,7 +207,7 @@ class Run:
         with self.log.open('wb') as log:
             self.launch = subprocess.Popen(
                 ['ros2', 'launch', 'solvent', 'leak_response_isaac.launch.py', 'rviz:=false',
-                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}'],
+                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}'],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         end = time.monotonic() + START_WAIT_SEC
         while True:

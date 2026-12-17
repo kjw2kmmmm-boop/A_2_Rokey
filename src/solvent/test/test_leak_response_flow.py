@@ -1,9 +1,11 @@
 """누출 대응 순서(leak_response_flow) 시험. ROS 없이 돈다."""
+import math
+
 import pytest
 from solvent.common.constants import NOTHING_TO_CLEAN
 from solvent.task_manager.leak_response_flow import (
     cleanable, drop_specks, FlowConfig, LeakResponseFlow, Observation, Op, Report, spill_offset,
-    State, Verdict,
+    State, Verdict, _Incident,
 )
 from solvent.vision.spill_tracker import Box
 
@@ -176,11 +178,18 @@ def test_cleans_anyway_when_distance_stays_off():
     assert run.expect(Op.REPORT).report == Report.TOOL_READY
 
 
-def test_too_big_spill_is_cleaned_at_its_center():
-    """한 자리에서 다 못 닦는 크기면 가운데만 닦는다."""
-    box = cleanable((Box(2.8, 4.85, 3.4, 5.45),), 0.5)[0]
-    assert (box.x_min_m, box.y_min_m, box.x_max_m, box.y_max_m) == pytest.approx(
-        (2.85, 4.9, 3.35, 5.4))
+def test_large_spill_is_cleaned_in_strips_from_the_robot_side():
+    """80 cm 누출은 로봇 쪽 절반, 안쪽 절반 두 번에 닦는다. 이미 닦은 가운데를 다시 고르지 않는다."""
+    north = (4.8, 3.8, math.pi / 2)
+    first, = cleanable((Box(4.4, 4.6, 5.2, 5.42),), 0.4, 0.9, north)
+    assert (first.x_min_m, first.x_max_m, first.y_min_m) == (4.4, 5.2, 4.6)
+    assert math.isclose(first.y_max_m, 5.01)
+    rest = (Box(4.4, 5.01, 5.2, 5.42),)
+    assert cleanable(rest, 0.4, 0.9, north) == rest
+    south, = cleanable((Box(4.4, 1.6, 5.2, 2.4),), 0.4, 0.9, (4.8, 3.2, -math.pi / 2))
+    assert math.isclose(south.y_min_m, 2.0) and south.y_max_m == 2.4
+    small = (Box(4.65, 4.85, 4.95, 5.15),)
+    assert cleanable(small, 0.4, 0.9, north) == small
 
 
 # 2026-12-14 Isaac 에서 손목 카메라가 준 값. 첫 번째만 진짜 누출이다
@@ -320,6 +329,7 @@ def test_nothing_to_clean_does_not_override_remaining_vision():
     assert run.expect(Op.REPORT).verdict == Verdict.REMAIN
     assert run.flow.state == State.WAIT_CLEANING
 
+
 def test_rework_adjusts_to_remaining_spill_then_checks_and_cleans():
     """잔류 위치 기준으로 팔 접기, 정밀 이동, 재관측 후에만 2회차 청소."""
     run = Runner()
@@ -428,7 +438,7 @@ def test_rework_navigation_failure_and_abort_do_not_start_cleaning():
 
 
 def test_rework_inspection_keeps_all_reported_residue():
-    """청소 목표를 잘라도 검사 범위는 보고된 잔류 영역 전체를 포함한다."""
+    """청소 목표가 바뀌어도 검사 범위는 보고된 잔류 영역 전체를 포함한다."""
     run = Runner()
     run.to_cleaning()
     run.expect(Op.CLEAN)
@@ -436,10 +446,13 @@ def test_rework_inspection_keeps_all_reported_residue():
     run.expect(Op.VERIFY, observation=seen(regions=left, coverage=1.0))
     run.expect(Op.REPORT)
     run.flow.on_clean_order(2)
+    run.expect(Op.FOLD)          # 두 덩어리를 한 번에 닦으려고 가운데로 옮긴다
+    run.expect(Op.ADJUST)
     run.expect(Op.LOOK)
     verify = run.expect(Op.VERIFY, observation=Observation(Verdict.UNKNOWN))
     assert verify.regions[0].x_max_m >= 3.7
     assert run.flow.command.op == Op.WAIT
+
 
 def test_boundary_rework_uses_new_residue_extent_and_keeps_main_distance():
     """잔류 크기가 바뀌면 경계 목표도 갱신하되 액션의 0.80 m 계약을 유지."""
@@ -456,3 +469,102 @@ def test_boundary_rework_uses_new_residue_extent_and_keeps_main_distance():
     run.expect(Op.LOOK)
     run.expect(Op.VERIFY, observation=seen(0.8, regions=residue, area=0.01))
     assert run.expect(Op.CLEAN).attempt == 2
+
+
+def test_spill_that_grew_while_closing_the_valve_is_used_for_the_approach():
+    """2026-12-17 Isaac: 잠그는 동안 커졌는데 처음 크기로 다가가 차체가 누출에 너무 붙었다."""
+    flow = Runner().flow
+    flow._incident = _Incident('leak', (Box(3.0, 4.9, 3.2, 5.1),))
+    flow._machine = type('M', (), {'state': State.CLOSE_VALVE})()
+    flow.update_regions((Box(2.7, 4.6, 3.5, 5.4),))
+    flow.update_regions((Box(3.0, 5.0, 3.1, 5.1),))          # 로봇이 가려 작게 보임
+    assert flow._incident.regions == (Box(2.7, 4.6, 3.5, 5.4),)
+
+
+TOO_CLOSE = 'Initial footprint clearance unavailable: 차체와 누출 간격 0.023 m < 0.050 m'
+
+
+def test_too_close_to_adjust_backs_off_and_looks_again():
+    """누출에 붙어 이동이 거절되면 물러나 다시 찍고 자리를 맞춘다."""
+    run = Runner()
+    run.to_tool_phase(1.2)
+    run.expect(Op.FOLD)
+    run.expect(Op.ADJUST, success=False, message=TOO_CLOSE)
+    assert run.flow.state == State.BACK_OFF
+    assert run.expect(Op.BACK_OFF).distance_m == FlowConfig().back_off_m
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=seen(1.2))
+    run.expect(Op.FOLD)
+    run.expect(Op.ADJUST)
+    run.expect(Op.LOOK)
+    run.expect(Op.VERIFY, observation=seen(0.8))
+    assert run.expect(Op.REPORT).report == Report.TOOL_READY
+
+
+def test_too_close_to_approach_backs_off_and_approaches_again():
+    """처음 접근에서 거절돼도 물러나 다시 접근한다."""
+    run = Runner()
+    run.flow.on_phase('INSPECT_SOURCE')
+    run.expect(Op.WAIT)
+    run.expect(Op.FOLD)
+    run.expect(Op.APPROACH, success=False, message=TOO_CLOSE)
+    run.expect(Op.BACK_OFF)
+    run.expect(Op.APPROACH)
+    run.expect(Op.LOOK)
+
+
+def test_back_off_is_limited():
+    """물러나기를 다 쓰거나 물러나지 못하면 실패로 끝난다."""
+    run = Runner(max_back_offs=1, motion_retries=0)
+    run.flow.on_phase('INSPECT_SOURCE')
+    run.expect(Op.WAIT)
+    run.expect(Op.FOLD)
+    run.expect(Op.APPROACH, success=False, message=TOO_CLOSE)
+    run.expect(Op.BACK_OFF)
+    run.expect(Op.APPROACH, success=False, message=TOO_CLOSE)
+    assert run.flow.state == State.FAILED
+
+    run = Runner()
+    run.flow.on_phase('INSPECT_SOURCE')
+    run.expect(Op.WAIT)
+    run.expect(Op.FOLD)
+    run.expect(Op.APPROACH, success=False, message=TOO_CLOSE)
+    run.expect(Op.BACK_OFF, success=False, message='막힘')
+    assert run.flow.state == State.FAILED
+
+
+def test_strip_ignores_spills_outside_it():
+    """여러 덩어리 중 이번 띠에 걸치지 않는 것은 빼고 자른다 (2026-12-17 Isaac 에서 노드가 죽은 경우)."""
+    near, far = Box(4.4, 5.0, 5.2, 5.4), Box(4.6, 4.55, 5.0, 4.7)
+    strip, = cleanable((near, far), 0.4, 0.9, (4.8, 6.2, -math.pi / 2))
+    assert strip == Box(4.4, 5.0, 5.2, 5.4)
+
+
+LONG = (Box(2.95, 4.9, 3.25, 5.9),)          # 앞뒤 1 m: 반씩 두 번 (2026-12-17 새 IBC 누출)
+
+
+@pytest.mark.parametrize('passes, far_edge_m', [(2, 5.9), (1, 5.4)])
+def test_recheck_after_first_half_looks_at_whole_spill_unless_one_pass(passes, far_edge_m):
+    """반만 닦은 뒤 그 반만 다시 보면 나머지가 남아도 '깨끗'이 된다. 2번 모드는 전체를, 1번 모드는 닦은 반만 본다."""
+    run = Runner(clean_depth_m=0.5, clean_passes=passes)
+    run.to_source_check()
+    run.expect(Op.VERIFY, observation=seen(0.8, regions=LONG))
+    run.expect(Op.WAIT)
+    run.expect(Op.VERIFY, observation=seen(0.8, regions=LONG))
+    run.expect(Op.REPORT)
+    run.flow.on_phase('AWAIT_TOOL')
+    assert run.expect(Op.REPORT).report == Report.TOOL_READY
+    run.flow.on_phase('CLEANING')
+    run.flow.on_clean_order(1)
+    strip, = run.expect(Op.CLEAN).regions
+    assert math.isclose(strip.y_min_m, 4.9) and math.isclose(strip.y_max_m, 5.4)
+    recheck = run.flow.command
+    assert recheck.op == Op.VERIFY
+    far = max(region.y_max_m for region in recheck.regions)
+    assert far == pytest.approx(far_edge_m + FlowConfig().verify_margin_m)
+
+
+def test_clean_passes_must_be_one_or_two():
+    """화면에서 이상한 값이 와도 받지 않는다."""
+    with pytest.raises(ValueError):
+        FlowConfig(clean_passes=3)

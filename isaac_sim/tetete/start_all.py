@@ -173,6 +173,9 @@ def main() -> None:
     parser.add_argument('--remote', action='store_true',
                         help='자동으로 보내지 않고 Run Remotely 를 직접 누른다')
     parser.add_argument('--no-browser', action='store_true', help='브라우저를 열지 않는다')
+    parser.add_argument('--leak-cause', default='IBC_VALVE',
+                        choices=['UNKNOWN', 'IBC_VALVE', 'SUPPLY_LINE', 'TRANSPORT'],
+                        help='누출 원인 기본값 (IBC_VALVE: 먼저 밸브 잠금 후 청소)')
     args = parser.parse_args()
     use_clean_environment()
     busy = busy_ports()
@@ -202,7 +205,7 @@ def main() -> None:
         os.environ['ROS_DOMAIN_ID'] = setup.domain    # Isaac 과 같게. rclpy 를 켜기 전에 정한다
         full.rclpy.init(signal_handler_options=full.SignalHandlerOptions.NO)
         run = full.Run('', 0.0)
-        run.prepare()
+        run.prepare(args.leak_cause)
         full.say(f'===== 준비 끝. {FRONTEND_URL} 에서 누출을 만드세요 ({MIN_SPEED_TEXT}) =====')
         if not args.no_browser:
             webbrowser.open(FRONTEND_URL)

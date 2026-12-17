@@ -12,7 +12,8 @@ amr_control_node 의 밸브 잠그기를 그대로 포함하므로 **둘 중 하
     clean_backend 파라미터
       sweep: 이 노드가 닦는다. ⚠ 청소 도구를 이미 잡고 있다고 본다 (꺼내기·넣기 없음)
       physical: Isaac 의 leak_clean_bridge.py 가 도구를 집어 닦고 돌려놓는다. 이 노드는 닦을 범위를 보내고 감시한다
-  /amr_control/close_valve (CloseValve): 밸브 잠그기 (amr_control_node 와 같은 동작, 이름 유지)
+  /amr_control/close_valve, /amr_control/open_valve (CloseValve): 밸브 잠그기·열기. amr_control_node 와 같은 동작이고,
+    잡기 전에 손목 카메라로 빨간 손잡이의 중심과 각도를 재서 정지 오차를 맞춘다
   한 번에 한 작업만 받는다. 작업 중이면 새 목표를 거절한다.
 구독·발행·TF: amr_control_node 와 같다. 추가로 TF base_link → wrist_camera_optical_frame 을 보낸다 (비전용)
 파라미터: amr_control.yaml + leak_inspect.yaml + clean_area.yaml + arm_control.yaml
@@ -45,12 +46,15 @@ from solvent.arm.leak_inspect_plan import InspectOptions, look_target, plan_dire
 from solvent.arm.m0609_kinematics import ArmModel, make_pose, rotation_vector
 from solvent.arm.physical_clean import head_center_area, parse_state, PhysicalCleanJob
 from solvent.arm.grid_clean_plan import grid_path
+from solvent.arm.valve_operate_plan import align_to_measurement, lever_center_at, plan_views
 from solvent.common.constants import (
     ARM_JOINT_STATES_TOPIC, BASE_FRAME, CLEAN_AREA_ACTION, MAP_FRAME, MOVE_ARM_ACTION,
     SIM_CLEAN_COMMAND_TOPIC, SIM_CLEAN_STATE_TOPIC, WRIST_CAMERA_FRAME,
 )
 from solvent.common.node_runner import run_node
 from solvent.common.ros_msgs import require_positive
+from solvent.vision.valve_handle_detector import find_handle, HandleDetectorParams
+from solvent.vision.wrist_frame_grabber import WristFrameGrabber
 from solvent_interfaces.action import CleanArea, MoveArm
 from std_msgs.msg import String
 from tf2_ros import TransformBroadcaster
@@ -60,6 +64,7 @@ STAGE_SETTLING = 'SETTLING'
 STAGE_APPROACHING = 'APPROACHING'
 STAGE_CLEANING = 'CLEANING'
 STAGE_LOOKING = 'LOOKING'
+STAGE_LOCATING = 'LOCATING'
 CLEAN_SWEEP, CLEAN_PHYSICAL = 'sweep', 'physical'
 CLEAN_POLL_SEC = 0.2       # Isaac 은 명령이 3초 끊기면 멈추므로 그보다 훨씬 자주 보낸다
 CLEAN_STOP_WAIT_SEC = 5.0  # 멈춤 명령을 보낸 뒤 멈췄다는 답을 기다리는 시간
@@ -69,7 +74,7 @@ NOT_PARAMETERS = ('plan', 'standoff_m', 'body_front_m')
 
 
 class ArmControlNode(AmrControlNode):
-    """MoveArm + CleanArea + CloseValve 액션 서버."""
+    """MoveArm + CleanArea + 밸브 잠그기·열기 액션 서버."""
 
     def __init__(self) -> None:
         """파라미터를 읽고 액션을 연다. 설정이 잘못되면 ValueError (노드를 시작하지 않음)."""
@@ -100,6 +105,7 @@ class ArmControlNode(AmrControlNode):
             raise ValueError('view_backs_m, view_heights_m, view_rolls_deg 는 비울 수 없습니다')
         self.clean_options = CleanOptions(plan=self.plan_options,
                                           **self._declare_options(CleanOptions))
+        self._connect_valve_camera()
         self._connect_physical_clean()
         self.move_server = ActionServer(
             self, MoveArm, MOVE_ARM_ACTION, execute_callback=self._execute_move,
@@ -111,6 +117,21 @@ class ArmControlNode(AmrControlNode):
             callback_group=ReentrantCallbackGroup())
         self.get_logger().info(f'팔 액션 준비: {MOVE_ARM_ACTION}, {CLEAN_AREA_ACTION} '
                                f'(청소 방식 {self.clean_backend})')
+
+    def _connect_valve_camera(self) -> None:
+        """밸브 손잡이를 찾는 카메라와 색 기준을 읽는다."""
+        declare = self.declare_parameter
+        topics = [str(declare(f'wrist_{key}_topic', default).value)
+                  for key, default in (('color', '/rgb'), ('depth', '/depth'), ('info', '/camera_info'))]
+        self.wrist_frames = WristFrameGrabber(self, *topics, sync_tolerance_sec=require_positive(
+            'valve_sync_tolerance_sec', declare('valve_sync_tolerance_sec', 0.05).value))
+        self.valve_image_timeout_sec = require_positive(
+            'valve_image_timeout_sec', declare('valve_image_timeout_sec', 5.0).value)
+        self.valve_view_tries = int(require_positive(
+            'valve_view_tries', declare('valve_view_tries', 3).value))
+        self.handle_params = HandleDetectorParams(**{
+            item.name: item.type(declare(f'handle_{item.name}', item.default).value)
+            for item in fields(HandleDetectorParams)})
 
     def _connect_physical_clean(self) -> None:
         """청소 방식을 정하고, physical 이면 Isaac 과 주고받는 토픽을 연다."""
@@ -186,6 +207,50 @@ class ArmControlNode(AmrControlNode):
                                     '(Isaac 씬을 새로 여세요)')
             return GoalResponse.REJECT
         return super()._on_goal(goal)
+
+    def _locate_handle(self, goal_handle, spec, feedback_rad: float) -> tuple:
+        """
+        손잡이를 카메라로 보고 (실제 자리로 옮긴 spec, 지금 각도 rad) 를 준다.
+
+        로봇이 정지점에서 벗어나 섰거나 탱크가 조금 밀려 있어도 실제 손잡이에 맞춘다. 못 찾으면 잡지 않는다.
+        """
+        self._feedback(goal_handle, STAGE_LOCATING, 0.1)
+        base, reason, label = self._base_in_map(), '볼 수 있는 자세가 없음', f'[valve={spec.valve_id}]'
+        checks = [self._valve_checkpoint(goal_handle)]      # 팔이 움직인 시간은 계산 제한 시간에서 뺀다
+        views = plan_views(self.camera_model, spec, base, self._current_arm(),
+                           self.valve_options, lambda: checks[0]())
+        for _ in range(self.valve_view_tries):
+            checks[0] = self._valve_checkpoint(goal_handle)
+            path = next(views, None)
+            if path is None:
+                break
+            # 앞에서 보던 자리에서 온 길로 되돌아간 뒤 다음 자리로 간다 (모든 경로가 처음 자세에서 시작한다)
+            self._follow(goal_handle, path)
+            self._settle(goal_handle)
+            try:
+                found, angle_rad = self._measure_handle(goal_handle, spec)
+            except (TimeoutError, ValueError) as error:
+                reason = str(error)
+                self.get_logger().warn(f'{label} 손잡이를 못 찾음, 다른 자리에서 다시 봄: {error}')
+                self._follow(goal_handle, path[::-1])
+                continue
+            shift_cm = (found.pivot_m - spec.pivot_m) * 100.0
+            self.get_logger().info(
+                f'{label} 손잡이 찾음: 예상에서 ({shift_cm[0]:+.1f}, {shift_cm[1]:+.1f}, {shift_cm[2]:+.1f}) cm, '
+                f'각도 {math.degrees(angle_rad):.0f}° (토픽 {math.degrees(feedback_rad):.0f}°)')
+            self._valve_retreat = path[::-1]
+            return found, angle_rad
+        raise StepFailed(f'[VALVE_FAILED] 손잡이를 찾지 못함: {reason}')
+
+    def _measure_handle(self, goal_handle, spec) -> tuple:
+        """지금 자리에서 새로 찍은 영상으로 잰다. 팔과 로봇이 서 있으므로 지금 관절값으로 카메라 자리를 구한다."""
+        rgb, depth_m, intrinsics = self.wrist_frames.grab(
+            self.valve_image_timeout_sec, lambda: self._check_cancel(goal_handle))
+        camera_to_map = self._base_in_map() @ self.camera_model.fk(self._current_arm())
+        middle = (lever_center_at(spec, 0.0) + lever_center_at(spec, spec.open_angle_rad)) / 2
+        seen = find_handle(rgb, depth_m, intrinsics, camera_to_map, middle, spec.axis,
+                           spec.lever_size_m, self.handle_params)
+        return align_to_measurement(spec, seen.center_m, seen.direction, self.valve_options)
 
     def _on_move_goal(self, goal) -> GoalResponse:
         """MoveArm, CleanArea 공통: 팔은 하나라 한 번에 한 작업만 받는다."""
