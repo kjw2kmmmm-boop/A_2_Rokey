@@ -203,18 +203,24 @@ class LeakColorDetector:
         return list(self._regions)
 
     def update(self, bgr: np.ndarray, time_sec: float,
-               ignore_mask: Optional[np.ndarray] = None) -> tuple:
+               ignore_mask: Optional[np.ndarray] = None,
+               forget_mask: Optional[np.ndarray] = None) -> tuple:
         """
         프레임 하나를 처리한다. (state, regions) 반환.
 
         time_sec: 영상 시각(초). ignore_mask: 원본 크기 uint8, 0 이 아닌 곳은 보지 않는다
         (로봇이 있는 자리 등). 배경도 그곳은 갱신하지 않는다.
+        forget_mask: 원본 크기 uint8, 0 이 아닌 곳은 배경을 잊고 다시 보일 때 새로 배운다.
+        지게차가 탱크를 들고 내리는 칸처럼 모습이 바뀌는 곳에만 쓴다 (그 순간 생긴 누출도 배경이 된다).
         """
         small = self._resize(bgr)
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
         ignore = None
         if ignore_mask is not None:
             ignore = cv2.resize(ignore_mask, self._size, interpolation=cv2.INTER_NEAREST) > 0
+        if forget_mask is not None and self._background_valid is not None:
+            forget = cv2.resize(forget_mask, self._size, interpolation=cv2.INTER_NEAREST) > 0
+            self._background_valid &= ~forget
         if self.params.mode == 'static':
             found = self._static_candidates(small, hsv, ignore)
             if found is None:

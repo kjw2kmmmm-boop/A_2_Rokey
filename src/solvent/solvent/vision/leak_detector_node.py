@@ -25,7 +25,9 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     status_log_period_sec  이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     detector.* (LeakDetectorParams 와 같은 이름)
     robot_mask.{enabled, robot_ids, stale_sec, startup_wait_sec, margin_px},
-    robot_mask.<id>.{topic, radius_m, height_m}
+    robot_mask.<id>.{topic, radius_m, height_m, forget_background}
+      forget_background: true 면 가린 곳의 배경을 잊고 다시 보일 때 새로 배운다. 위치가 늘 오지 않아도 되는
+      자리(지게차가 탱크를 들고 내리는 칸)에 쓴다: 시작할 때 기다리지 않고, 안 와도 경고하지 않는다
     watch_area  고정 카메라 감시 범위: 'tank_areas'(탱크 자리 둘레, 기본) | 'full_frame'(화면 전체)
     tank_areas.{centers_m, size_m, height_m, ring_m, names}  고정 카메라에서 볼 '탱크 자리 둘레 바닥'
     tank_surface.{enabled, body_size_m, body_z_m, exclude_names, max_width_px, pad_px,
@@ -181,12 +183,14 @@ class LeakDetectorNode(Node):
             topic = self.declare_parameter(f'{p}.topic', default_topic).value
             radius = float(self.declare_parameter(f'{p}.radius_m', 0.6).value)
             height = float(self.declare_parameter(f'{p}.height_m', 1.6).value)
+            forget = bool(self.declare_parameter(f'{p}.forget_background', False).value)
             self.robots[robot_id] = {'radius': radius, 'height': height, 'pose': None,
-                                     'received': 0.0, 'stale_logged': False}
+                                     'received': 0.0, 'stale_logged': False, 'forget': forget}
             self.create_subscription(PoseStamped, topic,
                                      lambda msg, r=robot_id: self._on_robot_pose(r, msg), 10)
             self.get_logger().info(
-                f'[robot={robot_id}] 위치 구독: {topic} (반경 {radius} m, 높이 {height} m)')
+                f'[robot={robot_id}] 위치 구독: {topic} (반경 {radius} m, 높이 {height} m'
+                f'{", 가린 자리 배경 다시 배움" if forget else ""})')
 
     def _setup_tank_areas(self) -> None:
         self.watch_area = str(self.declare_parameter('watch_area', WATCH_TANK_AREAS).value)
@@ -260,7 +264,8 @@ class LeakDetectorNode(Node):
 
     def _waiting_for_robot_pose(self, now: float) -> bool:
         """첫 로봇 위치가 오기 전이면 True. 로봇이 고정 카메라의 기준 화면에 들어가지 않게 한다."""
-        missing = [robot_id for robot_id, r in self.robots.items() if r['pose'] is None]
+        missing = [robot_id for robot_id, r in self.robots.items()
+                   if r['pose'] is None and not r['forget']]
         if self.robot_wait_sec <= 0.0 or not missing:
             self.robot_wait_sec = 0.0      # 한 번 시작했으면 다시 기다리지 않는다
             return False
@@ -275,10 +280,15 @@ class LeakDetectorNode(Node):
         self.robot_wait_sec = 0.0
         return False
 
-    def _robot_boxes(self, now: float) -> list:
+    def _robot_boxes(self, now: float, forget_only: bool = False) -> list:
+        """가릴 (x, y, 반경, 높이) 목록. forget_only: 배경을 다시 배울 자리(forget_background)만."""
         boxes = []
         for robot_id, r in self.robots.items():
             fresh = r['pose'] is not None and now - r['received'] <= self.robot_stale_sec
+            if r['forget'] or forget_only:
+                if fresh and (r['forget'] or not forget_only):
+                    boxes.append((r['pose'][0], r['pose'][1], r['radius'], r['height']))
+                continue
             if not fresh:
                 if not r['stale_logged']:
                     self.get_logger().warn(
@@ -352,6 +362,7 @@ class LeakDetectorNode(Node):
         if self.robot_mask_enabled and self._waiting_for_robot_pose(now):
             return
         boxes = self._robot_boxes(now) if self.robot_mask_enabled else []
+        forget_boxes = self._robot_boxes(now, forget_only=True) if self.robot_mask_enabled else []
         for c in self.channels.values():
             if c.latest is None or now - c.latest_received_sec > self.stale_sec:
                 self._set_state(c, STATE_STALE)
@@ -383,7 +394,11 @@ class LeakDetectorNode(Node):
                 ignore = robot_ignore_mask(
                     bgr.shape[1], bgr.shape[0], boxes, c.calibration,
                     margin_px=self.robot_margin_px)
-            state, floor_regions = c.detector.update(bgr, t, ignore_mask=ignore)
+            forget = None
+            if forget_boxes and c.calibration:
+                forget = robot_ignore_mask(bgr.shape[1], bgr.shape[0], forget_boxes, c.calibration,
+                                           margin_px=self.robot_margin_px)
+            state, floor_regions = c.detector.update(bgr, t, ignore_mask=ignore, forget_mask=forget)
             regions = [(ZONE_FLOOR, r) for r in floor_regions]
             surface_state, surface_regions = self._update_surface(c, bgr, t, ignore)
             if surface_state is not None:

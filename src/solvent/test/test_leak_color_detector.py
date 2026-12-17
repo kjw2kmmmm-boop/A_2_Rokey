@@ -100,6 +100,40 @@ def test_confirmed_leak_stays_when_hidden():
     assert state == STATE_LEAK
 
 
+def shadowed(img: np.ndarray) -> np.ndarray:
+    """탱크 아래 그림자 (탱크를 들어 옮기면 사라진다)."""
+    cv2.ellipse(img, (320, 240), (40, 14), 0, 0, 360, (90, 92, 95), -1)
+    return img
+
+
+def test_removed_tank_shadow_is_reported_without_forget():
+    det = static_detector()
+    run(det, [shadowed(scene())] * 4)
+    state, _ = run(det, [scene()] * 10, t0=2.0)
+    assert state == STATE_LEAK       # 바뀐 바닥을 누출로 본다 (forget_mask 가 필요한 이유)
+
+
+def test_forget_mask_relearns_slot_after_tank_leaves():
+    det = static_detector()
+    run(det, [shadowed(scene())] * 4)
+    slot = np.zeros((H, W), np.uint8)
+    cv2.circle(slot, (320, 240), 70, 255, -1)
+    for i in range(3):               # 지게차가 칸에서 탱크를 드는 동안: 가리고 배경을 잊는다
+        det.update(scene(), 2.0 + i * 0.5, ignore_mask=slot, forget_mask=slot)
+    state, regions = run(det, [scene()] * 10, t0=4.0)
+    assert state == STATE_OK and regions == []
+
+
+def test_forget_mask_does_not_hide_leak_outside_slot():
+    det = static_detector()
+    run(det, [scene()] * 4)
+    slot = np.zeros((H, W), np.uint8)
+    cv2.circle(slot, (200, 240), 30, 255, -1)
+    det.update(scene(), 2.0, ignore_mask=slot, forget_mask=slot)
+    state, _ = run(det, [scene(leak=(340, 240))] * 10, t0=2.5)
+    assert state == STATE_LEAK
+
+
 def test_moving_camera_needs_colorful_pixels_near_tank():
     det = LeakColorDetector(LeakDetectorParams(mode='moving', confirm_sec=1.0))
     assert det.update(scene(), 0.0)[0] == STATE_OK

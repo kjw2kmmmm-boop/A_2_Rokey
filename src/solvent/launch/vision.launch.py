@@ -15,6 +15,7 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from solvent.common.constants import LIFT_LOAD_POSE_TOPIC
 from solvent.common.slow_sim import parse_slow_sim, scaled_parameters
 
 
@@ -29,16 +30,34 @@ def _wrist_inspector(context) -> list:
                  parameters=[str(config), sim_time, *([limits] if limits else [])])]
 
 
-def generate_launch_description() -> LaunchDescription:
-    """두 노드를 띄운다. 하나가 멈춰도 다른 하나는 계속 돈다."""
-    config = os.path.join(get_package_share_directory('solvent'), 'config')
+# mask_lift:=true (leak_response forklift:=isaac). Isaac forklift_full_cycle.py 가 /lift/robot_pose 를 보낸다.
+# 칸 자리(lift_load): 탱크를 들고 내리는 동안 그 칸 둘레 배경을 다시 배운다. 탱크가 빠진 빈 칸·그림자가 누출로
+# 잡혔다 (2026-12-17, 칸 중심에서 약 1.2 m). 운반 경로는 다시 배우지 않는다 (사용자 결정: 칸 자리만).
+LIFT_MASK = {'robot_mask.robot_ids': ['master', 'lift', 'lift_load'],
+             # 몸통 원점에서 든 탱크 뒤까지 약 2.2 m (1.6 m 는 탱크 뒤가 누출로 잡힘)
+             'robot_mask.lift.radius_m': 2.4,
+             'robot_mask.lift_load.topic': LIFT_LOAD_POSE_TOPIC,
+             'robot_mask.lift_load.radius_m': 1.3, 'robot_mask.lift_load.height_m': 2.0,
+             'robot_mask.lift_load.forget_background': True}
+
+
+def _leak_detector(context) -> list:
+    config = os.path.join(get_package_share_directory('solvent'), 'config', 'leak_detector.yaml')
     sim_time = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'),
                                                value_type=bool)}
+    mask_lift = LaunchConfiguration('mask_lift').perform(context).lower() == 'true'
+    return [Node(package='solvent', executable='leak_detector', name='leak_detector', output='screen',
+                 parameters=[config, sim_time, {'publish_ui_topics': True},
+                             *([LIFT_MASK] if mask_lift else [])])]
+
+
+def generate_launch_description() -> LaunchDescription:
+    """두 노드를 띄운다. 하나가 멈춰도 다른 하나는 계속 돈다."""
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false'),
-        Node(package='solvent', executable='leak_detector', name='leak_detector', output='screen',
-             parameters=[os.path.join(config, 'leak_detector.yaml'), sim_time,
-                         {'publish_ui_topics': True}]),
+        DeclareLaunchArgument('mask_lift', default_value='false',
+                              description='true 면 지게차(/lift/robot_pose) 자리도 누출 감시에서 가린다'),
+        OpaqueFunction(function=_leak_detector),
         DeclareLaunchArgument('slow_sim', default_value='1.0',
                               description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
         OpaqueFunction(function=_wrist_inspector),
