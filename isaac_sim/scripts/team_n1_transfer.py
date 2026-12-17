@@ -4,15 +4,8 @@
 읽어 연속 이송(N_1 → A, A → N_1, N_2 → B …)을 차례로 받는다. 단계 순서 규칙은
 forklift_transfer_plan.TransferSequence에 있다.
 
-병행 허용은 work_area_reason()이 판정한다. 다른 작업장이 활성(배관이 펼쳐진
-곳)이면 명시적인 최신 경로 분리 관측이 있을 때만 이송을 받는다. PipePose와
-고정 반경은 실제 분리 관측이 아니므로 실제 _TeamScene은 area_separated가
-None(기본)을 돌려 HOLD하고, 모의 입력만 lane_separated의 구간 최소 거리
-판정으로 허용 경로를 시험한다. 배관·반출 확인 신호를 읽을 수 없어도 사유를
-남기고 HOLD한다(work_area_reason의 사유가 단계 결과로 나간다). 반출(작업장 →
-보관 칸)은 흐름 정지·상부 밸브 닫힘 일치·해체·마스터 이탈 확인이 필요한데,
-이 이송 시험 씬에는 그 관측이 없으므로 실제 경로는 HOLD로 막히고 모의
-입력으로만 허용 경로를 시험한다.
+배관 접힘과 무관하게 접수 및 이동 중 경로 분리와 예약을 확인한다.
+실제 관측 공급자가 없을 때는 HOLD한다.
 
 시설 실측값이 없는 수량·질량·주입량은 원천 값을 None으로 보낸다. 관측 패킷
 송신이 allow_nan=False로 직렬화하므로 NaN을 직접 넣지 않고, ROS 브리지가
@@ -30,6 +23,7 @@ import numpy as np
 from solvent.task_manager.forklift_adapter import load_facility_slots
 from solvent.task_manager.safety_supervisor import StationObservation
 
+from .transfer_gate import check_area, rigid_path
 from .fill_supply_controller import SupplyObservation, SupplyState
 from .forklift_task_driver import ForkliftTaskDriver
 from .forklift_transfer_plan import (
@@ -46,46 +40,8 @@ PICKUP_SLOT_TOLERANCE_M = .10   # 인양 전 IBC가 출발 칸 중심에서 벗�
 
 
 def work_area_reason(scene, slots, sequence, alive) -> str:
-    """
-    이송 병행 허용 여부를 최신 관측으로 판정해, 막히면 HOLD 사유를 돌려준다.
-
-    다른 작업장이 활성(배관이 펼쳐진 곳)이면 명시적인 최신 경로 분리 관측
-    (scene.area_separated)이 참일 때만 병행을 허용한다. 관측이 없으면(None)
-    실제 경로는 HOLD하고, 모의 입력으로만 허용 경로를 시험한다. 배관·반출
-    확인 신호를 읽을 수 없어도 그 사유를 돌려 HOLD한다. 허용이면 빈 문자열이다.
-    """
-    if not alive():
-        return '씬 재생 또는 관측이 없습니다.'
-    if sequence is None or not sequence.active:
-        return ''
-    source, destination = sequence.source, sequence.target
-    if source in STATION_SITES:
-        # 반출: 흐름 정지·상부 밸브 닫힘 일치·해체·마스터 이탈 확인이 필요하다.
-        clearance = scene.removal_ready(source)
-        if clearance is None:
-            return (f'[station={source}] 반출 확인 신호 없음: 흐름 정지·상부 밸브 '
-                    '닫힘 일치·해체·마스터 이탈을 관측할 수 없습니다.')
-        allowed, why = clearance
-        if not allowed:
-            return f'[station={source}] 반출 조건 미충족: {why}'
-    active_sites = []
-    for site in STATION_SITES:
-        folded = scene.folded(site)
-        if folded is None:
-            return f'[station={site}] 배관 상태를 확인할 수 없습니다.'
-        if folded is False:
-            active_sites.append(site)
-    if not active_sites:
-        return ''
-    # PipePose·고정 반경은 실제 분리 관측이 아니다. 실제 씬은 관측이
-    # 없으므로(None) HOLD하고, 모의 씬만 명시적 관측으로 허용을 시험한다.
-    separated = scene.area_separated(source, destination)
-    if separated is None:
-        return (f'[활성 {", ".join(active_sites)}] 명시적인 최신 경로 분리 관측이 '
-                '없어 HOLD합니다.')
-    if separated is not True:
-        return f'[활성 {", ".join(active_sites)}] 경로 분리 관측이 거짓입니다.'
-    return ''
+    """기존 시험용 씬과 실제 이송의 공통 판정 진입점."""
+    return check_area(scene, sequence, alive)
 
 
 class _TeamDrive(ForkliftTaskDriver):
@@ -305,7 +261,8 @@ class _TeamEndpoint(IsaacTaskEndpoint):
         super()._send(packet)
 
 
-def attach_team_n1_trial(node, team_checkout, *, run_id: str):
+def attach_team_n1_trial(node, team_checkout, *, run_id: str,
+                         observations=None, max_age_sec=None):
     """재생 중인 팀 씬의 지게차 이송(연속 가능)을 현재 ROS 브리지에 연결한다.
 
     이름은 기존 N_1 → A 단건 시험과의 호환을 위해 그대로 둔다.
@@ -316,7 +273,7 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
     import omni.timeline
     import omni.usd
     from isaacsim.core.prims import SingleRigidPrim
-    from pxr import UsdGeom
+    from pxr import UsdGeom, UsdPhysics
     from rosgraph_msgs.msg import Clock
 
     checkout = Path(team_checkout).resolve()
@@ -338,7 +295,9 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
                 - (slot.x_m, slot.y_m)) > .02:
             raise ValueError(f'팀 씬에서 {key} 슬롯 좌표를 확인할 수 없습니다.')
     tank_paths = {key: slot.usd_prim_path for key, slot in slots.items() if key not in ('A', 'B')}
-    bodies = {key: SingleRigidPrim(prim_path=path) for key, path in tank_paths.items()}
+    body_paths = {key: rigid_path(stage, path, UsdPhysics.RigidBodyAPI)
+                  for key, path in tank_paths.items()}
+    bodies = {key: SingleRigidPrim(prim_path=path) for key, path in body_paths.items()}
     for body in bodies.values():
         body.initialize()
     scene = _TeamScene(stage, slots)
@@ -362,7 +321,7 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
         cycle = forklift_cycle.Cycle(log.name)
 
     def select_tank(tank_id):
-        prim = stage.GetPrimAtPath(tank_paths[tank_id])
+        prim = stage.GetPrimAtPath(body_paths[tank_id])
         if not prim:
             raise RuntimeError(f'{tank_id} IBC 프림을 찾지 못했습니다.')
         cycle.tank = prim
@@ -371,7 +330,8 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
 
     def clear():
         """이송 경로가 활성 작업 영역과 분리됐는지 최신 관측으로 판정한다."""
-        reason = work_area_reason(scene, slots, forklift._sequence, stage_alive)
+        reason = check_area(scene, forklift._sequence, stage_alive, run_id,
+                            observations, timeline.get_current_time, max_age_sec)
         forklift.last_gate_reason = reason
         return not reason
 

@@ -2,9 +2,9 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass
-from math import isfinite
+from math import hypot, isfinite
 
-ROTATION_DURATION_SEC = 10.0
+ROTATION_DURATION_SEC = 5.0  # 시연: 2배 속도 (원래 10.0)
 _MOTION_SEGMENTS = {
     'deploy': ((72, 132, True), (132, 168, False)),
     'fold': ((312, 348, False), (348, 408, True)),
@@ -26,14 +26,18 @@ class _Motion:
 class SwingPipeMotion:
     """검토 씬의 기존 타임샘플을 세션 레이어의 운동 명령으로 적용한다."""
 
-    def __init__(self, stage, *, extra_drop_m: float = 0.0) -> None:
+    def __init__(self, stage, *, extra_drop_m: float = 0.0, sample_stage=None) -> None:
         if not isfinite(extra_drop_m) or extra_drop_m < 0:
             raise ValueError('커플러 추가 하강량은 0 이상의 유한한 값이어야 합니다.')
         self._stage = stage
-        self._codes_per_sec = stage.GetTimeCodesPerSecond()
+        sample_stage = stage if sample_stage is None else sample_stage
+        self._codes_per_sec = sample_stage.GetTimeCodesPerSecond()
         self._segments = {}
         self._tracks = {}
         self._moving: dict[str, _Motion] = {}
+        self._seating_offsets = {}
+        self.measure_seating = None
+        self._last_pose_code = {}
         self._pose = dict.fromkeys(SWING_FILL_ROOTS, 'folded')
         for station, root in SWING_FILL_ROOTS.items():
             tracks = []
@@ -41,12 +45,14 @@ class SwingPipeMotion:
             for child, name in _TRACKS:
                 prim = stage.GetPrimAtPath(f'{root}/{child}')
                 attr = prim.GetAttribute(name) if prim else None
-                if not attr or len(attr.GetTimeSamples()) < 2:
+                sample_prim = sample_stage.GetPrimAtPath(f'{root}/{child}')
+                sample = sample_prim.GetAttribute(name) if sample_prim else None
+                if not attr or not sample or len(sample.GetTimeSamples()) < 2:
                     raise ValueError(f'검토 씬 배관 타임샘플이 없습니다. {station}/{child}/{name}')
-                times = attr.GetTimeSamples()
-                values = [attr.Get(time) for time in times]
+                times = sample.GetTimeSamples()
+                values = [sample.Get(time) for time in times]
                 if name == _STROKE and extra_drop_m:
-                    raised_z, lowered_z = (attr.Get(code)[2] for code in (132, 168))
+                    raised_z, lowered_z = (sample.Get(code)[2] for code in (132, 168))
                     stroke_m = raised_z - lowered_z
                     if not isfinite(stroke_m) or stroke_m <= 0:
                         raise ValueError(f'커플러 원본 하강 거리가 유효하지 않습니다. {station}')
@@ -56,13 +62,22 @@ class SwingPipeMotion:
                 tracks.append((attr, times, values))
             self._segments[station] = {
                 kind: tuple((start, end, ROTATION_DURATION_SEC if rotation
-                             else (end - start) / self._codes_per_sec * scale)
+                             else (end - start) / self._codes_per_sec * scale / 2.0)
                             for start, end, rotation in segments)
                 for kind, segments in _MOTION_SEGMENTS.items()
             }
             self._tracks[station] = tracks
         for station in SWING_FILL_ROOTS:
             self._write_pose(station, self._segments[station]['deploy'][0][0])
+
+    def set_seating_offset(self, station, offset):
+        """접힌 배관의 최종 안착 보정량을 커플러 로컬 좌표(m)로 등록한다."""
+        dx, dy, dz = offset
+        if (not self.is_at(station, 'folded')
+                or not all(isfinite(value) for value in offset)
+                or hypot(dx, dy) > .025 or abs(dz) > .025):
+            raise ValueError('접힌 배관에서만 허용 범위 내 안착 보정을 등록할 수 있습니다.')
+        self._seating_offsets[station] = tuple(offset)
 
     @property
     def fold_duration_sec(self) -> float:
@@ -80,6 +95,8 @@ class SwingPipeMotion:
             raise ValueError('중간 자세에서 멈춘 배관은 씬 초기화가 필요합니다.')
         target = 'deployed' if kind == 'deploy' else 'folded'
         if self._pose[station] != target:
+            if kind == 'deploy' and self.measure_seating is not None:
+                self._seating_offsets.pop(station, None)
             self._moving[station] = _Motion(kind, now_sec)
 
     def is_at(self, station: str, pose: str) -> bool:
@@ -111,11 +128,34 @@ class SwingPipeMotion:
     def _write_pose(self, station: str, code: float) -> None:
         from pxr import Usd
 
+        swing, coupler, stroke = self._tracks[station]
+        # 회전 암과 커플러는 같은 축 각도를 공유한다. 스트로크는 별도로 적용한다.
+        def interpolate(track):
+            _, times, values = track
+            index = min(len(times) - 2, max(0, bisect_right(times, code) - 1))
+            lower, upper = times[index:index + 2]
+            fraction = min(1.0, max(0.0, (code - lower) / (upper - lower)))
+            return values[index] + (values[index + 1] - values[index]) * fraction
+
+        rotation = interpolate(swing)
+        translation = interpolate(stroke)
+        previous = self._last_pose_code.get(station, 0.)
+        self._last_pose_code[station] = code
+        if self.measure_seating is not None and 134. <= previous < code <= 142.:
+            attr, times, values = stroke
+            endpoint = values[times.index(168.)]
+            offset = self.measure_seating(station, attr.GetPrim(), attr.Get(), endpoint, previous)
+            if (offset is not None and all(isfinite(value) for value in offset)
+                    and hypot(*offset[:2]) <= .025 and abs(offset[2]) <= .025):
+                self._seating_offsets[station] = tuple(offset)
+        if station in self._seating_offsets:
+            fraction = min(1., max(0., (code - 132.) / 36.), max(0., (348. - code) / 36.))
+            if self.measure_seating is not None and code <= 168.:
+                # 접촉 전에 정렬을 마친 뒤 최종 자세까지 유지한다.
+                fraction = min(1., max(0., (code - 134.) / 12.))
+            translation += type(translation)(*(fraction * v for v in self._seating_offsets[station]))
         with Usd.EditContext(self._stage, self._stage.GetSessionLayer()):
-            for attr, times, values in self._tracks[station]:
-                index = min(len(times) - 2, max(0, bisect_right(times, code) - 1))
-                lower, upper = times[index:index + 2]
-                fraction = min(1.0, max(0.0, (code - lower) / (upper - lower)))
-                value = values[index] + (values[index + 1] - values[index]) * fraction
+            for attr, value in ((swing[0], rotation), (coupler[0], rotation),
+                                (stroke[0], translation)):
                 if not attr.Set(value):
                     raise RuntimeError(f'배관 자세를 적용하지 못했습니다. {station}')

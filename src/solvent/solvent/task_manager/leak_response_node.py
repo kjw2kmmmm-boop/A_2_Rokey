@@ -91,11 +91,12 @@ class ActionCall:
     """액션 하나를 막지 않고 진행한다: 접수 → 결과. 취소하면 접수가 늦게 와도 바로 취소한다."""
 
     def __init__(self, client: ActionClient, goal, label: str, accept_sec: float,
-                 result_sec: float) -> None:
+                 result_sec: float, acceptance_log=None) -> None:
         """accept_sec: 접수 제한 시간, result_sec: 결과 제한 시간 (s)."""
         self._label = label
         self._result_sec = result_sec
         self._handle = None
+        self._acceptance_log = acceptance_log
         self._cancelled = False
         future = client.send_goal_async(goal)
         future.add_done_callback(self._on_accepted)
@@ -105,6 +106,8 @@ class ActionCall:
         if future.cancelled() or future.exception() is not None:
             return
         self._handle = future.result()
+        if self._acceptance_log is not None:
+            self._acceptance_log(bool(self._handle.accepted))
         if self._cancelled:
             self.cancel()
 
@@ -396,7 +399,12 @@ class LeakResponseNode(Node):
             goal.header.stamp = self.get_clock().now().to_msg()
         if not client.server_is_ready():
             raise RuntimeError(f'{name} 액션 서버가 없음')
-        return ActionCall(client, goal, name, self.timeouts['server'], self.timeouts[limit])
+        def log_acceptance(accepted):
+            self.get_logger().info(f'[incident={incident}][robot=master][call={command.op.name}] '
+                                   f'ROBOT_ACTION_ACCEPTED={accepted}')
+
+        return ActionCall(client, goal, name, self.timeouts['server'], self.timeouts[limit],
+                          log_acceptance)
 
     def _read_verify(self, reply: VerifyArea.Response) -> tuple:
         if not reply.success:

@@ -1,0 +1,534 @@
+sim_defaults:
+  dynamic_friction: 0.8
+  joint_damping: 0.02
+  joint_friction: 0.05
+  static_friction: 0.9
+valves:
+  IBC_North_1_Outlet:
+    approach:
+    - 0.0
+    - 0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 10.440171894
+    - 5.55833614
+    - 0.364
+    jaw:
+    - 0.0
+    - -0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 10.406171894
+    - 5.55833614
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/North_1
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_1/ibc_tank/Outlet
+    stop:
+      x_m: 10.406171894
+      y_m: 4.708336139999999
+      yaw_deg: 90.0
+  IBC_North_1_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - -1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 3.049
+    - 5.956
+    - 1.224
+    jaw:
+    - -1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 3.065
+    - 6.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/North_1
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_1/ibc_tank/TopValve
+    stop: null
+  IBC_North_2_Outlet:
+    approach:
+    - 0.0
+    - 0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 4.834
+    - 5.551
+    - 0.364
+    jaw:
+    - 0.0
+    - -0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 4.8
+    - 5.551
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/North_2
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_2/ibc_tank/Outlet
+    stop:
+      x_m: 4.8
+      y_m: 4.701
+      yaw_deg: 90.0
+  IBC_North_2_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - -1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 4.749
+    - 5.956
+    - 1.224
+    jaw:
+    - -1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 4.765
+    - 6.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/North_2
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_2/ibc_tank/TopValve
+    stop: null
+  IBC_North_3_Outlet:
+    approach:
+    - 0.0
+    - 0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 6.534
+    - 5.551
+    - 0.364
+    jaw:
+    - 0.0
+    - -0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 6.5
+    - 5.551
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/North_3
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_3/ibc_tank/Outlet
+    stop:
+      x_m: 6.5
+      y_m: 4.701
+      yaw_deg: 90.0
+  IBC_North_3_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - -1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 6.449
+    - 5.956
+    - 1.224
+    jaw:
+    - -1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 6.465
+    - 6.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/North_3
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_3/ibc_tank/TopValve
+    stop: null
+  IBC_North_4_Outlet:
+    approach:
+    - 0.0
+    - 0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 8.234
+    - 5.551
+    - 0.364
+    jaw:
+    - 0.0
+    - -0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 8.2
+    - 5.551
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/North_4
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_4/ibc_tank/Outlet
+    stop:
+      x_m: 8.2
+      y_m: 4.701
+      yaw_deg: 90.0
+  IBC_North_4_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - -1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 8.149
+    - 5.956
+    - 1.224
+    jaw:
+    - -1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 8.165
+    - 6.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/North_4
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/North_4/ibc_tank/TopValve
+    stop: null
+  IBC_South_1_Outlet:
+    approach:
+    - 0.0
+    - -0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 3.066
+    - 1.449
+    - 0.364
+    jaw:
+    - 0.0
+    - 0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 3.1
+    - 1.449
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/South_1
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_1/ibc_tank/Outlet
+    stop:
+      x_m: 3.1
+      y_m: 2.299
+      yaw_deg: -90.0
+  IBC_South_1_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - 1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 3.151
+    - 1.044
+    - 1.224
+    jaw:
+    - 1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 3.135
+    - 1.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/South_1
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_1/ibc_tank/TopValve
+    stop: null
+  IBC_South_2_Outlet:
+    approach:
+    - 0.0
+    - -0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 4.766
+    - 1.449
+    - 0.364
+    jaw:
+    - 0.0
+    - 0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 4.8
+    - 1.449
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/South_2
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_2/ibc_tank/Outlet
+    stop:
+      x_m: 4.8
+      y_m: 2.299
+      yaw_deg: -90.0
+  IBC_South_2_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - 1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 4.851
+    - 1.044
+    - 1.224
+    jaw:
+    - 1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 4.835
+    - 1.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/South_2
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_2/ibc_tank/TopValve
+    stop: null
+  IBC_South_3_Outlet:
+    approach:
+    - 0.0
+    - -0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 6.466
+    - 1.449
+    - 0.364
+    jaw:
+    - 0.0
+    - 0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 6.5
+    - 1.449
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/South_3
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_3/ibc_tank/Outlet
+    stop:
+      x_m: 6.5
+      y_m: 2.299
+      yaw_deg: -90.0
+  IBC_South_3_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - 1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 6.551
+    - 1.044
+    - 1.224
+    jaw:
+    - 1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 6.535
+    - 1.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/South_3
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_3/ibc_tank/TopValve
+    stop: null
+  IBC_South_4_Outlet:
+    approach:
+    - 0.0
+    - -0.5
+    - -0.866
+    axis:
+    - 0.0
+    - 0.0
+    - -1.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 8.166
+    - 1.449
+    - 0.364
+    jaw:
+    - 0.0
+    - 0.866
+    - -0.5
+    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
+    pivot_m:
+    - 8.2
+    - 1.449
+    - 0.364
+    sim:
+      body0: /World/IBC/Storage/South_4
+      handle_mass_kg: 0.25
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_4/ibc_tank/Outlet
+    stop:
+      x_m: 8.2
+      y_m: 2.299
+      yaw_deg: -90.0
+  IBC_South_4_Top:
+    approach:
+    - 0.0
+    - 0.0
+    - -1.0
+    axis:
+    - 1.0
+    - 0.0
+    - 0.0
+    close_angle_deg: 90.0
+    grasp_m:
+    - 8.251
+    - 1.044
+    - 1.224
+    jaw:
+    - 1.0
+    - 0.0
+    - 0.0
+    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산,
+      레버가 통로 쪽인 새 에셋 기준)
+    pivot_m:
+    - 8.235
+    - 1.0
+    - 1.224
+    sim:
+      body0: /World/IBC/Storage/South_4
+      handle_mass_kg: 0.2
+      parts:
+      - Lever
+      - Stem
+      prim: /World/IBC/Storage/South_4/ibc_tank/TopValve
+    stop: null

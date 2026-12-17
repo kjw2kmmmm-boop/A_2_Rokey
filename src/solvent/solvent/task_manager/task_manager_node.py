@@ -673,6 +673,10 @@ class TaskManagerNode(Node):
                 self.get_logger().error(f'[{identifier}] {name} 결과 없음, 실패 처리: {error}')
                 on_result(False)
                 return
+            if not result.success:
+                self.get_logger().warn(
+                    f'[{identifier}] {name} 실패 상세 '
+                    f'{getattr(result, "failure_code", "")} {getattr(result, "message", "")}')
             on_result(bool(result.success))
 
         def on_goal(future) -> None:
@@ -684,6 +688,8 @@ class TaskManagerNode(Node):
                 if not self._faulted:
                     on_result(False)
                 return
+            if name == names.CLOSE_VALVE_ACTION:
+                self.get_logger().info(f'[{identifier}] {name} ROBOT_ACTION_ACCEPTED=True')
             self._goal_handles[identifier] = handle
             reason = self._cancel_on_accept.pop(identifier, None)
             if self._faulted:

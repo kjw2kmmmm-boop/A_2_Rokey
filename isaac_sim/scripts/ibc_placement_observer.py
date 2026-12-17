@@ -64,7 +64,7 @@ class IbcPlacementObserver:
     def from_isaac(cls, stage, slots, coupler_paths, limits: PlacementLimits):
         """기존 USD 배치 기준과 초기화된 PhysX 강체 관측을 바인딩한다."""
         from isaacsim.core.prims import SingleRigidPrim
-        from pxr import UsdGeom
+        from pxr import UsdGeom, UsdPhysics
 
         cache = UsdGeom.XformCache()
 
@@ -86,10 +86,33 @@ class IbcPlacementObserver:
         for path in tank_paths.values():
             neck_path = path + IBC_COUPLING_NECK
             local = np.linalg.inv(authored(path)) @ authored(neck_path)
-            neck = UsdGeom.Cylinder(stage.GetPrimAtPath(neck_path))
-            if neck.GetAxisAttr().Get() != 'Z':
-                raise ValueError(f'IBC 주입구 축이 Z가 아닙니다. {neck_path}')
-            necks[path] = local, neck.GetHeightAttr().Get() / 2, neck.GetRadiusAttr().Get()
+            neck_prim = stage.GetPrimAtPath(neck_path)
+            cylinder = UsdGeom.Cylinder(neck_prim)
+            if cylinder:
+                if cylinder.GetAxisAttr().Get() != 'Z':
+                    raise ValueError(f'IBC 주입구 축이 Z가 아닙니다. {neck_path}')
+                lip_z = cylinder.GetHeightAttr().Get() / 2
+                radius = cylinder.GetRadiusAttr().Get()
+            else:
+                # 새 IBC는 주입구를 Z축 기준의 볼록 충돌 메시로 구성한다.
+                neck_world_inverse = np.linalg.inv(authored(neck_path))
+                collision_points = []
+                for child in neck_prim.GetChildren():
+                    if not child.IsA(UsdGeom.Mesh) or not child.HasAPI(UsdPhysics.CollisionAPI):
+                        continue
+                    points = np.asarray(UsdGeom.Mesh(child).GetPointsAttr().Get(), dtype=float)
+                    if points.ndim != 2 or points.shape[1] != 3 or not len(points):
+                        raise ValueError(f'IBC 주입구 충돌 메시가 비었습니다. {child.GetPath()}')
+                    to_neck = neck_world_inverse @ authored(str(child.GetPath()))
+                    collision_points.append((points @ to_neck[:3, :3].T) + to_neck[:3, 3])
+                if not collision_points:
+                    raise ValueError(f'IBC 주입구 충돌 메시가 없습니다. {neck_path}')
+                points = np.concatenate(collision_points)
+                lip_z = float(np.max(points[:, 2]))
+                radius = float(np.max(np.linalg.norm(points[:, :2], axis=1)))
+                if not (isfinite(lip_z) and isfinite(radius) and lip_z > 0 and radius > 0):
+                    raise ValueError(f'IBC 주입구 충돌 형상이 유효하지 않습니다. {neck_path}')
+            necks[path] = local, lip_z, radius
         for station, path in coupler_paths.items():
             relative = np.linalg.inv(authored(path))
             seats[station] = (relative @ authored(path + '/MatingPoint'),

@@ -602,6 +602,7 @@ class LeakDetectorNode(Node):
             camera_id=c.camera_id, first_seen=r.first_seen_sec, bbox=list(r.bbox),
             regions=regions)
         self.event_pub.publish(to_json_string(data))
+        self.get_logger().info(f'CCTV_LEAK_EVENT {data}')
 
     def _publish_detection(self, c: CameraChannel, t: Optional[float], regions: list,
                            bgr=None) -> None:

@@ -158,4 +158,6 @@ def propose_work(
             if reserved_resources.isdisjoint(proposal.resources()):
                 proposals.append(proposal)
                 break
-    return tuple(proposals)
+    # 승인된 두 IBC의 운반과 주입만 배정한다.
+    return tuple(proposal for proposal in proposals if proposal.tank_id in ('N_1', 'N_2')
+                 and proposal.kind in (WorkKind.DELIVER, WorkKind.FILL))

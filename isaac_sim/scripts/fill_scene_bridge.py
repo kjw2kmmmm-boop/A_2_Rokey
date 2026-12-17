@@ -33,7 +33,7 @@ class FillSceneBridge:
                  install_lever_valves: bool = False,
                  automate_pipe_motion: bool = False,
                  coupler_extra_drop_m: float = 0.0,
-                 show_fill_visual: bool = False) -> None:
+                 show_fill_visual: bool = False, pipe_sample_stage=None) -> None:
         station_root = stage.GetPrimAtPath(_STATION_ROOT)
         station_ids = [prim.GetAttribute('station:id').Get()
                        for prim in station_root.GetChildren()]
@@ -69,7 +69,8 @@ class FillSceneBridge:
             read_valve_open = LeverValves(stage).is_open
         self._read_valve_open = read_valve_open
         if automate_pipe_motion:
-            self._pipe_motion = SwingPipeMotion(stage, extra_drop_m=coupler_extra_drop_m)
+            self._pipe_motion = SwingPipeMotion(
+                stage, extra_drop_m=coupler_extra_drop_m, sample_stage=pipe_sample_stage)
         self._supplies = {key: StationSupply(key) for key in ('A', 'B')}
         self._tank_paths: dict[str, str] = {}
         self._last_step_sec = world.current_time

@@ -1,0 +1,6 @@
+# 실행하면 생기는 파일
+*.log
+*.pid
+ros/
+staged_n1_*.json
+staged_n1_*.tmp

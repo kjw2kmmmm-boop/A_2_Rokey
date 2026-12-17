@@ -51,7 +51,9 @@ from solvent.task_manager.normal_scheduler import (
     TankObservation,
     TankPhase,
 )
-from solvent.task_manager.reservations import Resource, ResourceKind
+from solvent.task_manager.reservations import (
+    ReservationConflictError, Resource, ResourceKind,
+)
 from solvent.task_manager.safety_supervisor import SafetyMode
 from solvent.task_manager.task_config import load_task_config, TASK_CONFIG_FILE
 from solvent.task_manager.task_manager_core import (
@@ -61,6 +63,9 @@ from solvent.task_manager.task_manager_core import (
     FacilityOp,
     ForkliftCommand,
     TaskManagerCore,
+)
+from solvent.task_manager.zone_gate import (
+    Box as ZoneBox, Occupancy, Request, Sample, claim_next, occupancy,
 )
 from test_task_manager_flow import (
     cycle,
@@ -166,6 +171,140 @@ def test_stage5_mock_n2_delivery_and_n3_reassignment() -> None:
     n2_drop = next(step for step in _steps_of(commands, 'N_2')
                    if step.action == 'withdraw_forks' and step.target == 'B')
     assert result_time[_step_identifier(n2_drop)][1]
+    returned = world.facility.query_tank('N_1')
+    assert (returned.location_id, returned.volume_l) == ('N_1', 900.0)
+
+
+def test_stage6_zone_gate_short_mock() -> None:
+    """TM 명령과 실제 예약 장부를 쓰고, 경로와 외곽 관측은 모의로 주입한다."""
+    core, world = make_core()
+    assert tuple(tank.tank_id for tank in world.tanks()) == IBC_IDS
+    start(core, world)
+    book = core.controller._reservations
+    turn_resource = Resource(ResourceKind.ZONE, 'shared-turn')
+    turn = ZoneBox(10.4, 3.5, 1.4, 1.4)
+    # 모의 직교 경로 전체의 연속 포락. 각 끝에는 회전·정지 여유를 포함한다.
+    # 실제 씬 충돌체, Nav2 경로나 제동 거리에서 얻은 값은 아니다.
+    swept = (ZoneBox(4.8, 4.75, 1.4, 3.9), ZoneBox(7.6, 3.5, 7.0, 1.4),
+             ZoneBox(10.4, 2.25, 1.4, 3.9))
+    station_a = ZoneBox(10.4, 6, 1.4, 1.4)
+    sent_times, result_time = [], {}
+    transfer = {}
+
+    def clear(zone, sample, key):
+        return occupancy(zone, sample, expected_key=key, now=world.now,
+                         age_sec=0.5, gap_m=0.1) is Occupancy.CLEAR
+
+    def authorize(command):
+        if not isinstance(command, ForkliftCommand):
+            return True
+        step = command.step
+        if (step.command.task_id, step.action, step.target) != ('N_2', 'drive', 'B'):
+            return True
+        lift = f'{_step_identifier(step)}/plan-v2'
+        master = f'{step.step_key.run_id}/master/A/plan-v2'
+        allowed = core.supervisor.dispatch_allowed(world.now)
+        blocked = Sample(master, world.now, 'map', (ZoneBox(10.4, 3.5, 1, 1),), True)
+        free = Sample(master, world.now, 'map', (ZoneBox(11.8, 6, 1, 1),), True)
+
+        def lift_request(sample):
+            return Request(lift, ('shared-turn',), all(clear(segment, sample, master)
+                                                       for segment in swept))
+
+        if not transfer:
+            # 작업장 이탈과 전체 이동 경로의 분리는 독립 판정이다.
+            assert clear(station_a, blocked, master)
+            assert not lift_request(blocked).path_clear
+            assert claim_next(book, master=None, lift=lift_request(blocked),
+                              normal_enabled=allowed) == ()
+            transfer.update(command=command, lift=lift, master=master, old=free)
+            return False
+        return True
+
+    def admit_transfer():
+        command = transfer['command']
+        lift, master = transfer['lift'], transfer['master']
+        free = Sample(master, world.now, 'map', (ZoneBox(11.8, 6, 1, 1),), True)
+        for sample in (transfer['old'], replace(free, key=master.replace('v2', 'v1')),
+                       replace(free, complete=False)):
+            assert not all(clear(segment, sample, master) for segment in swept)
+        assert all(clear(segment, free, master) for segment in swept)
+        # 두 요청의 경로와 정지 여유는 이 모의 배치에서 동시에 확인된다.
+        master_swept = ZoneBox(10.4, 4.75, 1.4, 3.9)
+        waiting_lift = Sample(lift, world.now, 'map',
+                              (ZoneBox(4.8, 6, 1, 0.7), ZoneBox(4.8, 5.7, 0.8, 0.5),
+                               ZoneBox(4.8, 5.6, 0.9, 0.7)), True)
+        master_request = Request(master, ('shared-turn',),
+                                 clear(master_swept, waiting_lift, lift))
+        lift_request = Request(lift, ('shared-turn',),
+                               all(clear(segment, free, master) for segment in swept))
+        allowed = core.supervisor.dispatch_allowed(world.now)
+        assert allowed
+        assert claim_next(book, master=master_request, lift=lift_request,
+                          normal_enabled=False) == ()
+        assert claim_next(book, master=master_request, lift=lift_request,
+                          normal_enabled=allowed) == (master,)
+        assert world.facility.query_tank('N_2').location_id != 'B'
+        # 마스터의 모의 이탈 후 본인 반환. 이후 실행은 별도로 모의 장치에 전달한다.
+        assert clear(turn, free, master)
+        assert book.release(master, [turn_resource]) == (turn_resource,)
+        assert claim_next(book, master=None, lift=lift_request,
+                          normal_enabled=allowed) == (lift,)
+        assert world.facility.query_tank('N_2').location_id != 'B'
+        deliver(core, world, [world.apply(command)])
+
+    def release_transfer():
+        lift, master = transfer['lift'], transfer['master']
+        assert book.snapshot()[turn_resource] == lift
+        assert claim_next(book, master=Request(master, ('shared-turn',), True),
+                          lift=Request(lift, ('shared-turn',), True),
+                          normal_enabled=True) == ()
+        assert book.snapshot()[turn_resource] == lift
+        # 차체가 빠져도 포크나 적재물이 남으면 반환할 수 없다.
+        chassis = ZoneBox(10.4, 5.5, 0.8, 0.5)
+        inside = ZoneBox(10.4, 3.5, 0.8, 0.5)
+        outside = ZoneBox(10.4, 5.2, 0.6, 0.4)
+        for parts in ((chassis, inside, outside), (chassis, outside, inside)):
+            assert not clear(turn, Sample(lift, world.now, 'map', parts, True), lift)
+        assert next(robot for robot in world.robots() if robot.robot_id == 'lift').stopped
+        assert clear(turn, Sample(lift, world.now, 'map', (chassis, outside, outside), True), lift)
+        with pytest.raises(ReservationConflictError):
+            book.release(master, [turn_resource])
+        assert book.release(lift, [turn_resource]) == (turn_resource,)
+
+    released = False
+    for _ in range(MAX_STEPS):
+        timed_cycle(core, world, sent_times, result_time, authorize=authorize)
+        if transfer and 'admitted' not in transfer and world.now - transfer['old'].stamp > 0.5:
+            assert world.facility.query_tank('N_2').location_id != 'B'
+            admit_transfer()
+            transfer['admitted'] = world.now
+        commands = [command for _, command in sent_times]
+        if not released and any(step.action == 'withdraw_forks' and step.target == 'B'
+                                and result_time.get(_step_identifier(step), (0, False))[1]
+                                for step in _steps_of(commands, 'N_2')):
+            assert world.facility.query_tank('N_2').location_id == 'B'
+            release_transfer()
+            released = True
+        if any(step.action == 'drive' and step.target == 'A'
+               for step in _steps_of(commands, 'N_3')):
+            break
+    else:
+        pytest.fail('N_3의 A 재배정이 나오지 않았습니다.')
+    assert released and turn_resource not in book.snapshot()
+    n1_ops = [c for c in commands if isinstance(c, FacilityCommand) and c.tank_id == 'N_1']
+    assert [c.operation for c in n1_ops] == [FacilityOp.CONNECT, FacilityOp.FILL,
+                                             FacilityOp.DISCONNECT]
+    assert all(c.station_id == 'A' and result_time[command_id(c)][1] for c in n1_ops)
+    n2_approach = next(step for step in _steps_of(commands, 'N_2')
+                       if step.action == 'drive' and step.target == 'N_2')
+    approach_time = next(stamp for stamp, command in sent_times
+                         if isinstance(command, ForkliftCommand) and command.step == n2_approach)
+    connect_time = next(stamp for stamp, command in sent_times if command == n1_ops[0])
+    n1_drop = next(step for step in _steps_of(commands, 'N_1')
+                   if step.action == 'withdraw_forks' and step.target == 'A')
+    drop_time, dropped = result_time[_step_identifier(n1_drop)]
+    assert dropped and drop_time < approach_time == connect_time < transfer['admitted']
     returned = world.facility.query_tank('N_1')
     assert (returned.location_id, returned.volume_l) == ('N_1', 900.0)
 
@@ -295,10 +434,12 @@ def _result_identifier(result) -> str:
     return ''
 
 
-def timed_tick(core, world, sent_times: list, result_time: dict) -> None:
+def timed_tick(core, world, sent_times: list, result_time: dict, *, authorize=None) -> None:
     """시계를 진행하지 않고 tick을 호출해 명령과 즉시 결과의 시각을 기록한다."""
     for command in core.tick(world.now):
         sent_times.append((world.now, command))
+        if authorize is not None and not authorize(command):
+            continue
         apply_result = world.apply(command)
         identifier = _result_identifier(apply_result)
         if identifier:
@@ -306,7 +447,7 @@ def timed_tick(core, world, sent_times: list, result_time: dict) -> None:
         deliver(core, world, [apply_result])
 
 
-def timed_cycle(core, world, sent_times: list, result_time: dict) -> None:
+def timed_cycle(core, world, sent_times: list, result_time: dict, *, authorize=None) -> None:
     """test_task_manager_flow.cycle과 같은 주기를 돌리고 시각을 기록한다."""
     results = world.advance(STEP_SEC)
     for result in results:
@@ -315,7 +456,7 @@ def timed_cycle(core, world, sent_times: list, result_time: dict) -> None:
             result_time.setdefault(identifier, (world.now, result.success))
     deliver(core, world, results)
     observe(core, world)
-    timed_tick(core, world, sent_times, result_time)
+    timed_tick(core, world, sent_times, result_time, authorize=authorize)
 
 
 def _run_timed_until(core, world, sent_times: list, result_time: dict,
