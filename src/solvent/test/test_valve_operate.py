@@ -236,3 +236,15 @@ def test_side_close_backs_the_base_off_before_folding(valve_id):
     gap = gap_function(ARM, moved, obstacles(spec))
     for a, b in zip(fold[:-1], fold[1:]):
         assert min(gap(a + (b - a) * k / 10, False) for k in range(11)) > 0.0
+
+def test_handle_measurement_does_not_translate_neighbor_tanks():
+    spec = VALVES[LOW]
+    shift = np.array([0.05, -0.03, 0.02])
+    direction = (spec.lever_center_m - spec.pivot_m)
+    direction -= spec.axis * (direction @ spec.axis)
+    direction /= np.linalg.norm(direction)
+    adjusted, angle = align_to_measurement(spec, lever_center_at(spec, 0.0) + shift,
+                                           direction, OPTIONS)
+    assert angle == pytest.approx(0.0)
+    assert np.allclose(adjusted.pivot_m, spec.pivot_m + shift)
+    assert np.array_equal(adjusted.neighbor_boxes_m, spec.neighbor_boxes_m)

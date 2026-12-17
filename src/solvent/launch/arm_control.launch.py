@@ -19,7 +19,8 @@ import yaml
 
 # 실제 시간으로 재는 제한. slow_sim:=N 이면 N 배로 늘린다
 SLOW_MOTION = ('motion_timeout_factor', 'settle_timeout_sec', 'joint_states_timeout_sec', 'joint_states_wait_sec',
-               'valve_feedback_timeout_sec', 'tf_timeout_sec', 'nav_timeout_sec')
+               'valve_feedback_timeout_sec', 'tf_timeout_sec', 'nav_timeout_sec', 'valve_image_timeout_sec',
+               'valve_stop_timeout_sec')
 SLOW_CLEAN = ('physical_clean_timeout_sec',)
 
 

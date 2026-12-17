@@ -57,6 +57,7 @@ amr_control_node:
     tf_timeout_sec: 3.0
 
     # 밸브 확인
+    valve_stop_timeout_sec: 12.0         # wall time: stationary odometry confirmation
     valve_feedback_timeout_sec: 1.0      # /valve_states 가 이보다 오래됐으면 못 읽은 것
     require_valve_feedback: true         # 각도를 못 읽으면 성공으로 보고하지 않는다
     valve_closed_tolerance_deg: 10.0     # 잠김(0°)·열림(90°)에서 이만큼 차이 나도 된 것으로 본다

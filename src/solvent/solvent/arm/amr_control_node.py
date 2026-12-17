@@ -38,18 +38,20 @@ from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
 from nav2_msgs.action import ComputePathToPose, FollowPath, NavigateToPose
+from nav2_msgs.msg import Costmap
+from nav_msgs.msg import Odometry, Path
 import numpy as np
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from solvent.arm.fine_park import park_command, ParkOptions
 from solvent.arm.m0609_kinematics import ArmModel, make_pose
 from solvent.arm.valve_close_plan import (
-    PlanOptions, STAGE_GRASPING, STAGE_RELEASING, StagePath,
+    PlanOptions, STAGE_GRASPING, STAGE_RELEASING, STAGE_TURNING, StagePath,
 )
 from solvent.arm.valve_operate_plan import (
     load_operate_specs, load_tank_places, OperateOptions, plan_home, plan_operate, plan_shift_then_home, side_spec,
@@ -62,7 +64,8 @@ from solvent.common.constants import (
 from solvent.common.geometry import quaternion_to_yaw, quaternion_wxyz_to_matrix
 from solvent.common.node_runner import run_node
 from solvent.common.ros_msgs import make_pose_stamped, pose_to_xy_yaw
-from solvent.nav.spill_names import PLAN
+from solvent.nav.spill_names import PLAN, COSTMAP, ODOM
+from solvent.nav.rectangular_footprint import clear_costmap, detour_waypoints
 from solvent.arm.valve_spill_clearance import clear_motion
 from solvent.common.watchdog import FreshnessWatch
 from solvent.task_manager.ros_names import TANK_STATE_TOPIC
@@ -85,6 +88,10 @@ WALL_LIMIT_FACTOR = 10.0
 
 class StepFailed(RuntimeError):
     """단계 실패. 메시지 앞에 실패 코드 ([TIMEOUT] 등, db.md 분류)를 붙인다."""
+
+
+class SpillPathBlocked(StepFailed):
+    """A path overlaps observed contamination or no candidate path exists."""
 
 
 class ArmNotArrived(StepFailed):
@@ -127,6 +134,10 @@ class AmrControlNode(Node):
         self._spill_regions: dict = {}
         self._guarded_spill_regions: dict = {}
         self._guarding_valve = False
+        self._valve_grid = None
+        self._valve_odom = None
+        self._valve_base_anchor = None
+        self._turn_monitor = None
         self._valve_retreat: Optional[list] = None   # 경로를 못 찾았을 때 되돌아갈 길
 
         group = ReentrantCallbackGroup()
@@ -145,6 +156,11 @@ class AmrControlNode(Node):
         if self.guard_valve_path:
             self.create_subscription(SpillDetection, SPILL_DETECTION_TOPIC, self._on_valve_spill,
                                      20, callback_group=group)
+            self.create_subscription(Costmap, COSTMAP, self._on_valve_grid,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+                                     callback_group=group)
+            self.create_subscription(Odometry, ODOM, self._on_valve_odom,
+                                     qos_profile_sensor_data, callback_group=group)
             self.plan_client = ActionClient(self, ComputePathToPose, PLAN, callback_group=group)
             self.follow_client = ActionClient(self, FollowPath, 'follow_path', callback_group=group)
         self.valve_servers = [ActionServer(
@@ -197,6 +213,7 @@ class AmrControlNode(Node):
         self.valve_fold_retries = max(0, int(declare('valve_fold_retries', 2).value))
         self.valve_fold_retry_shift_m = max(0.0, float(declare('valve_fold_retry_shift_m', 0.20).value))
         self.tf_timeout_sec = declare('tf_timeout_sec', 3.0).value
+        self.valve_stop_timeout_sec = float(declare('valve_stop_timeout_sec', 12.0).value)
         self.valve_feedback_timeout_sec = declare('valve_feedback_timeout_sec', 1.0).value
         self.tank_location_timeout_sec = declare('tank_location_timeout_sec', 3.0).value
         self.require_valve_feedback = declare('require_valve_feedback', True).value
@@ -303,7 +320,70 @@ class AmrControlNode(Node):
         with self._lock:
             regions = tuple(box for boxes in self._guarded_spill_regions.values() for box in boxes)
         if not clear_motion(start, end, regions, self.body_half_m, VALVE_PATH_MARGIN_M):
-            raise StepFailed('[UNREACHABLE] 밸브 이동 경로의 차체 외곽이 CCTV 오염 범위와 겹칩니다')
+            raise SpillPathBlocked('[UNREACHABLE] 밸브 이동 경로의 차체 외곽이 CCTV 오염 범위와 겹칩니다')
+
+    def _on_valve_grid(self, msg):
+        with self._lock:
+            self._valve_grid = (msg, time.monotonic())
+
+    def _on_valve_odom(self, msg):
+        with self._lock:
+            self._valve_odom = (msg, time.monotonic())
+
+    def _guard_costmap(self, start, end):
+        with self._lock:
+            item = self._valve_grid
+        if (item is None or time.monotonic() - item[1] > max(30.0, self.valve_stop_timeout_sec)
+                or item[0].header.frame_id != MAP_FRAME
+                or abs(self._sim_now() - Time.from_msg(item[0].header.stamp).nanoseconds * 1e-9) > 3.0):
+            raise StepFailed('[ROBOT_ERROR] 최신 map Costmap 없음')
+        if not clear_costmap(item[0], start, end, self.body_half_m):
+            raise StepFailed('[UNREACHABLE] 밸브 차체 이동 중 일반 장애물/지도 경계')
+
+    def _fresh_base_twist(self):
+        with self._lock:
+            item = self._valve_odom
+        if item is None or time.monotonic() - item[1] > max(2.0, self.valve_feedback_timeout_sec * 2):
+            return None
+        stamp = Time.from_msg(item[0].header.stamp).nanoseconds * 1e-9
+        v = item[0].twist.twist
+        if abs(self._sim_now() - stamp) > 1.0 or not all(map(math.isfinite, (
+                v.linear.x, v.linear.y, v.angular.z))):
+            return None
+        return stamp, v
+
+    def _wait_base_stop(self, goal_handle):
+        """Distinct fresh stationary odometry over half a simulated second."""
+        deadline = time.monotonic() + self.valve_stop_timeout_sec
+        first, last = None, None
+        self.cmd_vel_pub.publish(Twist())
+        while time.monotonic() < deadline:
+            self._check_cancel(goal_handle)
+            item = self._fresh_base_twist()
+            if item is not None:
+                stamp, v = item
+                if math.hypot(v.linear.x, v.linear.y) < 0.02 and abs(v.angular.z) < 0.03:
+                    if first is None or stamp < last:
+                        first = stamp
+                    if last != stamp:
+                        last = stamp
+                        if stamp - first >= 0.5:
+                            return
+                else:
+                    first, last = None, None
+            else:
+                first, last = None, None
+            time.sleep(0.05)
+        raise StepFailed('[TIMEOUT] 밸브 작업 전 차체 정지 확인 실패')
+
+    def _check_base_anchor(self):
+        if self._guarding_valve and self._valve_base_anchor is not None:
+            pose = self._guard_pose()
+            self._guard_motion(pose, pose)
+            anchor = self._valve_base_anchor
+            if (math.dist(anchor[:2], pose[:2]) > 0.02
+                    or abs(math.remainder(pose[2]-anchor[2], 2*math.pi)) > math.radians(2)):
+                raise StepFailed('[VALVE_FAILED] 팔 동작 중 차체 위치가 변함')
 
     def _on_valve_states(self, msg: JointState) -> None:
         now = time.monotonic()
@@ -361,19 +441,25 @@ class AmrControlNode(Node):
                     self._fine_park(goal_handle, spec.valve_id, spec.stop)
                 if self._guarding_valve:
                     pose = self._guard_pose()
+                    self._wait_base_stop(goal_handle)
+                    pose = self._guard_pose()
                     self._guard_motion(pose, pose)
+                    self._guard_costmap(pose, pose)
+                    self._valve_base_anchor = pose
+                before = self._fresh_valve_angle(goal_handle, valve_id)
                 self._set_gripper(goal_handle, closed=False)
                 spec, start_rad = self._locate_handle(goal_handle, spec, before)
                 self._feedback(goal_handle, STAGE_PLANNING, 0.25)
                 try:
-                    plan = self._plan(goal_handle, spec, start_rad, goal_rad)
+                    plan = self._plan(goal_handle, spec, start_rad, goal_rad, allow_shift=moved)
                 except StepFailed:
                     if self._valve_retreat:       # 팔을 뻗은 채 통로를 막지 않게 보던 자리에서 되돌아온다
                         self._follow(goal_handle, self._valve_retreat)
                     raise
-                fold = (lambda: self._shift_before_fold(goal_handle, spec)) if moved else None
+                fold = (lambda: self._shift_before_fold(goal_handle, spec, required=plan.requires_shift)) if moved else None
                 refold = (lambda: self._shift_and_refold(goal_handle, spec)) if moved else None
-                self._run_plan(goal_handle, plan, fold, refold)
+                self._run_plan(goal_handle, plan, fold, refold, turn_goal=goal_rad)
+                self._valve_base_anchor = None
                 # 놓고 물러난 뒤 새로 받은 각도로만 판정한다 (통합 환경 규약 ENV-03)
                 result.valve_angle_rad = self._fresh_valve_angle(goal_handle, valve_id)
             result.success, result.message = self._verify(opening, goal_rad, result.valve_angle_rad)
@@ -397,6 +483,8 @@ class AmrControlNode(Node):
         finally:
             with self._lock:
                 self._guarding_valve = False
+                self._valve_base_anchor = None
+                self._turn_monitor = None
                 self._guarded_spill_regions.clear()
                 self._busy = False
         return result
@@ -425,7 +513,7 @@ class AmrControlNode(Node):
         self.get_logger().info(f'[valve={spec.valve_id}] 탱크 자리 {place}')
         return moved
 
-    def _run_plan(self, goal_handle, plan, before_fold=None, refold=None) -> None:
+    def _run_plan(self, goal_handle, plan, before_fold=None, refold=None, turn_goal=None) -> None:
         """
         계획대로 팔을 움직인다. before_fold: 마지막 단계(접기) 전에 부르는 함수. 새 접기 경로를 주면 그것을 따른다.
 
@@ -436,11 +524,19 @@ class AmrControlNode(Node):
             self._feedback(goal_handle, stage, 0.3 + 0.6 * index / count)
             last = index == count - 1
             if last and before_fold is not None:
-                path = before_fold() or path
+                replacement = before_fold()
+                if replacement is None and plan.requires_shift:
+                    raise StepFailed('[UNREACHABLE] 필수 차체 이동 후 접기 경로 없음')
+                path = replacement or path
             if last and refold is not None:
                 self._fold_with_retries(goal_handle, path, refold)
             else:
-                self._follow(goal_handle, path)
+                if stage == STAGE_TURNING and turn_goal is not None:
+                    self._turn_monitor = [goal_handle.request.valve_id, turn_goal, None, self._sim_now()]
+                try:
+                    self._follow(goal_handle, path)
+                finally:
+                    self._turn_monitor = None
             if gripper_after is None:
                 continue
             closing = gripper_after == 'close'
@@ -487,16 +583,18 @@ class AmrControlNode(Node):
                                                 self.valve_fold_retry_shift_m, self.valve_options,
                                                 self._valve_checkpoint(goal_handle))
                 target = (moved[0, 3], moved[1, 3], math.atan2(moved[1, 0], moved[0, 0]))
-                self._drive_to(goal_handle, spec.valve_id, target, '다시 접기 전 차체 빼기')
+                self._drive_fold_shift(goal_handle, spec, target, '다시 접기 전 차체 빼기')
             except ValueError as error:
                 log.warn(f'[valve={spec.valve_id}] 차체를 더 빼지 못해 그 자리에서 다시 접음: {error}')
+        self._wait_joints(goal_handle)
+        current = self._measured(self.arm_joint_names)
         try:
             return plan_home(self.model, spec, self._base_in_map(), current, self.home_joints_rad,
                              self.valve_options, self._valve_checkpoint(goal_handle))
         except ValueError as error:
             raise StepFailed(f'[UNREACHABLE] 다시 접는 경로가 없음: {error}') from error
 
-    def _shift_before_fold(self, goal_handle, spec) -> Optional[list]:
+    def _shift_before_fold(self, goal_handle, spec, *, required=False) -> Optional[list]:
         """
         손잡이를 놓은 뒤 팔을 편 채 차체를 탱크에서 먼저 떼고, 옮긴 자리에서 접는 경로를 다시 구한다.
 
@@ -516,10 +614,16 @@ class AmrControlNode(Node):
                                             self.valve_fold_shift_m, self.valve_options,
                                             self._valve_checkpoint(goal_handle))
         except ValueError as error:
+            if required:
+                raise StepFailed(f'[UNREACHABLE] 필수 차체 이동 불가: {error}') from error
             log.warn(f'[valve={spec.valve_id}] 차체를 먼저 빼지 않고 접음: {error}')
             return None
         target = (moved[0, 3], moved[1, 3], math.atan2(moved[1, 0], moved[0, 0]))
-        self._drive_to(goal_handle, spec.valve_id, target, '접기 전 차체 빼기')
+        shifted = self._drive_fold_shift(goal_handle, spec, target, '접기 전 차체 빼기')
+        if required and not shifted:
+            raise StepFailed('[UNREACHABLE] 필수 차체 이동 미완료')
+        self._wait_joints(goal_handle)
+        current = self._measured(self.arm_joint_names)
         try:
             path = plan_home(self.model, spec, self._base_in_map(), current, self.home_joints_rad,
                              self.valve_options, self._valve_checkpoint(goal_handle))
@@ -527,6 +631,15 @@ class AmrControlNode(Node):
             raise StepFailed(f'[UNREACHABLE] 차체를 뺀 뒤 {error}') from error
         log.info(f'[valve={spec.valve_id}] 차체를 {self.valve_fold_shift_m:.2f} m 뺀 뒤 팔 접기')
         return path
+
+    def _drive_fold_shift(self, goal_handle, spec, target, label):
+        # A deliberate base shift invalidates the old arm anchor.
+        self._valve_base_anchor = None
+        result = self._drive_to(goal_handle, spec.valve_id, target, label)
+        if self._guarding_valve:
+            self._wait_base_stop(goal_handle)
+            self._valve_base_anchor = self._guard_pose()
+        return result
 
     def _check_cancel(self, goal_handle) -> None:
         if goal_handle.is_cancel_requested or self._shutting_down:
@@ -611,26 +724,65 @@ class AmrControlNode(Node):
             raise StepFailed(f'[ROBOT_ERROR] 정지점 이동 실패 (Nav2 상태 {done.status})')
 
     def _navigate_checked(self, goal_handle, stop: tuple) -> None:
-        """검사한 Nav2 경로를 그대로 실행하고 실제 차체 위치도 감시한다."""
+        """Direct path then bounded detours; follow only an inspected path."""
         if not (self.plan_client.wait_for_server(timeout_sec=self.nav_server_timeout_sec)
                 and self.follow_client.wait_for_server(timeout_sec=self.nav_server_timeout_sec)):
             raise StepFailed('[ROBOT_ERROR] 밸브 이동의 Nav2 경로/추종 서버가 없습니다')
-        target = make_pose_stamped(*stop, MAP_FRAME, self.get_clock().now().to_msg())
-        plan_result = self._checked_nav_action(
-            goal_handle, self.plan_client, ComputePathToPose.Goal(goal=target), '밸브 경로 계산')
-        if plan_result.path.header.frame_id != MAP_FRAME or not plan_result.path.poses:
-            raise StepFailed('[UNREACHABLE] 밸브 접근 경로가 비었거나 map 기준이 아닙니다')
-        previous = self._guard_pose()
-        for pose in plan_result.path.poses:
-            current = pose_to_xy_yaw(pose.pose)
-            if not all(map(math.isfinite, current)):
-                raise StepFailed('[ROBOT_ERROR] Nav2 밸브 접근 경로에 잘못된 좌표가 있습니다')
-            self._guard_motion(previous, current)
-            previous = current
-        self._guard_motion(previous, stop)
-        self._checked_nav_action(goal_handle, self.follow_client,
-                                 FollowPath.Goal(path=plan_result.path), '밸브 경로 추종')
-        self._guard_motion(self._guard_pose(), stop)
+        for attempt in range(2):
+            path = self._find_valve_path(goal_handle, stop)
+            try:
+                self._checked_nav_action(goal_handle, self.follow_client,
+                                         FollowPath.Goal(path=path), '밸브 경로 추종')
+                self._guard_motion(self._guard_pose(), stop)
+                self._wait_base_stop(goal_handle)
+                return
+            except SpillPathBlocked:
+                if attempt:
+                    raise
+                # No replacement goal before cancellation and stop confirmation.
+                self._wait_base_stop(goal_handle)
+                self.get_logger().warn('오염 범위 변화: 밸브 우회 경로 재계산')
+
+    def _find_valve_path(self, goal_handle, stop):
+        start = self._guard_pose()
+        self._guard_motion(start, start)
+        self._guard_motion(stop, stop)
+        with self._lock:
+            boxes = tuple(b for regions in self._guarded_spill_regions.values() for b in regions)
+        routes = [()] + detour_waypoints(start, stop, boxes, self.body_half_m, VALVE_PATH_MARGIN_M)
+        last_error = '경로 없음'
+        for route in routes:
+            self._check_cancel(goal_handle)
+            try:
+                result = Path()
+                previous = start
+                for target in (*route, stop):
+                    stamp = self.get_clock().now().to_msg()
+                    target_msg = make_pose_stamped(*target, MAP_FRAME, stamp)
+                    goal = ComputePathToPose.Goal(
+                        start=make_pose_stamped(*previous, MAP_FRAME, stamp),
+                        goal=target_msg, use_start=True)
+                    path = self._checked_nav_action(goal_handle, self.plan_client, goal, '밸브 경로 계산').path
+                    if path.header.frame_id != MAP_FRAME or not path.poses:
+                        raise SpillPathBlocked('빈 경로 또는 map frame 불일치')
+                    for item in path.poses:
+                        current = pose_to_xy_yaw(item.pose)
+                        if not all(map(math.isfinite, current)):
+                            raise StepFailed('[ROBOT_ERROR] Nav2 밸브 경로 좌표 오류')
+                        self._guard_motion(previous, current)
+                        previous = current
+                    if math.dist(previous[:2], target[:2]) > 0.05:
+                        raise SpillPathBlocked('경유지 도달 불가')
+                    self._guard_motion(previous, target)
+                    result.header = path.header
+                    result.poses.extend(path.poses)
+                    result.poses.append(target_msg)
+                    previous = target
+                self.get_logger().info(f'밸브 접근 경로 선택: 우회 경유점 {len(route)}개')
+                return result
+            except SpillPathBlocked as error:
+                last_error = str(error)
+        raise StepFailed(f'[UNREACHABLE] 밸브 우회 경로 없음: {last_error}')
 
     def _checked_nav_action(self, goal_handle, client, goal, label: str):
         send = client.send_goal_async(goal)
@@ -644,14 +796,26 @@ class AmrControlNode(Node):
             raise
         if not handle.accepted:
             raise StepFailed(f'[ROBOT_ERROR] Nav2가 {label} 요청을 거절했습니다')
+        future = handle.get_result_async()
         try:
-            reply = self._wait_future(goal_handle, handle.get_result_async(), self.nav_timeout_sec,
+            reply = self._wait_future(goal_handle, future, self.nav_timeout_sec,
                                       label, sim_time=True, guard_motion=client is self.follow_client)
         except (Canceled, StepFailed):
             handle.cancel_goal_async()
+            if client is self.follow_client:
+                self.cmd_vel_pub.publish(Twist())
+            deadline = time.monotonic() + self.valve_stop_timeout_sec
+            while not future.done() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not future.done() or future.result().status not in (GoalStatus.STATUS_CANCELED,
+                    GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED):
+                raise StepFailed('[ROBOT_ERROR] Nav2 취소 결과 미확인: 재이동 금지')
             raise
-        if reply.status != GoalStatus.STATUS_SUCCEEDED:
-            raise StepFailed(f'[UNREACHABLE] {label} 실패 (Nav2 상태 {reply.status})')
+        if reply.status != GoalStatus.STATUS_SUCCEEDED or getattr(reply.result, 'error_code', 0):
+            error = f'[UNREACHABLE] {label} 실패 (Nav2 상태 {reply.status})'
+            if client is self.plan_client:
+                raise SpillPathBlocked(error)
+            raise StepFailed(error)
         return reply.result
 
     def _prestop(self, spec) -> Optional[tuple]:
@@ -687,7 +851,9 @@ class AmrControlNode(Node):
         log = self.get_logger()
         try:
             if self._guarding_valve:
-                self._guard_motion(self._guard_pose(), stop)
+                start = self._guard_pose()
+                self._guard_motion(start, stop)
+                self._guard_costmap(start, stop)
             while True:
                 self._check_cancel(goal_handle)
                 if self._guarding_valve:
@@ -716,6 +882,7 @@ class AmrControlNode(Node):
                                  y + duration * (vx * math.sin(yaw) + vy * math.cos(yaw)),
                                  yaw + duration * wz)
                     self._guard_motion(pose, predicted)
+                    self._guard_costmap(pose, predicted)
                 command = Twist()
                 command.linear.x, command.linear.y, command.angular.z = vx, vy, wz
                 self.cmd_vel_pub.publish(command)
@@ -738,12 +905,22 @@ class AmrControlNode(Node):
             if guard_motion:
                 pose = self._guard_pose()
                 self._guard_motion(pose, pose)
+                odom = self._fresh_base_twist()
+                if odom is None:
+                    raise StepFailed('[ROBOT_ERROR] 밸브 이동 중 최신 odom 없음')
+                v = odom[1]
+                x, y, yaw = pose
+                dt = 0.5
+                predicted = (x + dt*(v.linear.x*math.cos(yaw)-v.linear.y*math.sin(yaw)),
+                             y + dt*(v.linear.x*math.sin(yaw)+v.linear.y*math.cos(yaw)),
+                             yaw + dt*v.angular.z)
+                self._guard_motion(pose, predicted)
             if time.monotonic() > wall_deadline or (sim_time and self._sim_now() > sim_deadline):
                 raise StepFailed(f'[TIMEOUT] {label} {timeout_sec:.0f} s 초과')
             time.sleep(0.05)       # 액션 실행 스레드 안 (MultiThreadedExecutor): 다른 콜백은 계속 돈다
         return future.result()
 
-    def _plan(self, goal_handle, spec, start_rad: float, goal_rad: float):
+    def _plan(self, goal_handle, spec, start_rad: float, goal_rad: float, *, allow_shift=False):
         base = self._base_in_map()
         current = self._measured(self.arm_joint_names)
         if current is None:
@@ -751,11 +928,22 @@ class AmrControlNode(Node):
         try:
             plan = plan_operate(self.model, spec, base, current, self.home_joints_rad,
                                 start_rad, goal_rad, self.valve_options,
-                                self._valve_checkpoint(goal_handle))
+                                self._valve_checkpoint(goal_handle),
+                                fold_shift_m=self.valve_fold_shift_m if allow_shift else 0.0,
+                                shift_clear=self._check_planned_shift if self._guarding_valve else None)
         except ValueError as error:
             raise StepFailed(f'[UNREACHABLE] {error}, {self._stop_error_text(spec, base)}') from error
         self.get_logger().info(f'[valve={spec.valve_id}] 경로 계산 완료 (손 방향 후보 {plan.seed_index})')
         return plan
+
+    def _check_planned_shift(self, start, end):
+        def xy_yaw(matrix):
+            return matrix[0, 3], matrix[1, 3], math.atan2(matrix[1, 0], matrix[0, 0])
+        try:
+            self._guard_motion(xy_yaw(start), xy_yaw(end))
+            self._guard_costmap(xy_yaw(start), xy_yaw(end))
+        except StepFailed as error:
+            raise ValueError(str(error)) from error
 
     @staticmethod
     def _stop_error_text(spec, base: np.ndarray) -> str:
@@ -813,6 +1001,8 @@ class AmrControlNode(Node):
         while True:
             self._check_cancel(goal_handle)
             now_sim = self._sim_now()
+            self._check_base_anchor()
+            self._check_turn_progress(now_sim)
             if self._measured(self.arm_joint_names) is None:
                 if lost_since is None:
                     lost_since = time.monotonic()
@@ -839,6 +1029,8 @@ class AmrControlNode(Node):
         lost_since = None
         while True:
             self._check_cancel(goal_handle)
+            self._check_base_anchor()
+            self._check_turn_progress(self._sim_now())
             measured = self._measured(self.arm_joint_names)
             worst = None if measured is None else float(np.abs(measured - stage.end).max())
             if worst is not None and worst < self.joint_tolerance_rad:
@@ -854,6 +1046,26 @@ class AmrControlNode(Node):
                 error = '?' if worst is None else f'{math.degrees(worst):.1f}°'
                 raise ArmNotArrived(f'[TIMEOUT] 팔이 목표 자세에 도착하지 못함 (최대 오차 {error})')
             time.sleep(period)
+
+    def _check_turn_progress(self, now_sim):
+        monitor = self._turn_monitor
+        if monitor is None:
+            return
+        valve_id, target, best, since = monitor
+        with self._lock:
+            item = self._valve_angles.get(valve_id)
+        if item is not None and time.monotonic() - item[1] <= self.valve_feedback_timeout_sec:
+            if math.isfinite(item[0]):
+                error = abs(item[0] - target)
+                if error <= math.radians(self.valve_closed_tolerance_deg):
+                    monitor[2:] = [error, now_sim]
+                    return
+                if best is None or error < best - math.radians(2):
+                    monitor[2:] = [error, now_sim]
+                    return
+        # Do not demand exact tracking of every waypoint; tolerate normal physical lag.
+        if now_sim - since > 3.0:
+            raise StepFailed('[VALVE_FAILED] 회전 중 밸브 각도 진행 없음 또는 피드백 단절')
 
     def _wait_joints(self, goal_handle) -> None:
         """

@@ -70,6 +70,7 @@ class ValvePlan:
 
     stages: list
     seed_index: int
+    requires_shift: bool = False  # final path requires a checked base shift
 
 
 def _unit(values: Sequence[float], name: str) -> np.ndarray:

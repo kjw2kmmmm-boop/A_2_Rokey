@@ -229,6 +229,10 @@ class ArmControlNode(AmrControlNode):
             self._settle(goal_handle)
             try:
                 found, angle_rad = self._measure_handle(goal_handle, spec)
+                actual = self._fresh_valve_angle(goal_handle, spec.valve_id)
+                if not math.isfinite(actual) or abs(angle_rad - actual) > math.radians(20):
+                    raise ValueError('D455 손잡이 각도와 밸브 피드백 불일치: 다시 관측')
+                feedback_rad = actual
             except (TimeoutError, ValueError) as error:
                 reason = str(error)
                 self.get_logger().warn(f'{label} 손잡이를 못 찾음, 다른 자리에서 다시 봄: {error}')
