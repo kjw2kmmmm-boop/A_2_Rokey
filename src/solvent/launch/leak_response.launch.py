@@ -33,8 +33,8 @@ SHARE = Path(get_package_share_directory('solvent'))
 PHASE_TIMEOUTS = {'inspect_source_timeout_sec': 600.0, 'tool_ready_timeout_sec': 400.0,
                   'cleaning_timeout_sec': 400.0}
 # 도구를 집고 돌려놓는 시간까지. 안쪽(arm_control.yaml physical_clean_timeout_sec)부터 차례로 길어야 한다
-PHYSICAL_CLEAN_TIMEOUT = {'clean_timeout_sec': 900.0}
-PHYSICAL_PHASE_TIMEOUT = {'cleaning_timeout_sec': 1000.0}
+PHYSICAL_CLEAN_TIMEOUT = {'clean_timeout_sec': 1600.0}
+PHYSICAL_PHASE_TIMEOUT = {'cleaning_timeout_sec': 1700.0}
 # goal_timeout_sec 는 실제 시간이라 시뮬레이션이 느리면(실시간의 13%) 기본 120초로는 주입이 끝나기 전에 실패한다
 MOCK_WORLD = {'auto_respond': False, 'goal_timeout_sec': 1800.0}
 # 실제 시간으로 재는 제한. slow_sim:=N 이면 N 배로 늘린다
@@ -43,6 +43,8 @@ SLOW_RESPONSE = ('arm_timeout_sec', 'nav_timeout_sec', 'clean_timeout_sec', 'ver
 SLOW_NAVIGATION = ('motion_timeout_sec', 'freshness_sec', 'grid_freshness_sec', 'stop_timeout_sec',
                    'readiness_timeout_sec', 'clock_stall_sec')
 SLOW_STATUS = ('sensor_timeout_sec', 'joint_window_sec')
+# 누출은 그 탱크 중심에서 1.7 m (탱크 앞면 1.2 m), 옆 탱크에서는 2.4 m. 옆 탱크의 밸브를 잘못 잠그지 않게 그 사이 값
+VALVE_TARGET_DISTANCE_M = 2.0   # 누출 중심 ↔ 탱크 가운데. 새 누출은 탱크 앞면 1.2 m(가운데에서 1.7 m), 옆 탱크는 2.4 m
 UNUSED = '/mock_world/unused'
 MOCK_WORLD_REMAPS = [(name, UNUSED + name) for name in (
     '/master/status', '/amr_control/close_valve', '/task_manager/leak_report', '/leak_event')]
@@ -79,6 +81,8 @@ def _nodes(context) -> list:
 
     phases = {**PHASE_TIMEOUTS, **(PHYSICAL_PHASE_TIMEOUT if physical else {})}
     manager = {'default_leak_cause': LaunchConfiguration('leak_cause').perform(context),
+               'allow_empty_valve_target': True,
+               'valve_target_max_distance_m': VALVE_TARGET_DISTANCE_M,
                **{name: seconds * slow for name, seconds in phases.items()}}
     limits = scaled('leak_response.yaml', SLOW_RESPONSE)
     if physical:

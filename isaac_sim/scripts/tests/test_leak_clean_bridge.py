@@ -1,4 +1,4 @@
-"""leak_clean_bridge 의 Isaac 없는 부분: 요청 검사, 미리 계산한 경로, 순서와 안전 판단, 팔 설정으로 나오는 범위."""
+"""leak_clean_bridge 의 Isaac 없는 부분: 요청 검사, 순서와 안전 판단, 설정한 거리에서 두 도구 경로가 나오는지."""
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -7,9 +7,7 @@ import leak_clean_bridge as b
 import leak_scenario
 import numpy as np
 import pytest
-import spill_physical_plan as plan_lib
-import spill_response
-from spill_response import DOCK_CENTER_XY_M
+import two_tool_clean_plan as plan_lib
 import yaml
 
 REPO = Path(__file__).resolve().parents[3]
@@ -20,15 +18,6 @@ HOME = list(b.HOME_Q)
 def _config(name):
     data = yaml.safe_load((REPO / 'src/solvent/config' / name).read_text())
     return next(iter(data.values()))['ros__parameters']
-
-
-def _params():
-    return plan_lib.CleanParams(holster=plan_lib.HolsterGeometry(center_xy_m=DOCK_CENTER_XY_M))
-
-
-def _model(params):
-    return plan_lib.ArmModel(plan_lib.default_mount(), plan_lib.default_m0609_joints(),
-                             tcp_pose=plan_lib.make_pose((0.0, 0.0, params.tcp_offset_m)))
 
 
 def test_parse_start():
@@ -48,37 +37,64 @@ def test_topics_match_ros_side():
     assert b.NOTHING_TO_CLEAN == constants.NOTHING_TO_CLEAN
 
 
-def test_head_size_matches_arm_config():
-    clean, tool = _config('clean_area.yaml'), plan_lib.ToolGeometry()
-    assert (clean['head_length_m'], clean['head_width_m']) == tool.head_size_m[:2]
+def test_request_head_matches_arm_config():
+    clean = _config('clean_area.yaml')
+    assert (clean['head_length_m'], clean['head_width_m']) == plan_lib.REQUEST_HEAD_M
+    assert clean['area_margin_m'] == plan_lib.REQUEST_MARGIN_M
 
 
-@pytest.mark.parametrize('lateral_m', [-0.10, 0.10])
-def test_biggest_leak_at_clean_distance_has_a_plan(lateral_m):
-    """leak_response.yaml 이 허용하는 가장 큰 누출과 가장 벗어난 위치에서도 경로가 나오고 부딪히지 않는다."""
+def _request(diameter_m, x_m, y_m=0.0):
+    """지름 diameter_m 누출에 대해 arm_control_node 가 보내는 (area, waypoints)."""
     from solvent.arm.physical_clean import head_center_area
-    response, clean = _config('leak_response.yaml'), _config('clean_area.yaml')
-    assert abs(lateral_m) == response['lateral_tolerance_m']
-    half, x = response['max_clean_diameter_m'] / 2, response['clean_distance_m']
-    area = head_center_area([(x - half, lateral_m - half, x + half, lateral_m + half)], np.eye(4),
-                            clean['head_length_m'], clean['head_width_m'], clean['area_margin_m'])
-    params = _params()
-    params.area_x_m, params.area_y_m = (area[0], area[2]), (area[1], area[3])
-    params.floor_z_m = _config('arm_control.yaml')['floor_z_m']
-    plan, gap, _hose = b.make_plan(plan_lib, _model(params), params, HOME)
-    assert gap['deck_clearance_m'] >= 0.0 and gap['holster_penetration_m'] <= 0.0
+    clean, half, cell = _config('clean_area.yaml'), diameter_m / 2, 0.02
+    count = int(np.ceil(diameter_m / cell))
+    edges = (np.arange(count + 1) - count / 2) * cell
+    centers = (edges[:-1] + edges[1:]) / 2
+    wet = np.hypot(*np.meshgrid(centers, centers)) <= half
+    grid = SimpleNamespace(x_edges_m=x_m + edges, y_edges_m=y_m + edges, width=count, height=count,
+                           data=wet.astype(int).ravel(), header=SimpleNamespace(frame_id='map'))
+    box = (x_m - half, y_m - half, x_m + half, y_m + half)
+    head = clean['head_length_m'], clean['head_width_m']
+    points, _ = plan_lib.grid_path(grid, [box], np.eye(4), *head, clean['sweep_step_m'], clean['area_margin_m'])
+    return head_center_area([box], np.eye(4), *head, clean['area_margin_m']), points
+
+
+@pytest.mark.parametrize('with_points', [True, False])
+@pytest.mark.parametrize('diameter_m', [0.15, 0.5, 0.8])
+def test_wet_grid_covers_the_leak(diameter_m, with_points):
+    area, points = _request(diameter_m, 1.1, 0.05)
+    grid = plan_lib.wet_grid(area, points if with_points else None)
+    angle = np.linspace(0, 2 * np.pi, 60)
+    for radius in np.linspace(0, diameter_m / 2 - 0.021, 8):
+        cols = np.searchsorted(grid.x_edges_m, 1.1 + radius * np.cos(angle)) - 1
+        rows = np.searchsorted(grid.y_edges_m, 0.05 + radius * np.sin(angle)) - 1
+        assert grid.data.reshape(grid.height, grid.width)[rows, cols].all()
+    assert grid.x_edges_m[-1] - grid.x_edges_m[0] < max(diameter_m, 0.18) + 0.05
+
+
+def test_biggest_leak_at_clean_distance_has_a_plan():
+    """leak_response.yaml 의 거리에서 한 번에 닦는 깊이만 한 누출은 두 도구가 전부 닦는다."""
+    response = _config('leak_response.yaml')
+    params = plan_lib.TwoToolParams(floor_z_m=_config('arm_control.yaml')['floor_z_m'])
+    grid = plan_lib.wet_grid(*_request(response['clean_depth_m'], response['clean_distance_m']))
+    plan, reports, kept = plan_lib.plan_reachable(plan_lib.default_model(params), params, grid, HOME)
+    assert kept == 1.0 and min(report['min_clearance_m'] for report in reports) >= params.min_clearance_m
     assert np.allclose(plan.segments[0].q[0], HOME)
 
 
-def test_ready_plan_is_used_and_restored():
-    original = plan_lib.plan_cleaning
-    with pytest.raises(RuntimeError):
-        with b.use_ready_plan(plan_lib, 'plan', {'a': 1}, {'b': 2}):
-            assert plan_lib.plan_cleaning(None, None, start_q=1) == 'plan'
-            assert plan_lib.clearance_report(1, 2, 3) == {'a': 1}
-            assert plan_lib.hose_report(1, 2, 3, samples=5) == {'b': 2}
-            raise RuntimeError
-    assert plan_lib.plan_cleaning is original
+def test_smaller_part_is_cleaned_when_whole_leak_is_out_of_reach(monkeypatch):
+    widths = []
+
+    def plan(_model, _params, lanes, _start_q):
+        widths.append(max(far - near for _, near, far in lanes['wet_extractor']))
+        if len(widths) < 3:
+            raise RuntimeError('안 닿음')
+        return 'plan', []
+
+    monkeypatch.setattr(plan_lib, 'plan_two_tool_cleaning', plan)
+    grid = plan_lib.wet_grid(*_request(0.8, 1.1))
+    assert plan_lib.plan_reachable(None, plan_lib.TwoToolParams(), grid, HOME) == ('plan', [], plan_lib.KEEP_STEPS[2])
+    assert widths[0] > widths[1] > widths[2]
 
 
 def _bridge(stage_name, cleaner=None):
@@ -86,8 +102,8 @@ def _bridge(stage_name, cleaner=None):
     bridge = b.CleanBridge.__new__(b.CleanBridge)
     bridge.calls = []
     bridge.job_id, bridge.stage_name, bridge.message = 'a', stage_name, ''
-    bridge.progress, bridge.fail_reason, bridge.paused_sec = 0.0, '', 0.0
-    bridge.safe_to_move, bridge.cleaner, bridge.future = True, cleaner, None
+    bridge.progress = 0.0
+    bridge.safe_to_move, bridge.cleaner = True, cleaner
     bridge._publish = lambda: None
     bridge._unlock_base = lambda: bridge.calls.append('unlock')
     bridge._reconnected = lambda: True
@@ -97,7 +113,7 @@ def _bridge(stage_name, cleaner=None):
 def _cleaner(**values):
     defaults = {'t': 60.0, 'failed': False, 'docked': True, 'running': False}
     values = {**defaults, **values}
-    cleaner = SimpleNamespace(t=values['t'], failed=values['failed'],
+    cleaner = SimpleNamespace(t=values['t'], failed=values['failed'], fail_reason='', kept=values.get('kept', 1.0),
                               plan=SimpleNamespace(duration_sec=60.0),
                               loop=SimpleNamespace(running=values['running']), stopped=False)
     cleaner.dock_confirmed = lambda: values['docked']
@@ -197,75 +213,30 @@ def test_home_matches_arm_config():
     assert HOME == _config('amr_control.yaml')['home_joints_rad']
 
 
-def _held_tool(tilt_deg=0.0, shift_m=0.0):
-    """도구를 들고 있는 청소기 흉내. 손가락 명령과 잠금을 calls 에 적는다."""
-    rest = plan_lib.make_pose((0.035, -0.28, 0.724))
-    angle = np.radians(tilt_deg)
-    actual = plan_lib.make_pose((0.035 + shift_m, -0.28, 0.724),
-                                (np.cos(angle / 2), 0.0, np.sin(angle / 2), 0.0))
-    cleaner = SimpleNamespace(segment_name='', held=True, failed=False, reason='', calls=[],
-                              plan=SimpleNamespace(tool_rest=rest), params=_params())
-
-    def fail(reason):
-        cleaner.failed, cleaner.reason = True, reason
-
-    cleaner._fail = fail
-    cleaner._tool_in_base = lambda: actual
-    cleaner._block_offset_m = lambda: 0.003
-    cleaner.palm_path, cleaner.tool_path, cleaner._body_world = 'palm', 'tool', lambda path: path
-    grasp = SimpleNamespace(attached=False)
-
-    def set_grasp(attached):
-        grasp.attached = attached
-        cleaner.calls.append('attach' if attached else 'release')
-
-    grasp.attach, grasp.release = lambda *_: set_grasp(True), lambda: set_grasp(False)
-    cleaner.grasp = grasp
-    cleaner._lock_dock = lambda pose: cleaner.calls.append('lock')
-    cleaner._drive_fingers = lambda closed, dt: cleaner.calls.append('close' if closed else 'open')
-    b.guard_tool(cleaner, spill_response)
-    return cleaner
+def test_planning_waits_then_cleans():
+    cleaner = _cleaner(t=0.0, running=True, kept=0.85)
+    ready, cleaner.plan = cleaner.plan, None
+    bridge = _bridge(b.PLANNING, cleaner)
+    bridge._step()
+    assert bridge.stage_name == b.PLANNING
+    cleaner.plan = ready
+    bridge._step()
+    assert bridge.stage_name == b.CLEANING and '85%' in bridge.message
 
 
-def test_tool_is_locked_before_fingers_open():
-    cleaner = _held_tool()
-    cleaner.segment_name = b.RELEASE_SEGMENT
-    cleaner._drive_fingers(False, 0.02)
-    assert cleaner.calls == ['attach', 'lock', 'release', 'open'] and not cleaner.held and not cleaner.failed
+def test_failed_planning_releases_base():
+    cleaner = _cleaner(t=0.0, failed=True)
+    cleaner.fail_reason = '안 닿음'
+    bridge = _bridge(b.PLANNING, cleaner)
+    bridge._step()
+    assert bridge.stage_name == b.FAILED and bridge.calls == ['unlock'] and '안 닿음' in bridge.message
 
 
-def test_fingers_stay_closed_when_tool_is_not_in_dock():
-    cleaner = _held_tool(shift_m=0.15)
-    cleaner.segment_name = b.RELEASE_SEGMENT
-    for _ in range(30):
-        cleaner._drive_fingers(False, 0.02)
-    assert cleaner.failed and cleaner.held and set(cleaner.calls) == {'attach', 'close'}
-
-
-def test_tilted_tool_is_not_pushed_into_dock():
-    """2026-12-14 Isaac: 24° 기운 도구를 그대로 밀어 넣어 거치대에 걸렸다."""
-    cleaner = _held_tool(tilt_deg=24.0)
-    cleaner.segment_name = '뒤로 옮기기'
-    cleaner._drive_fingers(True, 0.02)
-    assert not cleaner.failed
-    cleaner.segment_name = b.INSERT_SEGMENT
-    cleaner._drive_fingers(True, 0.02)
-    assert cleaner.failed and '24.0°' in cleaner.reason
-
-
-def test_guarded_segments_exist_in_plan():
-    params = _params()
-    names = [s.name for s in plan_lib.plan_cleaning(_model(params), params, start_q=HOME).segments]
-    assert names.index(b.INSERT_SEGMENT) < names.index(b.RELEASE_SEGMENT)
-
-
-def test_hose_is_redrawn_at_a_fixed_period():
-    drawn = []
-    cleaner = SimpleNamespace(_update_hose=lambda q, tool, dt: drawn.append(dt))
-    b.slow_hose(cleaner)
-    for _ in range(60):
-        cleaner._update_hose(None, None, 1.0 / 60.0)
-    assert 4 <= len(drawn) <= 6
+def test_base_stays_locked_when_tool_already_moves():
+    """청소기가 움직이기 시작한 바로 그 프레임에 끊겨도 도구를 들고 있을 수 있다."""
+    bridge = _bridge(b.PLANNING, _cleaner(t=0.01, running=True))
+    bridge._fail('끊김')
+    assert bridge.cleaner.stopped and not bridge.calls and not bridge.safe_to_move
 
 
 @pytest.mark.parametrize('cleaned, stage', [(True, b.DONE), (False, b.FAILED)])

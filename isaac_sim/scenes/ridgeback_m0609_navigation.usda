@@ -7,8 +7,8 @@
                 double radius = 5
             }
             dictionary Perspective = {
-                double3 position = (0.9394102917430125, 1.7297342708302206, 3.9861790210999244)
-                double3 target = (5.535382840778369, 6.468630291219151, -2.1046112552945164)
+                double3 position = (2.270266709506515, 4.548620425612497, 2.8816815532425624)
+                double3 target = (-1.2896260961254824, 7.030683014802147, -1.2595188145097147)
             }
             dictionary Right = {
                 double3 position = (0, -5, 0)
@@ -744,6 +744,29 @@ over "World"
             double3 xformOp:translate = (8.8, 2.25, 0.0005)
         }
     }
+}
+
+over "Render"
+{
+    over "OmniverseKit"
+    {
+        over "HydraTextures"
+        {
+            over "omni_kit_widget_viewport_ViewportTexture_0"
+            {
+                rel camera = </OmniverseKit_Persp>
+                rel orderedVars = </Render/Vars/LdrColor>
+                custom bool overrideClipRange = 0
+                uniform int2 resolution = (1280, 720)
+            }
+        }
+    }
+}
+
+over "physicsScene" (
+    prepend apiSchemas = ["PhysxSceneAPI"]
+)
+{
 }
 
 over "Render"

@@ -56,6 +56,8 @@ export const CONFIG = {
     leakEvent: { name: '/leak_event', type: 'std_msgs/msg/String' },
     safetyStatus: { name: '/task_manager/safety_status', type: 'solvent_interfaces/msg/SafetyStatus' },
     leakScenario: { name: '/leak_scenario/state', type: 'std_msgs/msg/String' }, // 누출 시험: 고를 수 있는 탱크, 지금 누출
+    leakSeverity: { name: '/sim/leak_severity', type: 'std_msgs/msg/String' }, // 누출 속도(소·중·강) 전달
+    cleanPasses: { name: '/leak_response/clean_passes', type: 'std_msgs/msg/UInt8' }, // 청소 횟수 1(첫 반만)·2(반씩 두 번)
   },
 
   // 호출 서비스. Trigger 응답은 { success, message }.

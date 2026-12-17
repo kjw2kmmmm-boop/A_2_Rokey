@@ -1,17 +1,18 @@
 # 밸브 위치·잡는 방법·AMR 정지점 (map 기준, m). amr_control_node 와 Isaac valve_sim_setup.py 가 같이 읽는다.
 #
-# 지금은 비전(YOLO) 대신 이 값을 "인식 결과"로 쓴다. 값은 창고 씬(isaac_sim/scenes/solvent_warehouse.usda,
-# ASSET/2026-12-12 병합본)의 에셋 치수에서 계산했다 (map = Isaac 월드 좌표라고 가정).
+# 값은 창고 씬(isaac_sim/scenes/solvent_warehouse.usda, IBC 는 2026-12-16 "IBC에셋 패치")의 에셋 치수에서 계산했다
+# (map = Isaac 월드 좌표라고 가정). arm_control_node 는 이 값을 '예상 자리'로만 쓰고, 손목 카메라로 빨간 손잡이를 재서 맞춘다.
+#   kind           operate 의 low(아래) / top(위). tank_xyyaw_deg: 탱크 가운데 x, y (m), 방향 (°)
+#                  아래: 누출이 나면 탱크가 있는 자리에서 잠근다. 위: 주입 작업장 A·B 에서 폐액을 넣을 때 열고 다 넣으면 잠근다
+#                  탱크가 옮겨지면 /facility/tank_state 의 location 을 보고 아래 값들을 그 자리로 옮겨 쓴다 (값은 보관 칸 기준)
 #   pivot_m        회전축 위 한 점
-#   axis           회전축 방향. 오른손 법칙으로 + 회전이 잠그는 쪽
-#   grasp_m        잡는 점 = 손잡이 무게중심
-#   approach       그리퍼가 들어가는 방향 (TCP z), jaw: 손가락이 닫히는 방향 (TCP x)
-#   close_angle_deg 잠글 때 돌리는 각도
-#   stop           AMR 정지점 (x_m, y_m, yaw_deg). 팔이 닿고 몸체·바닥에 부딪히지 않는 자리를 계산으로 골랐다
-#                  (TCP 0.19 m 기준). AMR 정지 위치가 정해지면 이 값만 바꾼다. null = 닿는 자리를 못 찾음
+#   axis           회전축 방향. 오른손 법칙으로 + 회전이 여는 쪽. 에셋 기본 자세(0°)가 잠김이다
+#   close_angle_deg 잠김(0°)과 열림 사이 각도. 이름은 valve_sim_setup.py 가 읽어서 그대로 둔다
+#   stop           AMR 정지점 (x_m, y_m, yaw_deg). 서는 자리가 어긋나도 팔이 닿는 범위의 가운데로 골랐다
+#                  계산으로 본 허용 오차: 아래 밸브 앞뒤 ±6 cm·좌우 ±12 cm, 위 밸브 앞뒤 ±11 cm·좌우 ±19 cm, 방향 ±6°
 #   sim            Isaac 전용: 손잡이를 물리 강체 + 회전 관절로 바꿀 때 쓴다 (원래 에셋 파일은 고치지 않는다)
 #
-# ⚠ 주변 물체(케이지·배관)와 팔의 충돌은 계산하지 않았다. Isaac 에서 처음 돌려 볼 때 확인한다.
+# ⚠ 탱크(철망·통·밸브 몸통) 밖의 물체(배관·옆 탱크)와 팔의 충돌은 계산하지 않았다. Isaac 에서 처음 돌려 볼 때 확인한다.
 
 sim_defaults:
   joint_damping: 0.02        # 회전 관절 감쇠 (N·m·s/deg). 손잡이가 저절로 돌지 않고 약간 뻑뻑하게
@@ -19,228 +20,253 @@ sim_defaults:
   static_friction: 0.9       # 손잡이 표면 마찰 (그리퍼 패드와)
   dynamic_friction: 0.8
 
+# 열기·잠그기 경로에 쓰는 값 (solvent/arm/valve_operate_plan.py). 탱크 기준 m: 원점 = 탱크 가운데 바닥, 앞면 = -y.
+# ibc_pallet_preview.usda 와 ibc_tank.usda 치수. 에셋이 바뀌면 같이 고친다
+operate:
+  stations_xyyaw_deg:          # 주입 작업장에 놓인 탱크 가운데 x, y (m), 방향 (°). facility_slots.yaml 의 A, B 와 같다
+    A: [10.4, 6.0, 0.0]
+    B: [10.4, 1.0, 180.0]
+  station_boxes_m:             # 작업장에만 있는 것: 탱크 위로 내려와 연결된 주입 배관 (swing_fill_station.usda). 접혀 있을 때도 있다고 본다
+    - [[-0.038, -0.015, 1.247], [0.038, 0.015, 1.312]]        # 슬리브 (둥근 것을 상자 3개로)
+    - [[-0.030, -0.027, 1.247], [0.030, 0.027, 1.312]]
+    - [[-0.015, -0.038, 1.247], [0.015, 0.038, 1.312]]
+    - [[-0.023, -0.023, 1.312], [0.023, 0.023, 1.500]]        # 노즐
+    - [[-0.031, -0.031, 1.499], [0.031, 0.831, 1.561]]        # 회전 배관
+  tank_boxes_m:                # [최소 xyz, 최대 xyz] 팔이 닿으면 안 되는 곳
+    - [[-0.600, -0.500, 0.000], [0.600, 0.500, 0.150]]        # 팔레트
+    - [[-0.558, -0.410, 0.150], [0.558, 0.410, 1.060]]        # 통
+    # 2026-12-17 새 IBC (~/Downloads/ibc): 앞 철망 가운데 세로대 3개와 가로대 2개가 빠져 밸브 앞이 크게 열렸다
+    - [[-0.600, -0.498, 0.912], [0.600, -0.460, 1.110]]       # 앞 철망 (가로대 z 0.775 부터 위)
+    - [[-0.600, -0.490, 0.150], [-0.408, -0.460, 0.912]]      # 앞 철망 왼쪽 (세로대 x -0.42 와 짧은 가로대)
+    - [[0.408, -0.490, 0.150], [0.620, -0.460, 0.912]]        # 앞 철망 오른쪽
+    - [[-0.044, -0.505, 0.418], [0.044, -0.400, 0.481]]       # 아래 밸브 몸통 (둥근 위쪽은 좁게). 새 IBC 는 16 cm 위
+    - [[-0.026, -0.505, 0.481], [0.026, -0.400, 0.506]]
+    - [[-0.032, -0.032, 1.060], [0.032, 0.032, 1.267]]        # 위 밸브 몸통
+  low:
+    lever_center_m: [0.034, -0.490, 0.527]        # 새 IBC: 손잡이 (0, -0.4897, 0.510) + 레버 높이 0.017
+    grip_m: [0.072, -0.490, 0.527]                # 레버 끝 쪽. 안쪽을 잡으면 손가락이 밸브 몸통에 가깝다
+    grip_back_off_m: 0.03                         # RG2 는 얇은 것을 물면 손끝이 길어진다 (메시로 잰 값). 그만큼 덜 들어간다
+    lever_size_m: [0.093, 0.018, 0.013]           # 길이, 폭, 회전축 방향 두께
+    hands_deg: [[-40, -50], [-30, -50], [-35, -50], [-30, -60], [-35, -45], [-30, -40]]   # 내려다보는 각, 옆 각 (앞의 것부터 시도)
+    # 옆에서 잠그기 (amr_control.yaml valve_approach: side): 탱크를 정면에서 볼 때 오른쪽, 통로를 따라 탱크 쪽을 본다.
+    # 탱크 기준 x, y (m), 탱크 대비 방향 (°). 앞 누출(중심이 밸브 앞 1.2 m, 앞뒤 1 m · 좌우 0.46 m 이하)과 차체가 5 cm 떨어진다.
+    # 왼쪽은 레버가 오른쪽으로 뻗어 있어 팔이 닿는 자리가 없다 (2026-12-17 계산). 더 멀면(0.95 m) 팔이 안 닿는다
+    side_stop_tank: [0.75, -1.20, 180.0]   # -1.25 는 계산상 오차에 강했지만 Isaac 에서 손잡이를 놓쳤다 (2026-12-17). 정밀 주차로 오차를 줄인다
+    side_hands_deg: [[-40, -50], [-30, -50], [-30, -60], [-20, -60], [-40, -70], [-30, -70], [-20, -50], [-10, -60],
+                     [-40, -40], [-30, -80], [0, -60], [-20, -80]]
+  top:
+    lever_center_m: [0.044, -0.051, 1.224]
+    grip_m: [0.085, -0.051, 1.224]
+    grip_back_off_m: 0.038                        # 더 깊이 물면 손끝이 뒤의 주입 노즐에 닿는다
+    lever_size_m: [0.117, 0.016, 0.022]
+    hands_deg: [[0, 0], [0, -10], [0, 10], [-5, 0], [-5, -10], [-5, 10]]   # 거의 수평. 기울이면 노즐에 가까워진다
+
 valves:
   IBC_North_1_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [3.100, 5.551, 0.364]
+    kind: low
+    tank_xyyaw_deg: [3.1, 6, 0]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [3.100, 5.510, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [3.134, 5.551, 0.364]
-    approach: [0.000, 0.500, -0.866]
-    jaw: [0.000, -0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 3.100, y_m: 4.701, yaw_deg: 90.0}
+    stop: {x_m: 3.230, y_m: 4.570, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_1/ibc_tank/Outlet
+      prim: /World/IBC/Storage/North_1/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_1"
+      body0: "/World/IBC/Storage/North_1/Base"
       handle_mass_kg: 0.25
   IBC_North_2_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [4.800, 5.551, 0.364]
+    kind: low
+    tank_xyyaw_deg: [4.8, 6, 0]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [4.800, 5.510, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [4.834, 5.551, 0.364]
-    approach: [0.000, 0.500, -0.866]
-    jaw: [0.000, -0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 4.800, y_m: 4.701, yaw_deg: 90.0}
+    stop: {x_m: 4.930, y_m: 4.570, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_2/ibc_tank/Outlet
+      prim: /World/IBC/Storage/North_2/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_2"
+      body0: "/World/IBC/Storage/North_2/Base"
       handle_mass_kg: 0.25
   IBC_North_3_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [6.500, 5.551, 0.364]
+    kind: low
+    tank_xyyaw_deg: [6.5, 6, 0]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [6.500, 5.510, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [6.534, 5.551, 0.364]
-    approach: [0.000, 0.500, -0.866]
-    jaw: [0.000, -0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 6.500, y_m: 4.701, yaw_deg: 90.0}
+    stop: {x_m: 6.630, y_m: 4.570, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_3/ibc_tank/Outlet
+      prim: /World/IBC/Storage/North_3/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_3"
+      body0: "/World/IBC/Storage/North_3/Base"
       handle_mass_kg: 0.25
   IBC_North_4_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [8.200, 5.551, 0.364]
+    kind: low
+    tank_xyyaw_deg: [8.2, 6, 0]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [8.200, 5.510, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [8.234, 5.551, 0.364]
-    approach: [0.000, 0.500, -0.866]
-    jaw: [0.000, -0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 8.200, y_m: 4.701, yaw_deg: 90.0}
+    stop: {x_m: 8.330, y_m: 4.570, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_4/ibc_tank/Outlet
+      prim: /World/IBC/Storage/North_4/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_4"
+      body0: "/World/IBC/Storage/North_4/Base"
       handle_mass_kg: 0.25
   IBC_South_1_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [3.100, 1.449, 0.364]
+    kind: low
+    tank_xyyaw_deg: [3.1, 1, 180]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [3.100, 1.490, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [3.066, 1.449, 0.364]
-    approach: [0.000, -0.500, -0.866]
-    jaw: [0.000, 0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 3.100, y_m: 2.299, yaw_deg: -90.0}
+    stop: {x_m: 2.970, y_m: 2.430, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_1/ibc_tank/Outlet
+      prim: /World/IBC/Storage/South_1/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_1"
+      body0: "/World/IBC/Storage/South_1/Base"
       handle_mass_kg: 0.25
   IBC_South_2_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [4.800, 1.449, 0.364]
+    kind: low
+    tank_xyyaw_deg: [4.8, 1, 180]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [4.800, 1.490, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [4.766, 1.449, 0.364]
-    approach: [0.000, -0.500, -0.866]
-    jaw: [0.000, 0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 4.800, y_m: 2.299, yaw_deg: -90.0}
+    stop: {x_m: 4.670, y_m: 2.430, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_2/ibc_tank/Outlet
+      prim: /World/IBC/Storage/South_2/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_2"
+      body0: "/World/IBC/Storage/South_2/Base"
       handle_mass_kg: 0.25
   IBC_South_3_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [6.500, 1.449, 0.364]
+    kind: low
+    tank_xyyaw_deg: [6.5, 1, 180]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [6.500, 1.490, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [6.466, 1.449, 0.364]
-    approach: [0.000, -0.500, -0.866]
-    jaw: [0.000, 0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 6.500, y_m: 2.299, yaw_deg: -90.0}
+    stop: {x_m: 6.370, y_m: 2.430, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_3/ibc_tank/Outlet
+      prim: /World/IBC/Storage/South_3/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_3"
+      body0: "/World/IBC/Storage/South_3/Base"
       handle_mass_kg: 0.25
   IBC_South_4_Outlet:
-    note: IBC 정면 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 90° (위 비스듬히 60° 에서 잡음)
-    pivot_m: [8.200, 1.449, 0.364]
+    kind: low
+    tank_xyyaw_deg: [8.2, 1, 180]
+    note: 아래 배출 밸브. 세로 축, 레버를 로봇 쪽으로 돌리면 열림
+    pivot_m: [8.200, 1.490, 0.527]
     axis: [0.000, 0.000, -1.000]
-    grasp_m: [8.166, 1.449, 0.364]
-    approach: [0.000, -0.500, -0.866]
-    jaw: [0.000, 0.866, -0.500]
     close_angle_deg: 90.0
-    stop: {x_m: 8.200, y_m: 2.299, yaw_deg: -90.0}
+    stop: {x_m: 8.070, y_m: 2.430, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_4/ibc_tank/Outlet
+      prim: /World/IBC/Storage/South_4/BottomHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_4"
+      body0: "/World/IBC/Storage/South_4/Base"
       handle_mass_kg: 0.25
   IBC_North_1_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [3.065, 6.000, 1.224]
-    axis: [-1.000, 0.000, 0.000]
-    grasp_m: [3.049, 5.956, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [-1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [3.1, 6, 0]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [3.100, 5.965, 1.224]
+    axis: [0.000, -1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 3.140, y_m: 4.800, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_1/ibc_tank/TopValve
+      prim: /World/IBC/Storage/North_1/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_1"
+      body0: "/World/IBC/Storage/North_1/Base"
       handle_mass_kg: 0.2
   IBC_North_2_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [4.765, 6.000, 1.224]
-    axis: [-1.000, 0.000, 0.000]
-    grasp_m: [4.749, 5.956, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [-1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [4.8, 6, 0]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [4.800, 5.965, 1.224]
+    axis: [0.000, -1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 4.840, y_m: 4.800, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_2/ibc_tank/TopValve
+      prim: /World/IBC/Storage/North_2/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_2"
+      body0: "/World/IBC/Storage/North_2/Base"
       handle_mass_kg: 0.2
   IBC_North_3_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [6.465, 6.000, 1.224]
-    axis: [-1.000, 0.000, 0.000]
-    grasp_m: [6.449, 5.956, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [-1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [6.5, 6, 0]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [6.500, 5.965, 1.224]
+    axis: [0.000, -1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 6.540, y_m: 4.800, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_3/ibc_tank/TopValve
+      prim: /World/IBC/Storage/North_3/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_3"
+      body0: "/World/IBC/Storage/North_3/Base"
       handle_mass_kg: 0.2
   IBC_North_4_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [8.165, 6.000, 1.224]
-    axis: [-1.000, 0.000, 0.000]
-    grasp_m: [8.149, 5.956, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [-1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [8.2, 6, 0]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [8.200, 5.965, 1.224]
+    axis: [0.000, -1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 8.240, y_m: 4.800, yaw_deg: 90.0}
     sim:
-      prim: /World/IBC/Storage/North_4/ibc_tank/TopValve
+      prim: /World/IBC/Storage/North_4/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/North_4"
+      body0: "/World/IBC/Storage/North_4/Base"
       handle_mass_kg: 0.2
   IBC_South_1_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [3.135, 1.000, 1.224]
-    axis: [1.000, 0.000, 0.000]
-    grasp_m: [3.151, 1.044, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [3.1, 1, 180]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [3.100, 1.035, 1.224]
+    axis: [0.000, 1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 3.060, y_m: 2.200, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_1/ibc_tank/TopValve
+      prim: /World/IBC/Storage/South_1/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_1"
+      body0: "/World/IBC/Storage/South_1/Base"
       handle_mass_kg: 0.2
   IBC_South_2_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [4.835, 1.000, 1.224]
-    axis: [1.000, 0.000, 0.000]
-    grasp_m: [4.851, 1.044, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [4.8, 1, 180]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [4.800, 1.035, 1.224]
+    axis: [0.000, 1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 4.760, y_m: 2.200, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_2/ibc_tank/TopValve
+      prim: /World/IBC/Storage/South_2/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_2"
+      body0: "/World/IBC/Storage/South_2/Base"
       handle_mass_kg: 0.2
   IBC_South_3_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [6.535, 1.000, 1.224]
-    axis: [1.000, 0.000, 0.000]
-    grasp_m: [6.551, 1.044, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [6.5, 1, 180]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [6.500, 1.035, 1.224]
+    axis: [0.000, 1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 6.460, y_m: 2.200, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_3/ibc_tank/TopValve
+      prim: /World/IBC/Storage/South_3/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_3"
+      body0: "/World/IBC/Storage/South_3/Base"
       handle_mass_kg: 0.2
   IBC_South_4_Top:
-    note: IBC 위 밸브. 가로 축, 레버를 위로 90°. ⚠ 높이 1.22 m, 탱크 안쪽 0.5 m 라 닿는 정지점을 못 찾음 (계산, 레버가 통로 쪽인 새 에셋 기준)
-    pivot_m: [8.235, 1.000, 1.224]
-    axis: [1.000, 0.000, 0.000]
-    grasp_m: [8.251, 1.044, 1.224]
-    approach: [0.000, 0.000, -1.000]
-    jaw: [1.000, 0.000, 0.000]
+    kind: top
+    tank_xyyaw_deg: [8.2, 1, 180]
+    note: 위 밸브. 앞뒤 축, 옆으로 누운 레버를 위로 올리면 열림
+    pivot_m: [8.200, 1.035, 1.224]
+    axis: [0.000, 1.000, 0.000]
     close_angle_deg: 90.0
-    stop: null
+    stop: {x_m: 8.160, y_m: 2.200, yaw_deg: -90.0}
     sim:
-      prim: /World/IBC/Storage/South_4/ibc_tank/TopValve
+      prim: /World/IBC/Storage/South_4/TopHandle
       parts: [Lever, Stem]
-      body0: "/World/IBC/Storage/South_4"
+      body0: "/World/IBC/Storage/South_4/Base"
       handle_mass_kg: 0.2

@@ -35,12 +35,14 @@ TASK_EMERGENCY_STOP_SERVICE = '/task_manager/emergency_stop'
 DB_HISTORY_SERVICE = '/db/get_history'
 
 # 팔·밸브 (amr_control_node ↔ Isaac Sim isaac_sim/scripts/valve_sim_setup.py)
+CMD_VEL_TOPIC = '/cmd_vel'                         # geometry_msgs/Twist, 차체 속도 (ridgeback_drive 가 받음, 0.5 s 끊기면 멈춤)
 ARM_JOINT_COMMAND_TOPIC = '/m0609/joint_command'   # sensor_msgs/JointState, 팔·그리퍼 관절 위치 목표 (rad)
 ARM_JOINT_STATES_TOPIC = '/m0609/joint_states'     # sensor_msgs/JointState, 팔·그리퍼 관절 현재값
 # sensor_msgs/JointState, name=밸브 ID, position=돌린 각도 (rad)
 VALVE_STATES_TOPIC = '/valve_states'
 # solvent_interfaces/action/CloseValve (task_manager 가 보냄)
 CLOSE_VALVE_ACTION = '/amr_control/close_valve'
+OPEN_VALVE_ACTION = '/amr_control/open_valve'      # 같은 CloseValve 형식, 여는 동작
 # solvent_interfaces/action/MoveArm (마스터 로봇 arm_control 이 받음): 누출 확인 자세, 접기
 MOVE_ARM_ACTION = '/arm_control/move_arm'
 
@@ -62,6 +64,7 @@ LEAK_SCENARIO_STATE_TOPIC = '/leak_scenario/state'    # std_msgs/String (JSON): 
 # leak_scenario_node ↔ Isaac isaac_sim/scripts/leak_scenario.py (std_msgs/String, JSON).
 # Isaac 의 Python 은 solvent_interfaces 를 못 읽어서 표준 메시지를 쓴다
 SIM_LEAK_COMMAND_TOPIC = '/sim/leak_command'
+LEAK_CLEAN_PASSES_TOPIC = '/leak_response/clean_passes'  # std_msgs/UInt8: 1 = 첫 반만, 2 = 반씩 두 번 (화면)
 SIM_LEAK_STATE_TOPIC = '/sim/leak_state'
 # arm_control_node ↔ Isaac isaac_sim/scripts/leak_clean_bridge.py (같은 이유로 JSON)
 SIM_CLEAN_COMMAND_TOPIC = '/sim/clean_command'

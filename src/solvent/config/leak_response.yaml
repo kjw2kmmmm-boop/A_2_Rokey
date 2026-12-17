@@ -2,11 +2,17 @@
 leak_response:
   ros__parameters:
     # ── 청소 거리 ──
-    clean_distance_m: 0.80          # 청소할 때 로봇 중심(base_link) ↔ 누출 중심
-    distance_tolerance_m: 0.07      # 이 안이면 조정하지 않고 바로 청소 (경로 계산: 0.3 m 누출은 0.70~0.90 m 가능)
-    lateral_tolerance_m: 0.10       # 누출이 로봇 정면에서 옆으로 벗어나도 되는 거리
+    clean_distance_m: 1.10          # 청소할 때 로봇 중심(base_link) ↔ 누출 중심 (두 도구 청소 경로 계산으로 정함)
+    distance_tolerance_m: 0.06      # 이 안이면 조정하지 않고 바로 청소. 주행 허용 오차(spill_approach.yaml 0.05)보다 커야 한다
+    lateral_tolerance_m: 0.06       # 누출이 로봇 정면에서 옆으로 벗어나도 되는 거리
     max_adjustments: 2              # 거리 조정 최대 횟수. 다 쓰면 그 자리에서 청소한다 (충돌은 경로 만들 때 검사)
-    max_clean_diameter_m: 0.40      # 이보다 크면 가장 큰 덩어리의 가운데 이만큼만 닦는다
+    clean_depth_m: 0.50             # 한 번에 닦는 깊이. 누출이 더 크면 로봇 쪽(바깥)부터 나눠 닦는다 (앞뒤 1 m 누출 = 반씩 2번).
+                                    # 0.40 이면 3번이고 마지막 띠가 탱크 쪽이라 팔이 차체 밑까지 내려간다
+    clean_passes: 2                 # 1: 첫 반만 닦고 끝 (시험). 2: 반 닦고 전체 재확인 → 나머지 반. 화면에서 바꿈 (/leak_response/clean_passes)
+    clean_width_m: 0.90             # 한 번에 닦는 폭
+    back_off_m: 0.30                # 누출에 너무 붙어 이동이 거절되면 뒤로 물러나 다시 찍는다
+    max_back_offs: 2                # 물러나는 횟수 제한 (청소 회차마다)
+    nav_action_name: navigate_to_pose   # 물러날 때 쓰는 Nav2 액션
     motion_retries: 1               # 이동·팔 자세가 실패하면 다시 하는 횟수
     # ── 비전 확인 ──
     min_region_m2: 0.006            # 이보다 작은 덩어리(약 8 x 8 cm)는 잡티로 보고 무시
@@ -30,7 +36,7 @@ leak_response:
     valve_timeout_sec: 300.0
     arm_timeout_sec: 120.0
     nav_timeout_sec: 240.0
-    clean_timeout_sec: 400.0
+    clean_timeout_sec: 400.0         # 실제 도구 청소(clean:=physical)는 launch 가 더 긴 값으로 바꾼다
     verify_timeout_sec: 20.0
     report_timeout_sec: 5.0
     tick_sec: 0.1

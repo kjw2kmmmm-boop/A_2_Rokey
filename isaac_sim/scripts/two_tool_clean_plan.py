@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from typing import Optional, Sequence
 
 import numpy as np
@@ -48,6 +49,10 @@ BODY_BOXES = np.array([
     [(0.148, -0.438, 0.522), (0.204, -0.395, 0.578)],    # 오른쪽 옆 돌기
     [(-0.471, -0.395, 0.0), (0.462, 0.395, 0.306)],      # 도구가 놓이는 선반 아래 (마지막: ABOVE_SHELF)
 ])
+# 청소 요청(arm_control_node)이 쓴 헤드 앞뒤·옆 크기와 여유. clean_area.yaml 과 같다 (시험이 확인한다)
+REQUEST_HEAD_M, REQUEST_MARGIN_M = (0.24, 0.07), 0.03
+GRID_CELL_M = 0.02
+KEEP_STEPS = (1.0, 0.85, 0.70)            # 한 자리에서 다 못 닦을 때 줄여 보는 비율
 ABOVE_SHELF = BODY_BOXES[:-1]             # 거치대에서 곧게 드는 동안: 선반에 닿아 있는 것은 정상
 
 
@@ -80,9 +85,10 @@ class CleaningTool:
         return self.ball_height_m + self.grip_from_ball_m[2]
 
 
+# 청소기는 -90° 로만 돌려 쓴다: 호스를 끼울 꼭지(bump_m)가 눕혔을 때 로봇 쪽 아래를 본다 (+90° 면 위를 본다)
 WET_EXTRACTOR = CleaningTool(
     'wet_extractor', '오른쪽 습식 청소기', -1.0, (-0.0850, -0.3322, 0.4520), (0.0, 0.0061, 0.4537), 0.1460,
-    (0.248, 0.074, 0.148), (0.0005, 0.0079), (90.0, -90.0), (0.045, 0.030, 0.035), 0.18,
+    (0.248, 0.074, 0.148), (0.0005, 0.0079), (-90.0,), (0.045, 0.030, 0.035), 0.18,
     bump_m=((0.022, -0.045, 0.053), (-0.022, -0.045, 0.053), (0.022, -0.045, 0.096), (-0.022, -0.045, 0.096)))
 MOP = CleaningTool(
     'mop', '왼쪽 대걸레', 1.0, (-0.0861, 0.3103, 0.3758), (0.0012, 0.0002, 0.5366), 0.0632,
@@ -105,23 +111,23 @@ class TwoToolParams:
     far_x_m: float = 1.54                 # 45° 로 헤드를 밀 수 있는 가장 먼 거리
     press_x_m: float = 0.98               # 세워서 누르는 곳. 세운 자세는 팔이 x 1.0 부근까지만 닿는다
     press_depth_m: float = 0.002          # 바닥보다 이만큼 아래를 목표로 해 누른다
-    press_sec: float = 0.8                # 눌러서 멈추는 시간
+    press_sec: float = 0.4                # 눌러서 멈추는 시간
     passes_per_lane: int = 2              # 한 줄에서 밀고 당기는 횟수 (2 = 한 번 왕복)
     area_margin_m: float = 0.03           # 누출보다 더 닦는 여유
-    stroke_speed_mps: float = 0.20        # 속도·가속도는 모두 최고값
-    carry_speed_mps: float = 0.25
-    max_accel_mps2: float = 0.4
-    tilt_rate_deg_s: float = 35.0
-    joint_speed_rad_s: float = 0.8
-    joint_accel_rad_s2: float = 3.0
+    stroke_speed_mps: float = 0.28        # 속도·가속도는 모두 최고값
+    carry_speed_mps: float = 0.35
+    max_accel_mps2: float = 0.5
+    tilt_rate_deg_s: float = 45.0
+    joint_speed_rad_s: float = 1.1
+    joint_accel_rad_s2: float = 3.5
     blend_sec: float = 0.15               # 가속도가 바뀌는 데 걸리는 시간 (덜컥거림 방지)
     approach_m: float = 0.13              # 잡기 전 손잡이 위 높이
     lift_m: float = 0.04                  # 거치대 턱(2 cm)을 넘는 높이
     side_gap_m: float = 0.03              # 옆으로 뺐을 때 헤드와 몸체 사이
-    dock_speed_mps: float = 0.06          # 거치 홈을 드나드는 속도 (손잡이와 걸이 사이가 좁다)
-    dock_align_sec: float = 1.5           # 홈에 넣기 전 멈춰서 어긋난 만큼 맞추는 시간
+    dock_speed_mps: float = 0.08          # 거치 홈을 드나드는 속도 (손잡이와 걸이 사이가 좁다)
+    dock_align_sec: float = 0.8           # 홈에 넣기 전 멈춰서 어긋난 만큼 맞추는 시간
     hover_m: float = 0.10                 # 들고 돌 때 헤드 밑면 높이 (바닥에서)
-    grip_sec: float = 1.5
+    grip_sec: float = 1.0
     step_m: float = 0.02                  # 경유점 간격
     step_deg: float = 3.0
     min_clearance_m: float = 0.005        # 팔·도구와 몸체·바닥·다른 도구 사이 최소 틈
@@ -149,6 +155,63 @@ def up_down_lanes(grid, boxes, base_in_map: np.ndarray, tool: CleaningTool, marg
     xy = (np.column_stack([points, np.zeros(len(points)), np.ones(len(points))]) @ turned.T)[:, :2]
     lanes = [(float(a[1]), float(min(a[0], b[0])), float(max(a[0], b[0]))) for a, b in zip(xy[::2], xy[1::2])]
     return sorted(lanes)
+
+
+def wet_grid(area: Sequence[float], waypoints: Optional[Sequence[tuple]] = None) -> SimpleNamespace:
+    """
+    arm_control_node 의 청소 요청에서 닦을 격자(base_link)를 되살린다.
+
+    waypoints: grid_path 결과. 옆으로 훑는 줄마다 (x, y) 두 점이고, 줄은 앞뒤로 나란하다. 없으면 area 사각형.
+    area: 같은 헤드의 가운데가 지나갈 범위 [x_min, y_min, x_max, y_max]. 둘 다 헤드 크기와 여유를 되돌려 젖은 범위로 만든다.
+    """
+    grow_x = REQUEST_HEAD_M[0] / 2 - REQUEST_MARGIN_M
+    grow_y = REQUEST_HEAD_M[1] / 2 - REQUEST_MARGIN_M
+    if waypoints:
+        if len(waypoints) % 2:
+            raise ValueError('줄마다 두 점이 필요합니다')
+        rows = sorted((a[0], min(a[1], b[1]), max(a[1], b[1])) for a, b in zip(waypoints[::2], waypoints[1::2]))
+        cuts = [(a[0] + b[0]) / 2 for a, b in zip(rows[:-1], rows[1:])]
+        edges = [rows[0][0] - grow_x, *cuts, rows[-1][0] + grow_x]
+        boxes = [(x0, low - grow_y, x1, high + grow_y) for x0, x1, (_, low, high) in zip(edges, edges[1:], rows)]
+    else:
+        boxes = [(area[0] - grow_x, area[1] - grow_y, area[2] + grow_x, area[3] + grow_y)]
+    boxes = np.array(boxes, float)
+    low, high = boxes[:, :2].min(axis=0), boxes[:, 2:].max(axis=0)
+    xs, ys = (np.linspace(a, b, max(math.ceil((b - a) / GRID_CELL_M), 1) + 1) for a, b in zip(low, high))
+    x, y = np.meshgrid((xs[:-1] + xs[1:]) / 2, (ys[:-1] + ys[1:]) / 2)
+    wet = np.zeros(x.shape, bool)
+    for x0, y0, x1, y1 in boxes:
+        wet |= (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+    return SimpleNamespace(x_edges_m=xs, y_edges_m=ys, width=len(xs) - 1, height=len(ys) - 1,
+                           data=wet.astype(int).ravel(), header=SimpleNamespace(frame_id='map'))
+
+
+def grid_lanes(grid, tool: CleaningTool, p: 'TwoToolParams', keep: float = 1.0) -> list:
+    """격자의 가운데 keep 비율(가로·세로)을 닦는 줄. grid 는 base_link 기준."""
+    box = []
+    for edges in (grid.x_edges_m, grid.y_edges_m):
+        middle, half = (edges[0] + edges[-1]) / 2, (edges[-1] - edges[0]) / 2 * keep
+        box.append((middle - half, middle + half))
+    (x0, x1), (y0, y1) = box
+    return up_down_lanes(grid, [(x0, y0, x1, y1)], np.eye(4), tool, p.area_margin_m)
+
+
+def plan_reachable(model: ArmModel, p: 'TwoToolParams', grid, start_q) -> tuple:
+    """
+    닦을 수 있는 만큼의 경로 (Plan, 검사 결과들, 닦는 비율).
+
+    전체가 안 되면 KEEP_STEPS 만큼 가운데만 남겨 다시 계산한다. 남은 자리는 카메라 재확인 뒤 다음 회차가 닦는다.
+    """
+    reason = None
+    for keep in KEEP_STEPS:
+        lanes = {tool.name: grid_lanes(grid, tool, p, keep) for tool in TOOL_ORDER}
+        try:
+            plan, reports = plan_two_tool_cleaning(model, p, lanes, start_q)
+            return plan, reports, keep
+        except RuntimeError as error:
+            reason = reason or error
+            print(f'[두 도구] 범위 {keep * 100:.0f}% 로는 경로가 없음: {error}')
+    raise RuntimeError(f'이 자리에서는 닦을 수 없습니다: {reason}')
 
 
 def lane_points(lanes: Sequence[tuple], passes: int) -> list:
@@ -212,9 +275,20 @@ def handle_rotation(yaw_rad: float, tilt_rad: float, azimuth_rad: float) -> np.n
     return (z_rotation(azimuth_rad)[:3, :3] @ lean @ z_rotation(yaw_rad - azimuth_rad)[:3, :3])
 
 
-def tcp_in_handle(tool: CleaningTool, flip: float) -> np.ndarray:
-    """손잡이 프레임에서 TCP: z 는 손잡이를 따라 아래, x(조 방향)는 블록의 30 mm 쪽. flip=±1 은 손을 180° 돌린 것."""
-    z, x = np.array([0.0, 0.0, -1.0]), np.array([0.0, float(flip), 0.0])
+def camera_out_deg(yaw_deg: float) -> float:
+    """헤드를 yaw_deg 돌려 청소할 때 손목 카메라가 손의 바깥쪽(누출 쪽)에 오는 손 방향. 청소 전 확인 자세와 같다."""
+    return (90.0 - yaw_deg + 180.0) % 360.0 - 180.0
+
+
+def jaw_width_m(tool: CleaningTool, hand_deg: float) -> float:
+    """손을 hand_deg 로 돌려 잡을 때 두 손가락 사이에 들어오는 블록 폭."""
+    return tool.grip_block_m[1] if abs(math.sin(math.radians(hand_deg))) > 0.5 else tool.grip_block_m[0]
+
+
+def tcp_in_handle(tool: CleaningTool, hand_deg: float) -> np.ndarray:
+    """손잡이 프레임에서 TCP: z 는 손잡이를 따라 아래, x(조 방향)는 손잡이 x 축에서 hand_deg 돌아간 쪽 (90° 단위)."""
+    angle = math.radians(hand_deg)
+    z, x = np.array([0.0, 0.0, -1.0]), np.array([math.cos(angle), math.sin(angle), 0.0])
     pose = np.eye(4)
     pose[:3, :3] = np.column_stack([x, np.cross(z, x), z])
     pose[:3, 3] = tool.grip_from_ball_m
@@ -324,7 +398,7 @@ class ToolPlanner:
         """other: 거치대에 서 있는 다른 도구 (부딪히지 않게 본다)."""
         self.model, self.p, self.tool, self.other = model, params, tool, other
 
-    def route(self, lanes: Sequence[tuple], yaw: float) -> list:
+    def route(self, lanes: Sequence[tuple], yaw: float, press_near: bool = False) -> list:
         """구간별 [(이름, 경유 자세들, 닦는 중, 속도 m/s)]. 앞 구간 끝 = 다음 구간 처음."""
         p, tool = self.p, self.tool
         offset = (z_rotation(yaw)[:3, :3] @ np.array([*tool.head_from_ball_xy_m, 0.0]))[:2]
@@ -336,7 +410,8 @@ class ToolPlanner:
         out_y = tool.side * (body_edge + p.side_gap_m + tool.head_size_m[1] / 2 + abs(tool.head_from_ball_xy_m[1]))
         pulled = np.array([rest[0], out_y, lifted[2]])
         low = np.array([rest[0], out_y, floor_ball + p.hover_m])
-        press_x, press_y = min(p.press_x_m, strokes[0][0]), strokes[0][1]
+        # 가까운 끝에서 누르면 들고 도는 도구가 몸체에 닿기 쉽다. 첫 줄 안에서 먼 곳을 누르고 가까운 끝으로 당긴다
+        press_x, press_y = min(p.press_x_m, strokes[0 if press_near else 1][0]), strokes[0][1]
         arc = _arc_points(self.model.mount[:2, 3], low[:2], (press_x, press_y), low[2])
         turn = np.linspace(0.0, yaw, len(arc) + 1)[1:]
         down = (press_x, press_y, floor_ball)
@@ -356,9 +431,9 @@ class ToolPlanner:
             ('첫 줄로 돌아가기', back, False, p.stroke_speed_mps),
         ]
 
-    def follow(self, tips: np.ndarray, q: np.ndarray, flip: float) -> Optional[np.ndarray]:
+    def follow(self, tips: np.ndarray, q: np.ndarray, hand_deg: float) -> Optional[np.ndarray]:
         """경유 자세를 q 에서 이어서 푼다. 못 풀거나 관절이 튀면 None."""
-        hand = tcp_in_handle(self.tool, flip)
+        hand = tcp_in_handle(self.tool, hand_deg)
         qs = []
         for tip in tips:
             target = handle_pose(self.tool, tip) @ hand
@@ -382,9 +457,9 @@ class ToolPlanner:
                         tool_clearance(self.model, q, self.tool, tip, self.other, boxes)) for q, tip in zip(qs, tips))
         return worst, name
 
-    def start_poses(self, tip, flip: float, count: int = 40) -> list:
+    def start_poses(self, tip, hand_deg: float, count: int = 40) -> list:
         """한 자세의 서로 다른 팔 자세(어깨·팔꿈치·손목)들."""
-        target = handle_pose(self.tool, tip) @ tcp_in_handle(self.tool, flip)
+        target = handle_pose(self.tool, tip) @ tcp_in_handle(self.tool, hand_deg)
         base = np.array([math.atan2(target[1, 3], target[0, 3] - self.model.mount[0, 3]), -0.3, 1.8, 0.0, 1.2, 0.0])
         rng, found = np.random.default_rng(0), []
         for _ in range(count):
@@ -400,21 +475,35 @@ class ToolPlanner:
         return found
 
     def solve(self, lanes: Sequence[tuple]) -> tuple:
+        """
+        줄 순서와 누르는 곳을 바꿔 가며 처음 풀리는 경로를 돌려준다 (solve_order 의 반환값).
+
+        누출이 크면 첫 줄이 어느 쪽이냐에 따라 팔이 닿기도 하고 안 닿기도 한다.
+        """
+        reason = None
+        for order, press_near in ((lanes, False), (lanes[::-1], False), (lanes, True)):
+            try:
+                return self.solve_order(order, press_near)
+            except RuntimeError as error:
+                reason = reason or error
+        raise reason
+
+    def solve_order(self, lanes: Sequence[tuple], press_near: bool) -> tuple:
         """가장 좋은 자세로 푼 [(구간, 경유 자세, 경유점 번호, 관절값)] 과 (최소 틈, 어디)."""
         p = self.p
         best, reason = None, '눕힌 자세를 푸는 팔 자세가 없습니다'
         for yaw_deg in self.tool.stroke_yaws_deg:
-            route = self.route(lanes, math.radians(yaw_deg))
+            route = self.route(lanes, math.radians(yaw_deg), press_near)
             dense = [interpolate_tips(leg[1], p.step_m, math.radians(p.step_deg)) for leg in route]
             lean = [leg[0] for leg in route].index('누른 채 눕히기')
-            for flip in (1.0, -1.0):
+            for hand_deg in (camera_out_deg(yaw_deg),):
                 # 가장 어려운 자세(눕힌 첫 점)에서 시작해 앞뒤로 이어 푼다
-                for seed in self.start_poses(dense[lean][0][-1], flip):
-                    solved = self._solve_from(dense, lean, seed, flip)
+                for seed in self.start_poses(dense[lean][0][-1], hand_deg):
+                    solved = self._solve_from(dense, lean, seed, hand_deg)
                     if solved is None:
                         reason = reason if best else '이어서 풀리지 않는 구간이 있습니다'
                         continue
-                    closed = self._close_loop(dense[-1], solved[-1], solved[lean][-1], flip)
+                    closed = self._close_loop(dense[-1], solved[-1], solved[lean][-1], hand_deg)
                     if closed is None:
                         reason = '왕복을 마치고 돌아온 팔 자세가 시작할 때와 다릅니다'
                         continue
@@ -427,13 +516,13 @@ class ToolPlanner:
                     travel = sum(float(np.abs(np.diff(qs, axis=0)).sum()) for qs in solved)
                     travel += float(np.abs(solved[0][0] - np.array(HOME_Q)).sum())
                     if best is None or travel < best[0]:
-                        best = (travel, flip, list(zip(route, dense_closed, solved)), worst)
+                        best = (travel, hand_deg, list(zip(route, dense_closed, solved)), worst)
         if best is None:
             raise RuntimeError(f'[{self.tool.name}] 청소 경로를 만들지 못했습니다: {reason}. '
                                '누출 중심이 stand_distance_m 거리에 오도록 로봇을 세우세요')
         return best[1:]
 
-    def _close_loop(self, leg: tuple, qs: np.ndarray, q_first: np.ndarray, flip: float) -> Optional[tuple]:
+    def _close_loop(self, leg: tuple, qs: np.ndarray, q_first: np.ndarray, hand_deg: float) -> Optional[tuple]:
         """
         왕복 뒤 첫 점으로 돌아온 관절값을 처음 값에 맞춘다 (반납은 갈 때 관절값을 거꾸로 밟으므로 이어져야 한다).
 
@@ -443,21 +532,21 @@ class ToolPlanner:
         if np.abs(q_first - qs[-1]).max() > MAX_CLOSE_RAD:
             return None
         turn = _line(qs[-1], q_first, 0.02)[1:]
-        target = handle_pose(self.tool, tips[-1]) @ tcp_in_handle(self.tool, flip)
+        target = handle_pose(self.tool, tips[-1]) @ tcp_in_handle(self.tool, hand_deg)
         if max(np.linalg.norm(self.model._error(target, q)[:3]) for q in turn) > CLOSE_POS_TOL_M:
             return None
         return (np.vstack([tips, np.tile(tips[-1], (len(turn), 1))]), marks), np.vstack([qs, turn])
 
-    def _solve_from(self, dense, lean: int, seed, flip: float) -> Optional[list]:
+    def _solve_from(self, dense, lean: int, seed, hand_deg: float) -> Optional[list]:
         solved, q = [None] * len(dense), seed
         for i in range(lean, -1, -1):
-            back = self.follow(dense[i][0][::-1], q, flip)
+            back = self.follow(dense[i][0][::-1], q, hand_deg)
             if back is None:
                 return None
             solved[i], q = back[::-1], back[-1]
         q = solved[lean][-1]
         for i in range(lean + 1, len(dense)):
-            solved[i] = self.follow(dense[i][0], q, flip)
+            solved[i] = self.follow(dense[i][0], q, hand_deg)
             if solved[i] is None:
                 return None
             q = solved[i][-1]
@@ -607,11 +696,11 @@ def free_path(model: ArmModel, q0, q1, p: TwoToolParams, standing: Sequence[Clea
     worst = gap(direct)
     if worst >= p.min_clearance_m:
         return direct, (), worst
+    fixed_vias = [np.r_[q1[0], q0[1:]], np.r_[q0[0], q1[1:]], np.asarray(HOME_Q, float)]
     rng = np.random.default_rng(0)
-    vias = [np.r_[q1[0], q0[1:]], np.r_[q0[0], q1[1:]]]
-    vias += [q0 + (q1 - q0) * rng.uniform(0, 1, 6) + rng.normal(0, 0.4, 6) for _ in range(300)]
-    vias.sort(key=lambda via: np.abs(via - q0).max() + np.abs(q1 - via).max())
-    for via in vias:
+    random_vias = [q0 + (q1 - q0) * rng.uniform(0, 1, 6) + rng.normal(0, 0.4, 6) for _ in range(300)]
+    random_vias.sort(key=lambda via: np.abs(via - q0).max() + np.abs(q1 - via).max())
+    for via in fixed_vias + random_vias:
         if np.any(via < model.lower) or np.any(via > model.upper):
             continue
         a, b = _line(q0, via), _line(via, q1)
@@ -643,14 +732,16 @@ def _hold(name, tool, q, seconds: float, closed: bool, attached: bool, tip) -> T
 
 
 def plan_tool(model: ArmModel, p: TwoToolParams, tool: CleaningTool, other: CleaningTool,
-              lanes: Sequence[tuple], start_q) -> tuple:
-    """도구 하나: 집기 → 누르기 → 눕히기 → 왕복 → 반납 → 처음 자세. 반환: (구간들, 검사 결과)."""
+              lanes: Sequence[tuple], start_q, return_home: bool = True,
+              end_q=None) -> tuple:
+    """도구 하나: 집기 → 누르기 → 눕히기 → 왕복 → 반납 (return_home=True 면 end_q/start_q 복귀). 반환: (구간들, 검사 결과)."""
     planner = ToolPlanner(model, p, tool, other)
-    flip, solved, worst = planner.solve(lanes)
+    hand_deg, solved, worst = planner.solve(lanes)
     home = np.asarray(start_q, float)
+    final_q = np.asarray(end_q if end_q is not None else start_q, float)
     rest = np.array([*tool.ball_rest_m, 0.0, 0.0])
     above_tips, marks = interpolate_tips([rest, rest + [0, 0, p.approach_m, 0, 0]], p.step_m, 1.0)
-    above_q = planner.follow(above_tips, solved[0][2][0], flip)
+    above_q = planner.follow(above_tips, solved[0][2][0], hand_deg)
     if above_q is None:
         raise RuntimeError(f'[{tool.name}] 손잡이 위에서 내려오는 자세를 풀지 못했습니다')
     raise_hand = _timed('손 빼기', tool, above_tips, marks, above_q, p.carry_speed_mps / 2, p, closed=False)
@@ -669,26 +760,36 @@ def plan_tool(model: ArmModel, p: TwoToolParams, tool: CleaningTool, other: Clea
         _hold(ALIGN_STEP, tool, take[1].q[-1], p.dock_align_sec, True, True, take[1].tips[-1]),
         _reversed(take[1], '거치 홈에 넣기'), _reversed(take[0], '거치대에 내려놓기'),
         _hold('놓기', tool, above_q[0], p.grip_sec, False, False, rest), raise_hand,
-        _joint_move('처음 자세로', tool, free_q[::-1], tuple(len(free_q) - 1 - i for i in stops), p),
     ]
+    if return_home:
+        if arm_clearance(model, final_q, p.floor_z_m, (tool, other)) < p.min_clearance_m:
+            # HOME_Q 는 밀대 거치대와 -3.6 mm 로 가까워(min_clearance_m 미만) j1 을 세운 안전 접힘 자세로 복귀한다
+            final_q = np.array([0.0, -1.0, 2.007, 0.0, 1.309, 0.0], float)
+        ret_q, ret_stops, ret_free = free_path(model, above_q[-1], final_q, p, (tool, other))
+        free = min(free, ret_free)
+        segs.append(_joint_move('처음 자세로', tool, ret_q, ret_stops, p))
     # 손잡이 바로 위아래는 잡으러 가는 곳이라 그 도구는 뺀다
     grab = min(arm_clearance(model, q, p.floor_z_m, (other,)) for q in above_q)
     if grab < p.min_clearance_m:
         raise RuntimeError(f'[{tool.name}] 손잡이 위아래의 틈이 부족합니다 ({grab * 1000:.0f} mm)')
     return segs, {'tool': tool.name, 'min_clearance_m': min(worst[0], free, grab), 'where': worst[1],
-                  'flip': flip, 'lanes': list(lanes)}
+                  'hand_deg': hand_deg, 'lanes': list(lanes), 'end_q': above_q[-1]}
 
 
 def plan_two_tool_cleaning(model: ArmModel, p: TwoToolParams, lanes_by_tool: dict,
                            start_q=HOME_Q, tools: Sequence[CleaningTool] = TOOL_ORDER) -> tuple:
-    """오른쪽 도구 → 왼쪽 도구 전체 경로. lanes_by_tool: {도구 이름: up_down_lanes 결과}. 반환: (Plan, 검사 결과들)."""
+    """오른쪽 도구 → 왼쪽 도구 전체 경로 (중간에 홈 자세를 거치지 않고 바로 다음 도구로 이동). 반환: (Plan, 검사 결과들)."""
     if len(tools) != 2 or any(not lanes_by_tool.get(t.name) for t in tools):
         raise ValueError('도구 두 개와 각 도구의 줄이 필요합니다')
     segs, reports = [], []
-    for tool, other in (tuple(tools), tuple(tools)[::-1]):
-        part, report = plan_tool(model, p, tool, other, lanes_by_tool[tool.name], start_q)
+    cur_q = np.asarray(start_q, float)
+    for idx, (tool, other) in enumerate((tuple(tools), tuple(tools)[::-1])):
+        is_last = idx == 1
+        part, report = plan_tool(model, p, tool, other, lanes_by_tool[tool.name], cur_q,
+                                 return_home=is_last, end_q=start_q)
         segs += part
         reports.append(report)
+        cur_q = report['end_q']
     return TwoToolPlan(segs, np.eye(4), np.eye(4)), reports
 
 

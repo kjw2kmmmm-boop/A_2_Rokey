@@ -34,18 +34,52 @@ amr_control_node:
     joint_tolerance_rad: 0.03            # 단계 끝에서 실제 자세가 목표와 이만큼 안이면 도착
     settle_timeout_sec: 3.0              # 단계 끝에서 도착을 기다리는 최대 시간
     motion_timeout_factor: 3.0           # 시뮬레이션 시계가 멈췄을 때: 예상 시간 × 이 값 지나면 실패
-    joint_states_timeout_sec: 0.5        # 관절 상태가 이보다 오래 안 오면 멈추고 실패
+    joint_states_timeout_sec: 1.0        # 움직이는 중 관절 상태가 이보다 오래 안 오면 멈추고 실패 (실제 시간. 0.5 는 24% 속도에서 끊김으로 오판)
+    joint_states_wait_sec: 10.0          # 관절 상태가 끊기면 팔을 그 자리에 세우고 이만큼(실제 s) 기다렸다가 다시 오면 이어 간다. 넘으면 실패
 
     # 이동 (Nav2)
     nav_action_name: navigate_to_pose
     nav_server_timeout_sec: 5.0
     nav_timeout_sec: 120.0
+    fine_park_enabled: true              # Nav2 가 세운 뒤 정지점에 맞춘다 (Nav2 는 25 cm·14° 안이면 도착으로 봄)
+    fine_park_tolerance_m: 0.02
+    fine_park_yaw_tolerance_deg: 2.0
+    fine_park_speed_mps: 0.10
+    fine_park_max_error_m: 0.70          # 이보다 멀면 맞추지 않는다 (Nav2 는 미리 선 자리에서 25 cm 안)
+    valve_prestop_aisle_m: 0.30          # 옆에서 잠글 때 Nav2 는 정지점보다 통로 쪽으로 이만큼,
+    valve_prestop_back_m: 0.30           # 누출 반대쪽으로 이만큼 비킨 자리까지만 간다 (Nav2 오차 25 cm 에도 누출과 10 cm). 나머지는 정밀 주차
+    fine_park_timeout_sec: 40.0          # 시뮬레이션 시간
+    valve_approach: side                 # 아래 밸브를 잠그는 자리. side: 오른쪽 옆 (앞 누출을 밟지 않음), front: 정면 (예전 방식)
+    valve_retreat_m: 1.05                # 잠근 뒤 이만큼 물러난다 (통로 가운데. 로봇이 누출을 가리지 않게). 0 이면 안 물러남
+    valve_fold_shift_m: 0.20             # 손잡이를 놓은 뒤 팔을 편 채 차체를 탱크에서 이만큼 먼저 뺀 다음 접는다 (바로 접으면 철창에 걸림). 0 이면 끔
+    valve_fold_retries: 2                # 접다가 팔이 걸리면(목표 자세에 못 옴) 차체를 더 빼고 다시 접는 횟수. 0 이면 바로 실패
+    valve_fold_retry_shift_m: 0.20       # 다시 접을 때마다 차체를 탱크에서 더 빼는 거리 (빼면 부딪히면 제자리에서 다시 접음)
     tf_timeout_sec: 3.0
 
     # 밸브 확인
     valve_feedback_timeout_sec: 1.0      # /valve_states 가 이보다 오래됐으면 못 읽은 것
     require_valve_feedback: true         # 각도를 못 읽으면 성공으로 보고하지 않는다
-    valve_closed_tolerance_deg: 10.0     # 목표보다 이만큼 덜 돌아도 잠김으로 본다
+    valve_closed_tolerance_deg: 10.0     # 잠김(0°)·열림(90°)에서 이만큼 차이 나도 된 것으로 본다
+
+    tank_location_timeout_sec: 3.0       # 탱크 자리(/facility/tank_state)가 이보다 오래됐으면 모르는 것으로 본다
+
+    # 손잡이 찾기 (손목 카메라, arm_control 만). 정지 오차만큼 어긋난 손잡이를 빨간색으로 찾아 맞춘다
+    wrist_color_topic: /rgb
+    wrist_depth_topic: /depth
+    wrist_info_topic: /camera_info
+    valve_image_timeout_sec: 5.0         # 새 영상을 기다리는 시간
+    valve_sync_tolerance_sec: 0.05       # RGB 와 깊이의 찍힌 시각 차이 한계
+    valve_view_tries: 3                  # 안 보이면 보는 자리를 바꿔 가며 이만큼 시도
+    valve_plan_timeout_sec: 60.0         # 경로 계산 제한 시간
+    valve_min_gap_m: 0.005               # 팔·그리퍼와 탱크 사이 최소 틈
+    valve_view_gap_m: 0.05               # 손잡이를 재기 전 최소 틈
+    valve_max_shift_m: 0.20              # 잰 자리가 예상과 이보다 다르면 실패로 끝낸다
+    handle_red_hue_margin: 10            # 빨강: OpenCV hue(0~180) 가 0 이나 180 에서 이 안쪽
+    handle_min_saturation: 120
+    handle_min_value: 40
+    handle_min_pixels: 40
+    handle_search_radius_m: 0.25         # 예상 자리에서 이 안의 빨간 것만 본다
+    handle_length_tolerance: 0.35        # 손잡이 길이와 이 비율까지 달라도 손잡이로 본다
 
     # 경로 계산
     pre_grasp_m: 0.10                    # 잡기 전·놓은 뒤 손잡이에서 떨어지는 거리

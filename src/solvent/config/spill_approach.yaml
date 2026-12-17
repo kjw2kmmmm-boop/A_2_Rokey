@@ -3,8 +3,8 @@
   ros__parameters:
     execute: true                  # 매니저가 부를 때 실제로 움직인다 (원본 기본값은 false = 미리보기)
     body_half_m: [0.466, 0.395]    # 차체 반 길이, 반 폭. amr_control.yaml 의 body_half_m 과 같다
-    work_distance_m: 0.80          # 나중에 다가갈 청소 거리. leak_response.yaml 의 청소 거리와 같다
-    adjust_gap_m: 0.05             # 청소 거리로 다가갈 때 차체와 누출 사이 최소 간격
+    work_distance_m: 1.10          # 나중에 다가갈 청소 거리. leak_response.yaml 의 청소 거리와 같다
+    adjust_gap_m: 0.02             # 청소 거리로 다가갈 때 차체와 누출 사이 최소 간격
     adjust_max_distance_m: 0.50    # 한 번에 앞뒤로 움직여 맞추는 최대 거리
     # 멈출 때 늘 목표보다 1~2.4 cm 더 간다 (Isaac 6회). 원본 0.02 는 4 mm 넘었다고 실패로 끝냈다.
     # 최종 거리는 멈춘 뒤 손목 카메라로 다시 재고 leak_response.yaml distance_tolerance_m(0.07) 로 판단한다

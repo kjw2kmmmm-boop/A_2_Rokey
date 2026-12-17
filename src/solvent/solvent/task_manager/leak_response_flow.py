@@ -33,6 +33,7 @@ PHASE_TOOL = 'AWAIT_TOOL'
 PHASE_CLEANING = 'CLEANING'
 
 BoxTuple = tuple[Box, ...]
+STRIP_SLACK = 0.25          # 청소 띠를 나눌 때 봐주는 비율
 
 
 class State(Enum):
@@ -52,6 +53,7 @@ class State(Enum):
     WAIT_TOOL = auto()
     FOLD_ADJUST = auto()
     ADJUST = auto()
+    BACK_OFF = auto()            # 누출에 너무 붙어 있어 뒤로 물러남
     LOOK_AGAIN = auto()
     CHECK_DISTANCE = auto()
     REPORT_TOOL = auto()
@@ -70,7 +72,7 @@ _STEPS = {
     State.WAIT_VALVE_ORDER: {State.CLOSE_VALVE, State.FOLD_APPROACH},
     State.CLOSE_VALVE: {State.FOLD_APPROACH},
     State.FOLD_APPROACH: {State.APPROACH},
-    State.APPROACH: {State.LOOK},
+    State.APPROACH: {State.LOOK, State.BACK_OFF},
     State.LOOK: {State.CHECK},
     State.CHECK: {State.WATCH},
     State.WATCH: {State.CHECK_GROWTH},
@@ -78,7 +80,8 @@ _STEPS = {
     State.REPORT_SOURCE: {State.WAIT_TOOL},
     State.WAIT_TOOL: {State.FOLD_ADJUST, State.REPORT_TOOL, State.LOOK_AGAIN},
     State.FOLD_ADJUST: {State.ADJUST},
-    State.ADJUST: {State.LOOK_AGAIN},
+    State.ADJUST: {State.LOOK_AGAIN, State.BACK_OFF},
+    State.BACK_OFF: {State.APPROACH, State.LOOK_AGAIN},
     State.LOOK_AGAIN: {State.CHECK_DISTANCE},
     State.CHECK_DISTANCE: {State.FOLD_ADJUST, State.REPORT_TOOL, State.CLEAN, State.REPORT_CLEAN},
     State.REPORT_TOOL: {State.WAIT_CLEANING},
@@ -104,6 +107,7 @@ class Op(Enum):
     FOLD = auto()
     APPROACH = auto()        # regions
     ADJUST = auto()          # regions, distance_m
+    BACK_OFF = auto()        # distance_m (지금 자리에서 뒤로)
     LOOK = auto()            # regions
     VERIFY = auto()          # regions, attempt
     CLEAN = auto()           # regions, attempt
@@ -130,6 +134,8 @@ class Verdict(Enum):
 
 # 실패해도 로봇이 멈춘 채 끝나서 그대로 다시 해도 되는 동작 (밸브·청소는 중간 상태를 몰라 제외)
 _RETRYABLE = (Op.FOLD, Op.APPROACH, Op.ADJUST, Op.LOOK)
+# 이동 노드(spill_approach)가 누출에 너무 붙어 출발을 거절할 때 쓰는 말. 같은 자리에서 다시 해도 또 거절된다
+_TOO_CLOSE = '차체와 누출 간격'
 
 
 @dataclass(frozen=True)
@@ -175,7 +181,10 @@ class FlowConfig:
     distance_tolerance_m: float = 0.07
     lateral_tolerance_m: float = 0.10       # 누출이 로봇 정면에서 옆으로 벗어난 거리
     max_adjustments: int = 2
-    max_clean_diameter_m: float = 0.40      # 이보다 크면 가장 큰 덩어리의 가운데 이만큼만 닦는다
+    back_off_m: float = 0.30                # 누출에 너무 붙어 이동이 거절되면 뒤로 물러나는 거리
+    max_back_offs: int = 2                  # 물러나는 횟수 제한 (청소 회차마다 새로 센다)
+    clean_depth_m: float = 0.40             # 한 번에 닦는 깊이 (로봇 앞뒤). 크면 로봇 쪽부터 나눠 닦는다
+    clean_width_m: float = 0.90             # 한 번에 닦는 폭 (로봇 좌우)
     min_region_m2: float = 0.006            # 이보다 작은 덩어리는 잡티 (바닥선·그림자에서 2~8 cm 로 나온다)
     min_clean_coverage: float = 0.90        # 잡티만 남았을 때 이 비율 이상 봤으면 깨끗한 것으로 본다
     motion_retries: int = 1                 # 이동·팔 자세가 실패하면 같은 동작을 다시 하는 횟수
@@ -189,12 +198,14 @@ class FlowConfig:
     growth_area_m2: float = 0.01
     valve_order_wait_sec: float = 1.0
     max_reports: int = 10
+    # 1: 첫 띠(로봇 쪽 반)만 닦고 그 띠만 재확인해 끝낸다 (시험용). 2: 재확인 때 누출 전체를 봐서 남은 반을 또 닦는다
+    clean_passes: int = 2
 
     def __post_init__(self) -> None:
         """잘못된 값이면 ValueError (노드를 시작하지 않는다)."""
         for name in ('clean_distance_m', 'distance_tolerance_m', 'lateral_tolerance_m',
                      'source_watch_sec', 'valve_order_wait_sec', 'recheck_wait_sec',
-                     'max_clean_diameter_m'):
+                     'clean_depth_m', 'clean_width_m', 'back_off_m'):
             value = getattr(self, name)
             if not (math.isfinite(value) and value > 0.0):
                 raise ValueError(f'{name} 는 0 보다 커야 합니다: {value}')
@@ -204,6 +215,10 @@ class FlowConfig:
             raise ValueError('min_region_m2 는 0 이상이어야 합니다')
         if not 0.0 < self.min_clean_coverage <= 1.0 or self.motion_retries < 0:
             raise ValueError('min_clean_coverage 는 0 초과 1 이하, motion_retries 는 0 이상이어야 합니다')
+        if self.max_back_offs < 0:
+            raise ValueError('max_back_offs 는 0 이상이어야 합니다')
+        if self.clean_passes not in (1, 2):
+            raise ValueError(f'clean_passes 는 1 또는 2 여야 합니다: {self.clean_passes}')
         if min(self.max_adjustments, self.max_checks, self.max_reports) < 1:
             raise ValueError('max_adjustments, max_checks, max_reports 는 1 이상이어야 합니다')
 
@@ -249,14 +264,35 @@ def drop_under_body(seen: Observation, front_m: float, side_m: float,
     return replace(seen, verdict=verdict, regions=())
 
 
-def cleanable(regions: BoxTuple, max_size_m: float) -> BoxTuple:
-    """한 자리에서 닦을 수 있는 범위. 전체가 크면 가장 큰 덩어리의 가운데만 남긴다."""
-    if max(_size(bounding_box(regions))) <= max_size_m:
+def cleanable(regions: BoxTuple, depth_m: float, width_m: float, robot_pose: tuple) -> BoxTuple:
+    """
+    한 번에 닦을 범위. 크면 로봇에 가까운 바깥쪽부터 깊이 depth_m 씩 나눈 띠 하나만 남긴다.
+
+    지름 0.8 m 를 depth_m 0.4 로 나누면 두 번이다. 잰 크기가 조금 커도 횟수가 늘지 않게 띠 깊이의 1/4 까지 봐준다.
+    """
+    whole = bounding_box(regions)
+    low, high = [whole.x_min_m, whole.y_min_m], [whole.x_max_m, whole.y_max_m]
+    to_spill = [(low[i] + high[i]) / 2.0 - robot_pose[i] for i in (0, 1)]
+    front = 0 if abs(to_spill[0]) > abs(to_spill[1]) else 1        # 로봇이 바라보는 쪽 축 (map x 또는 y)
+    side = 1 - front
+    size = [high[i] - low[i] for i in (0, 1)]
+    count = max(1, math.ceil(size[front] / depth_m - STRIP_SLACK))
+    if count == 1 and size[side] <= width_m:
         return regions
-    largest = max(regions, key=lambda box: math.prod(_size(box)))
-    x, y = (largest.x_min_m + largest.x_max_m) / 2.0, (largest.y_min_m + largest.y_max_m) / 2.0
-    half_x, half_y = (min(size, max_size_m) / 2.0 for size in _size(largest))
-    return (Box(x - half_x, y - half_y, x + half_x, y + half_y),)
+    if to_spill[front] > 0.0:
+        high[front] = low[front] + size[front] / count
+    else:
+        low[front] = high[front] - size[front] / count
+    # 띠에 걸치지 않는 덩어리는 자르기 전에 뺀다 (뒤집힌 사각형은 Box 가 ValueError 를 낸다)
+    touching = [r for r in regions if r.x_min_m < high[0] and r.x_max_m > low[0]
+                and r.y_min_m < high[1] and r.y_max_m > low[1]]
+    strip = bounding_box(tuple(
+        Box(max(r.x_min_m, low[0]), max(r.y_min_m, low[1]), min(r.x_max_m, high[0]), min(r.y_max_m, high[1]))
+        for r in touching))
+    if max(_size(strip)[side] - width_m, 0.0) > 0.0:               # 옆으로 너무 길면 한쪽 끝부터
+        name = ('x_max_m', 'y_max_m')[side]
+        strip = replace(strip, **{name: getattr(strip, name.replace('max', 'min')) + width_m})
+    return (strip,)
 
 
 def spill_offset(robot_pose: tuple, regions: BoxTuple) -> tuple:
@@ -276,6 +312,8 @@ class _Incident:
     area_m2: float = 0.0
     robot_pose: Optional[tuple] = None
     adjustments: int = 0
+    back_offs: int = 0
+    back_off_from: Optional[State] = None   # 물러나기 전에 거절된 이동
     clean_attempt: int = 0           # Task Manager 가 시킨 마지막 회차
     pending_attempt: int = 0        # 다음 지시를 보관 (이전 회차 보고 번호와 분리)
     cleaned_regions: BoxTuple = ()
@@ -341,7 +379,10 @@ class LeakResponseFlow:
 
     def update_regions(self, regions: BoxTuple) -> None:
         """CCTV 가 새로 잰 범위. 로봇이 출발하기 전에만 쓴다 (출발 뒤에는 손목 카메라가 잰다)."""
-        if regions and self.state in (State.WAIT_INSPECT, State.WAIT_VALVE_ORDER):
+        if regions and self.state in (State.CLOSE_VALVE, State.FOLD_APPROACH):
+            # 잠그는 동안 누출이 커진다. 처음 크기로 다가가면 너무 붙는다. 로봇이 가려 작게 보일 수 있어 줄이지는 않는다
+            self._incident.regions = (bounding_box(self._incident.regions + tuple(regions)),)
+        elif regions and self.state in (State.WAIT_INSPECT, State.WAIT_VALVE_ORDER):
             self._incident.regions = tuple(regions)
 
     def on_phase(self, phase: str) -> None:
@@ -411,6 +452,9 @@ class LeakResponseFlow:
         elif success:
             self._incident.motion_failures = 0
             self._after_motion()
+        elif (command.op in (Op.APPROACH, Op.ADJUST) and _TOO_CLOSE in message
+              and self._incident.back_offs < self.config.max_back_offs):
+            self._back_off(message)
         elif (command.op in _RETRYABLE
               and self._incident.motion_failures < self.config.motion_retries):
             self._incident.motion_failures += 1
@@ -418,6 +462,19 @@ class LeakResponseFlow:
             self.command = replace(command, number=self._number)
         else:
             self.fail(f'{self.state.name} 실패: {message}')
+
+    def _back_off(self, reason: str) -> None:
+        """누출에 너무 붙어 이동이 거절됐다: 물러난 뒤 다시 보고 자리를 잡는다 (팔은 이미 접혀 있다)."""
+        item = self._incident
+        item.back_offs += 1
+        item.back_off_from = self.state
+        item.motion_failures = 0
+        if self.state == State.ADJUST:
+            item.adjustments = max(0, item.adjustments - 1)   # 움직이지 못한 조정은 세지 않는다
+        self._go(State.BACK_OFF, f'{reason}: {self.config.back_off_m:.2f} m 물러남 '
+                 f'{item.back_offs}/{self.config.max_back_offs}')
+        self._stage(LEAK_STAGE_ADJUSTING, '누출에 너무 가까워 뒤로 물러나는 중')
+        self._issue(Op.BACK_OFF, distance_m=self.config.back_off_m)
 
     def _after_motion(self) -> None:
         item, state = self._incident, self.state
@@ -434,7 +491,10 @@ class LeakResponseFlow:
             item.grid = None  # 새 위치에서 다시 관측
             self._issue(Op.ADJUST, regions=item.regions, distance_m=self.config.clean_distance_m,
                         target_circles=item.target_circles, hazard_circles=item.hazard_circles)
-        elif state in (State.APPROACH, State.ADJUST):
+        elif state == State.BACK_OFF and item.back_off_from == State.APPROACH:
+            self._go(State.APPROACH, '물러난 자리에서 다시 이동')
+            self._issue(Op.APPROACH, regions=item.regions)
+        elif state in (State.APPROACH, State.ADJUST, State.BACK_OFF):
             self._go(State.LOOK if state == State.APPROACH else State.LOOK_AGAIN, '도착')
             self._stage(LEAK_STAGE_CHECKING, '손목 카메라로 확인 중')
             self._issue(Op.LOOK, regions=self._with_margin(item.regions))
@@ -499,11 +559,15 @@ class LeakResponseFlow:
     def _accept_measurement(self, seen: Observation) -> None:
         item, cfg = self._incident, self.config
         before = item.area_m2
-        item.regions = cleanable(seen.regions, cfg.max_clean_diameter_m)
+        item.regions = cleanable(seen.regions, cfg.clean_depth_m, cfg.clean_width_m, seen.robot_pose)
         if cfg.grid_clean_enabled:
             self._record_geometry(seen)
             item.grid = seen.grid if self.state == State.CHECK_DISTANCE else None
         item.area_m2, item.robot_pose = seen.area_m2, seen.robot_pose
+        if item.clean_attempt > 1 or cfg.clean_passes > 1:
+            # 아직 관측하지 못한 기존 잔류 영역도 최종 검사 대상에서 빼지 않는다.
+            # 첫 측정부터 모아 둔다: 잘라 닦은 띠만 재확인하면 나머지가 남아도 '깨끗'으로 끝난다 (2026-12-17 Isaac)
+            item.inspection_regions = (bounding_box(item.inspection_regions + tuple(seen.regions)),)
         if self.state == State.CHECK:
             self._go(State.WATCH, f'누출 확인 {seen.area_m2:.3f} m2, 커지는지 관찰')
             self._issue(Op.WAIT, duration_sec=cfg.source_watch_sec)
@@ -513,11 +577,14 @@ class LeakResponseFlow:
             self._begin_report(State.REPORT_SOURCE, f'넓이 {before:.3f} → {item.area_m2:.3f} m2 '
                                f'({"커지는 중" if growing else "멈춤"})')
         else:
-            if item.clean_attempt > 1:
-                # 아직 관측하지 못한 기존 잔류 영역도 최종 검사 대상에서 빼지 않는다.
-                item.inspection_regions = (bounding_box(
-                    item.inspection_regions + tuple(seen.regions)),)
             self._check_distance()
+
+    def _next_strip(self, seen: Observation) -> BoxTuple:
+        """남은 누출에서 다음에 닦을 범위. 로봇 위치를 모르면 전에 잰 위치를 쓴다."""
+        pose = seen.robot_pose or self._incident.robot_pose
+        if pose is None:
+            return seen.regions
+        return cleanable(seen.regions, self.config.clean_depth_m, self.config.clean_width_m, pose)
 
     def _record_geometry(self, seen: Observation) -> None:
         """Keep the inspection envelope and separate work target from known hazards."""
@@ -527,7 +594,8 @@ class LeakResponseFlow:
         # Summary may be partial: absence outside the observed scope is not cleaning.
         observed = seen.circles or tuple(circle_for_regions(
             ((r.x_min_m, r.y_min_m, r.x_max_m, r.y_max_m),)) for r in seen.regions)
-        previous = item.hazard_circles if seen.coverage < 1.0 else ()
+        # 닦은 뒤에는 처음 크기의 원을 버린다. 남겨 두면 닦은 자리로 다가가 안쪽을 닦을 수 없다.
+        previous = item.hazard_circles if seen.coverage < 1.0 and not item.clean_attempt else ()
         item.hazard_circles = tuple(dict.fromkeys(previous + observed))
         item.inspection_regions = (bounding_box(item.inspection_regions + seen.regions),)
 
@@ -604,6 +672,7 @@ class LeakResponseFlow:
             return
         item.grid = None
         item.adjustments = 0
+        item.back_offs = 0
         if item.robot_pose is not None and not self._at_clean_distance():
             self._check_distance()
         else:
@@ -661,12 +730,11 @@ class LeakResponseFlow:
         else:
             if command.verdict == Verdict.REMAIN:
                 if self.config.grid_clean_enabled:
-                    item.regions = cleanable(item.observation.regions, self.config.max_clean_diameter_m)
+                    item.regions = self._next_strip(item.observation)
                     self._record_geometry(item.observation)
                 else:
                     item.inspection_regions = item.observation.regions
-                    item.regions = cleanable(item.inspection_regions,
-                                             self.config.max_clean_diameter_m)
+                    item.regions = self._next_strip(item.observation)
                 item.grid = None
                 item.robot_pose = item.observation.robot_pose
             else:
@@ -690,7 +758,9 @@ class LeakResponseFlow:
     def _verify(self) -> None:
         item = self._incident
         regions = item.cleaned_regions if self.state == State.RECHECK else item.regions
-        if (item.clean_attempt > 1 or self.config.grid_clean_enabled) and self.state in (State.CHECK_DISTANCE, State.RECHECK):
+        whole = (item.clean_attempt > 1 or self.config.grid_clean_enabled
+                 or (self.config.clean_passes > 1 and self.state == State.RECHECK))
+        if whole and self.state in (State.CHECK_DISTANCE, State.RECHECK):
             regions = item.inspection_regions + regions
         self._issue(Op.VERIFY, regions=self._with_margin(regions),
                     attempt=item.checks.failures + 1,

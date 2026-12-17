@@ -13,19 +13,19 @@ leak_detector:
     snapshot_jpeg_quality: 70     # (publish_ui_topics 일 때) 되감기용 JPEG 화질
     snapshot_width_px: 640
 
-    # 감지 기준 (1280 px 폭 기준). 폐유 에셋 색이 정해지면 여기서 맞춘다
+    # 감지 기준 (640 px 폭 기준, cctv_ros2_bridge.py IMAGE_WIDTH_PX 와 맞춘다). 폐유 에셋 색이 정해지면 여기서 맞춘다
     detector:
-      working_width_px: 1280
+      working_width_px: 640
       tank_saturation_max: 45     # 흰 탱크: 채도 이하 (HSV 0~255)
       tank_value_min: 165         # 흰 탱크: 밝기 이상
       tank_value_margin: 30       # 흰 탱크: 화면 밝기 중앙값(바닥)보다 이만큼 더 밝아야 함 (바닥이 연한 회색이라서)
-      tank_min_area_px: 2400      # 1280 px 폭 기준 (640 기준 600 의 4배)
-      ring_px: 90                 # 탱크 둘레 몇 px 까지를 '주변'으로 볼지 (1280 px 폭 기준)
+      tank_min_area_px: 600       # 640 px 폭 기준 (1280 이면 2400)
+      ring_px: 45                 # 탱크 둘레 몇 px 까지를 '주변'으로 볼지 (640 px 폭 기준)
       color_diff_threshold: 28.0  # 고정 카메라: 배경과의 색 차이(Lab) 기준
       saturation_min: 80          # 로봇 카메라: 이 채도 이상이면 '다른 색'
       exclude_hue_ranges: [15, 35]  # 무시할 색상 구간 [lo, hi, lo, hi, ...] (H 0~180). 기본: 바닥선 노랑
       exclude_value_min: 150      # 위 색상이라도 이보다 밝을 때만 무시 (노란 선은 무시, 어두운 갈색 액체는 잡음)
-      min_region_px: 60           # 1280 px 기준 (약 10~15 cm 초기 누출 감지, 640 기준 15 px 상당)
+      min_region_px: 15           # 640 px 기준 (약 10~15 cm 초기 누출 감지, 1280 이면 60)
       confirm_sec: 1.5            # 같은 자리에 이 시간 이상 있으면 누출 확정
       forget_sec: 2.0
       confirmed_clear_sec: 5.0    # 안 보이는 상태가 이 시간(초) 지나면 해제 (로봇 가림 중에는 타이머 정지)
@@ -46,7 +46,7 @@ leak_detector:
                   3.1, 1.0, 4.8, 1.0, 6.5, 1.0, 8.2, 1.0, 10.4, 1.0]
       size_m: [1.2, 1.0]          # IBC + 팔레트 바닥 크기 (x, y)
       height_m: 1.27              # 탱크 높이 (몸통 뒤 바닥은 안 보이므로 뺀다)
-      ring_m: 1.2                 # 자리 둘레 몇 m 바닥까지 볼지
+      ring_m: 2.0                 # 자리 둘레 몇 m 바닥까지 볼지. 누출이 탱크 앞 1.2 m(앞뒤 1 m)에 나와 통로 가운데(탱크 앞 2 m)까지 본다
       names: ['North_1', 'North_2', 'North_3', 'North_4', 'Filling_A',
               'South_1', 'South_2', 'South_3', 'South_4', 'Filling_B']   # centers_m 순서, 로그에 씀
 
@@ -75,7 +75,7 @@ leak_detector:
       startup_wait_sec: 30.0      # 첫 위치를 이만큼까지 기다린 뒤 기준 화면을 만든다 (로봇이 기준 화면에 들어가면
                                   # 떠난 자리가 누출로 보인다). 넘으면 경고하고 그냥 감시를 시작한다
       stale_sec: 1.0              # 위치가 이 시간 넘게 안 오면 그 로봇은 가리지 않는다 (누출을 놓치지 않는 쪽)
-      margin_px: 6                # 로봇 마스크 팽창 여유 (1280x720 기준 6 px ≈ 바닥 5~13 cm, 근접 사각 축소)
+      margin_px: 3                # 로봇 마스크 팽창 여유 (640x360 기준 3 px ≈ 바닥 5~13 cm, 근접 사각 축소)
       master:
         topic: '/master/robot_pose'
         radius_m: 1.2             # 청소할 때 팔·도구 끝이 로봇 중심에서 약 1.15 m. 이 안의 누출은 CCTV 로 못 본다

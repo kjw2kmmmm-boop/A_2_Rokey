@@ -11,7 +11,7 @@ const CM_PER_M = 100;
  * @param {{run: function(string, object, object=): Promise<{ok: boolean, text: string}>}} deps
  *   run(이름, 서비스, 요청) = 서비스 호출 + 실행 결과 기록 (control.js)
  */
-export function createLeakTestView(root, config, { run }) {
+export function createLeakTestView(root, config, { run, publish }) {
   const S = config.services;
   let enabled = false; // ROS 연결됨
   let busy = false; // 응답 대기 중 (중복 클릭 방지)
@@ -34,14 +34,28 @@ export function createLeakTestView(root, config, { run }) {
   // ── 누출 시험 ──
   const simBadge = el('span', 'badge badge-stale', '데이터 없음');
   const tankSelect = el('select');
+  const severitySelect = el('select', null,
+    el('option', { value: 'Weak' }, '소 (약함)'),
+    el('option', { value: 'Medium' }, '중 (보통)'),
+    el('option', { value: 'Strong' }, '강 (빠름)'),
+  );
+  severitySelect.value = 'Strong';
   const diameter = el('input');
   diameter.type = 'range';
   const diameterText = el('span', 'mono');
   const now = el('p', 'muted');
-  const inject = el('button', 'btn btn-danger', '누출 발생');
+  const inject = el('button', 'btn btn-danger', '서서히 발생');
   inject.type = 'button';
+  // 2026-12-17: 새 IBC 기준 누출 하나만 만든다 (탱크 앞 1.2 m, 앞뒤 1 m × 좌우 0.46 m, 한 번에 깔림)
+  const injectNow = el('button', 'btn btn-danger', '누출 발생');
+  injectNow.type = 'button';
   const clear = el('button', 'btn btn-outline', '치우기');
   clear.type = 'button';
+  // 팔이 차체 밑까지 내려가지 않게 누출을 앞뒤 반씩 닦는다. 1번만: 로봇 쪽 반만 닦고 끝 (시험용)
+  const passesSelect = el('select', null,
+    el('option', { value: '2' }, '1번 + 2번 (반씩 두 번, 전체)'),
+    el('option', { value: '1' }, '1번만 (로봇 쪽 반)'),
+  );
 
   function button(label, cls, srv, confirmText) {
     const b = el('button', `btn ${cls}`, label);
@@ -64,11 +78,17 @@ export function createLeakTestView(root, config, { run }) {
   const showDiameter = () => (diameterText.textContent = `${Math.round(diameter.value)} cm`);
 
   diameter.addEventListener('input', showDiameter);
-  inject.addEventListener('click', () =>
+  /** severity: 번지는 속도. 'Instant' 면 고른 지름으로 바로 깔린다 */
+  const injectWith = (severity, diameterCm = Number(diameter.value)) => {
+    publish?.(config.topics.leakSeverity, { data: severity });
+    publish?.(config.topics.cleanPasses, { data: Number(passesSelect.value) });
     request(`누출 발생 (${tankName(tankSelect.value)})`, S.injectLeak, {
       tank_id: tankSelect.value,
-      diameter_m: Number(diameter.value) / CM_PER_M,
-    }));
+      diameter_m: diameterCm / CM_PER_M,
+    });
+  };
+  inject.addEventListener('click', () => injectWith(severitySelect.value));
+  injectNow.addEventListener('click', () => injectWith('Instant', Number(diameter.max)));
   clear.addEventListener('click', () => request('누출 치우기', S.clearLeak));
 
   /** 신호 끊김 배지와 버튼 잠금을 다시 계산한다 */
@@ -79,6 +99,7 @@ export function createLeakTestView(root, config, { run }) {
     renderLiveBadge(simBadge, { hasData: scenarioMs > 0, stale: simStale });
     const simReady = enabled && !busy && !simStale && !!scenario?.connected;
     inject.disabled = !simReady || !!scenario.active;
+    injectNow.disabled = inject.disabled;
     clear.disabled = !simReady || !scenario.active;
     recovery.forEach((b) => (b.disabled = !enabled || busy));
     if (simStale || !scenario) now.textContent = '누출 시험 노드(leak_scenario)의 신호가 없습니다.';
@@ -97,8 +118,11 @@ export function createLeakTestView(root, config, { run }) {
       mode, detail, el('div', 'button-row', ...recovery)),
     el('section', 'panel',
       el('div', 'panel-head', el('h2', null, '누출 시험'), simBadge),
-      el('div', 'filters', field('어느 탱크 앞에', tankSelect), field('누출 크기 (지름)', el('span', 'range-row', diameter, diameterText))),
-      now, el('div', 'button-row', inject, clear)),
+      el('div', 'filters',
+        field('어느 탱크 앞에', tankSelect),
+        field('누출 크기', el('span', 'mono', '앞뒤 1 m × 좌우 46 cm (탱크 앞 1.2 m, 한 번에)')),
+        field('청소', passesSelect)),
+      now, el('div', 'button-row', injectNow, clear)),
   );
   setInterval(refresh, STALE_CHECK_MS);
   refresh();

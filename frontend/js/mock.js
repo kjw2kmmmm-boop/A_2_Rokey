@@ -262,6 +262,8 @@ export class MockRosClient extends EventTarget {
     if (stage === 'done') this.leak = null;
   }
 
+  publish() {}
+
   callService(name, type, request, timeoutMs) {
     const S = this.config.services;
     return new Promise((resolve, reject) => {

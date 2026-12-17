@@ -18,7 +18,7 @@ def test_stop_tolerance_fits_start_check_and_clean_range():
     assert approach['radius_m'] + tolerance <= approach['max_reach_m'] + 1e-9
     assert tolerance < response['distance_tolerance_m']
     closest = response['clean_distance_m'] - tolerance
-    leak_radius = response['max_clean_diameter_m'] / 2
+    leak_radius = response['clean_depth_m'] / 2
     assert closest - approach['body_half_m'][0] - leak_radius > approach['adjust_gap_m']
 
 

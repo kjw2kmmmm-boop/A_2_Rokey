@@ -48,3 +48,49 @@ def test_physical_head_adapter_passes_rectangle_and_scenario_rate():
     spill = s.CleanerSpill(SimpleNamespace(controller=controller))
     spill.begin_head_cleaning(1.0, 2.0, .24, .07, .5, .004)
     assert calls == [(1.0, 2.0, .24, .07, .5, s.CLEAN_DEPTH_RATE_MPS)]
+
+
+def test_configure_jet_spill_model_ellipse_angle_and_clean():
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    assets = str(Path(__file__).resolve().parents[2] / 'assets' / 'contamination')
+    if assets not in sys.path:
+        sys.path.insert(0, assets)
+    import jet_spill_live
+
+    floor = SimpleNamespace(z=0.0, contains=lambda x, y: True)
+    model = SimpleNamespace(
+        rate=25, tick=0, lever_angle_deg=-90.0, leaking=True, _amount=0.0,
+        emitter=(4.8, 1.52, 0.462), born=[], splashes=[], floor=floor,
+        rng=np.random.default_rng(0),
+        _fall_time=lambda z0: np.sqrt(2.0 * max(z0, 0.01) / jet_spill_live.GRAVITY),
+    )
+    ctrl = SimpleNamespace(model=model, floor=floor)
+    s.configure_jet_spill_model(ctrl, (4.8, 2.7), 1.0, jet_spill_live)
+
+    # 0 deg (closed) must not emit
+    model.lever_angle_deg = 0.0
+    for _ in range(10):
+        model.step()
+    assert len(model.born) == 0
+
+    # -45 deg (inside -33..-90) emits droplets and grows within ellipse
+    model.lever_angle_deg = -45.0
+    for _ in range(80):
+        model.step()
+    assert np.any(model.h >= s.SPILL_THRESHOLD_M)
+    pts, _idx, _counts = model.mesh()
+    assert len(pts) > 0
+    assert np.all(pts[:, 2] >= s.SURFACE_Z_OFFSET - 1e-6)
+    assert np.all(np.abs(pts[:, 0] - 4.8) <= 0.23)
+
+    # Cleaning reduces wet area
+    before = np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M)
+    ctrl.begin_head_cleaning(4.8, 2.7, 0.40, 1.00, 0.0, 1.0)
+    for _ in range(20):
+        model.step()
+    ctrl.end_cleaning()
+    after = np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M)
+    assert after < before

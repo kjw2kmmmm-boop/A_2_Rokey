@@ -111,11 +111,11 @@ def test_motion_is_smooth(planned):
 def test_smoothed_joints_still_hold_the_tool_on_the_path(planned):
     """매끄럽게 만든 관절값으로도 손이 계획 자리에 있고 팔의 틈이 남는다."""
     tools = {x.name: x for x in t.TOOL_ORDER}
-    flips = {report['tool']: report['flip'] for report in planned.reports}
+    hand_degs = {report['tool']: report['hand_deg'] for report in planned.reports}
     for seg in (s for s in planned.plan.segments if s.tips is not None):
         tool = tools[seg.tool]
         for q, tip in list(zip(seg.q, seg.tips))[::12]:
-            want = t.handle_pose(tool, tip) @ t.tcp_in_handle(tool, flips[seg.tool])
+            want = t.handle_pose(tool, tip) @ t.tcp_in_handle(tool, hand_degs[seg.tool])
             assert np.linalg.norm(planned.model.fk(q)[:3, 3] - want[:3, 3]) < 0.006, seg.name
             if seg.cleaning:
                 assert t.arm_clearance(planned.model, q, planned.params.floor_z_m) >= planned.params.min_clearance_m
@@ -132,6 +132,18 @@ def test_shift_hand_moves_only_the_position(planned):
         after = planned.model.fk(t.shift_hand(planned.model, segs[i].q[0], (0.01, -0.01, 0.005)))
         np.testing.assert_allclose(after[:3, 3] - before[:3, 3], (0.01, -0.01, 0.005), atol=1e-4)
         np.testing.assert_allclose(after[:3, :3], before[:3, :3], atol=1e-3)
+
+
+def test_camera_faces_the_leak_and_hose_stub_faces_down(planned):
+    """왕복하는 동안 손목 카메라는 손의 바깥쪽에 있고, 청소기의 호스 꼭지는 눕힐수록 로봇 쪽 아래를 본다."""
+    tools = {x.name: x for x in t.TOOL_ORDER}
+    for seg in (s for s in planned.plan.segments if s.cleaning):
+        for q, tip in list(zip(seg.q, seg.tips))[::60]:
+            assert planned.model.fk(q)[0, 1] > 0.5                       # 카메라는 link_6 의 +y 쪽에 달려 있다
+            if seg.tool == 'wet_extractor':
+                stub = t.handle_pose(tools[seg.tool], tip)[:3, :3] @ np.array([0.0, -1.0, 0.0])
+                assert stub[0] < -0.5
+                assert tip[4] < 0.1 or stub[2] < 0.0
 
 
 def test_stand_distance_and_too_large_leak():

@@ -194,7 +194,7 @@ class Run:
         self.wait(future.done, seconds, f'{name} 이 답하지 않습니다')
         return future.result()
 
-    def prepare(self) -> None:
+    def prepare(self, leak_cause: str = 'IBC_VALVE') -> None:
         """Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다."""
         # 청소 연결은 Run Remotely 가 마지막에 켠다. 이게 오면 나머지도 켜져 있다
         self.wait(lambda: self.sim_ready and self.odom, ISAAC_WAIT_SEC,
@@ -207,7 +207,7 @@ class Run:
         with self.log.open('wb') as log:
             self.launch = subprocess.Popen(
                 ['ros2', 'launch', 'solvent', 'leak_response_isaac.launch.py', 'rviz:=false',
-                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}'],
+                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}'],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         end = time.monotonic() + START_WAIT_SEC
         while True:
@@ -263,11 +263,12 @@ def main() -> None:
     parser.add_argument('--window', action='store_true', help='쓰던 Isaac 창으로 시험')
     parser.add_argument('--tank', default='N_2', help='leak_scenario.yaml 의 탱크 이름')
     parser.add_argument('--diameter', type=float, default=0.30, help='누출 지름 (m)')
+    parser.add_argument('--host', default='10.10.0.7', help='이 PC 주소 (Isaac PC 가 코드를 받으러 온다)')
     args = parser.parse_args()
     OUT.mkdir(exist_ok=True)
     server_module, got_video = load_server(), threading.Event()
     bundle = server_module.make_bundle(Path.home() / 'a2_merge')
-    server = ThreadingHTTPServer(('10.10.0.7', 8765),
+    server = ThreadingHTTPServer((args.host, 8765),
                                  server_module.make_handler(bundle, got_video))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)

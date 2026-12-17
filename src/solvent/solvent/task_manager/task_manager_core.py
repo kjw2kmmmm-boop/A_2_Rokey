@@ -263,10 +263,12 @@ class TaskManagerCore:
 
     def __init__(self, run_id: str, config: TaskConfig,
                  slots: Mapping[str, SlotLocation], now_sec: float,
-                 frame_id: str = 'map', *, n1_delivery_trial: bool = False) -> None:
+                 frame_id: str = 'map', *, n1_delivery_trial: bool = False,
+                 allow_empty_valve_target: bool = False) -> None:
         """실행 ID, 검증된 설정, 시설 좌표와 시작 시각으로 부품을 만든다."""
         self.config = config
         self._n1_delivery_trial = n1_delivery_trial
+        self._allow_empty_valve_target = allow_empty_valve_target
         self.slots = slots
         self.frame_id = frame_id
         self.events: list[str] = []
@@ -1151,11 +1153,19 @@ class TaskManagerCore:
             slot = self.slots.get(tank.location)
             has_liquid = (tank.phase in _LIQUID_PHASES
                           or tank.tank_id in self._tanks_with_liquid)
-            if slot is None or not has_liquid or tank.tank_id in moving:
+            if slot is None or (not has_liquid and not self._allow_empty_valve_target) or tank.tank_id in moving:
                 continue
             distance_m = hypot(slot.x_m - center[0], slot.y_m - center[1])
             if distance_m <= limit_m:
                 found.append((distance_m, tank.tank_id))
+        if self._allow_empty_valve_target and not found:
+            for slot_name in ('N_1', 'N_2', 'N_3', 'S_1', 'S_2', 'S_3'):
+                slot = self.slots.get(slot_name)
+                if slot is None:
+                    continue
+                distance_m = hypot(slot.x_m - center[0], slot.y_m - center[1])
+                if distance_m <= limit_m:
+                    found.append((distance_m, slot_name))
         return sorted(found)
 
 
