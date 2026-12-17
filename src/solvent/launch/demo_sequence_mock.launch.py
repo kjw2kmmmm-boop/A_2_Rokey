@@ -55,5 +55,6 @@ def generate_launch_description() -> LaunchDescription:
             }.items()),
         Node(package='solvent', executable='demo_sequence', name='demo_sequence',
              output='screen',
-             parameters=[config, {'use_sim_time': False, 'records_path': records_path}]),
+             parameters=[config, {'use_sim_time': False, 'records_path': records_path,
+                                  'nav2_lifecycle_node': ''}]),
     ])

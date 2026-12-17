@@ -61,6 +61,8 @@ try:
     from action_msgs.msg import GoalStatus
     from ament_index_python.packages import get_package_share_directory
     from geometry_msgs.msg import PoseStamped
+    from lifecycle_msgs.msg import State
+    from lifecycle_msgs.srv import GetState
     from nav2_msgs.action import NavigateToPose
     from rclpy.action import ActionClient
     from rclpy.node import Node
@@ -82,6 +84,7 @@ except Exception:  # ROS 없는 시험 환경에서는 변환 함수만 쓸 수 
 
 DEMO_START_SERVICE = '/demo_sequence/start'
 DEMO_STATUS_TOPIC = '/demo_sequence/status'
+NAV2_STATE_PERIOD_SEC = 1.0   # Nav2 활성 상태 확인 주기 (s)
 TICK_PERIOD_SEC = 0.1
 STATUS_PERIOD_SEC = 1.0
 INVENTORY_PUSH_PERIOD_SEC = 0.5
@@ -212,6 +215,12 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         _finite_yaw(params['lift_initial_yaw_rad'], 'lift_initial_yaw_rad')
         self._records_path = str(params['records_path'])
         self._nav_action_name = str(params['nav_action_name'])
+        self._nav2_lifecycle_node = str(params['nav2_lifecycle_node']).strip('/')
+        self._nav2_active = False
+        self._nav2_state_client = None
+        if self._nav2_lifecycle_node:
+            self._nav2_state_client = self.create_client(
+                GetState, f'/{self._nav2_lifecycle_node}/get_state')
         self._home_frame = str(params['home_frame_id'])
         share_config = _share_config_path(str(params['facility_slots_file']))
         slots = load_facility_slots(share_config)
@@ -257,6 +266,7 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         self.create_service(Trigger, DEMO_START_SERVICE, self._on_start)
         self.create_timer(TICK_PERIOD_SEC, self._on_tick)
         self.create_timer(STATUS_PERIOD_SEC, self._publish_status)
+        self.create_timer(NAV2_STATE_PERIOD_SEC, self._poll_nav2_state)
         self.get_logger().info(
             f'[run={self._cfg.run_id}] 시연 순서 조율 시작 (탱크 {self._cfg.tank_a}→A, '
             f'{self._cfg.tank_b}→B, 목표 {self._cfg.target_fill_l:.0f} L). '
@@ -285,6 +295,9 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         values['master_home_yaw_rad'] = float(d('master_home_yaw_rad', 0.0).value)
         values['records_path'] = str(d('records_path', '').value)
         values['nav_action_name'] = str(d('nav_action_name', 'navigate_to_pose').value)
+        # Nav2 는 액션 서버가 떠 있어도 활성화 전이면 목표를 거절한다
+        # (108, 2026-12-17 launch_1217_215338). 빈 문자열이면 확인하지 않는다 (Nav2 없는 mock).
+        values['nav2_lifecycle_node'] = str(d('nav2_lifecycle_node', 'bt_navigator').value)
         values['home_frame_id'] = str(d('home_frame_id', 'map').value)
         values['facility_slots_file'] = str(d('facility_slots_file', FACILITY_SLOTS_FILE).value)
         return values
@@ -369,7 +382,25 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                   (self._nav_client.server_is_ready(), self._nav_action_name),
                   (self._cutoff_client.service_is_ready(), names.CUTOFF_SUPPLY_SERVICE),
                   (self._stop_client.service_is_ready(), names.TASK_STOP_SERVICE)]
+        if self._nav2_lifecycle_node:
+            checks.append((self._nav2_active, f'{self._nav2_lifecycle_node} (ACTIVE 아님)'))
         return [name for ready, name in checks if not ready]
+
+    def _poll_nav2_state(self) -> None:
+        """Nav2 lifecycle 상태를 비동기로 물어 캐시한다 (콜백 안에서 기다리지 않는다)."""
+        client = self._nav2_state_client
+        if client is None:
+            return
+        if not client.service_is_ready():
+            self._nav2_active = False
+            return
+
+        def done(future: Any) -> None:
+            result = future.result()
+            self._nav2_active = (result is not None
+                                 and result.current_state.id == State.PRIMARY_STATE_ACTIVE)
+
+        client.call_async(GetState.Request()).add_done_callback(done)
 
     def _on_tick(self) -> None:
         self._check_timeouts()
