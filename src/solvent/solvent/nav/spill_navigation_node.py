@@ -25,8 +25,8 @@ from . import spill_names as names
 from .navigation_client import wrap, yaw
 from .timing_policy import ClockMonitor, timestamp_valid, yaw_progress_ok
 from .spill_boundary import boundary_candidates, boundary_rotation, boundary_translation, edge_reference
-from .spill_geometry import (Disk, candidates, clear_segment, clear_spills, segment_distance,
-                             rotation_adjustment, longitudinal_adjustment, parse_disks)
+from .spill_geometry import (Disk, candidates, rotation_adjustment, longitudinal_adjustment, parse_disks)
+from .rectangular_footprint import BODY_HALF_M, PADDING_M, clear_costmap, clear_disks
 
 
 class ReadinessError(RuntimeError):
@@ -62,7 +62,7 @@ class SpillNavigationNode(Node):
         super().__init__('spill_navigation_node')
         defaults = dict(map_frame='map', base_frame='base_link', radius_m=.88, approach_radius_m=.95, approach_max_distance_m=1.0,
                         home_configured=False, home_pose=[0.,0.,0.],
-                        max_reach_m=.9, footprint_radius_m=.68, spill_margin_m=.10,
+                        max_reach_m=.9, body_half_m=list(BODY_HALF_M), footprint_padding_m=PADDING_M, spill_margin_m=.10,
                         samples=72, fine_speed_mps=.03, fine_clearance_buffer_m=.025, max_adjustment_m=.35,
                         max_rotation_rad=.785398, xy_tolerance_m=.04,
                         yaw_tolerance_rad=.087266, fine_tolerance_m=.02,
@@ -95,7 +95,8 @@ class SpillNavigationNode(Node):
         if (self.approach_radius_m+self.xy_tolerance_m>self.approach_max_distance_m
                 or self.approach_radius_m <= self.radius_m
                 or self.radius_m+self.fine_tolerance_m>self.max_reach_m+1e-9
-                or self.spill_margin_m<.1 or self.samples>360 or self.footprint_radius_m<.674
+                or self.spill_margin_m<.1 or self.samples>360
+                or len(self.body_half_m)!=2 or not all(math.isfinite(v) and v>0 for v in self.body_half_m)
                 or len(self.home_pose)!=3 or not all(map(math.isfinite,self.home_pose))
                 or len(self.target_xy)!=2 or not all(map(math.isfinite,self.target_xy))
                 or len(self.hazard_disks)%3 != 0
@@ -326,14 +327,13 @@ class SpillNavigationNode(Node):
         return result.result
 
     def clearance_problem(self, a, b, extra=0.0):
-        """Check hard clearance, or an expanded preflight envelope when requested."""
-        if not clear_segment(self.grid(), a, b, self.footprint_radius_m + extra):
+        """Check oriented body including swept rotation."""
+        start = tuple(a) if len(a)==3 else (*a,self.pose()[2])
+        end = tuple(b) if len(b)==3 else (*b,start[2])
+        if not clear_costmap(self.grid(),start,end,self.body_half_m,self.footprint_padding_m+extra):
             return 'Costmap obstacle/unknown/boundary'
-        for disk in self.disks:
-            if not clear_spills(a,b,self.footprint_radius_m,(disk,),self.spill_margin_m + extra):
-                d = segment_distance(disk.x,disk.y,a,b)
-                minimum = disk.radius+self.footprint_radius_m+self.spill_margin_m+extra
-                return f'spill clearance: center=({disk.x:.3f},{disk.y:.3f}), distance={d:.3f}m, required>{minimum:.3f}m'
+        if not clear_disks(start,end,self.disks,self.body_half_m,self.spill_margin_m+extra):
+            return 'Rectangular body/spill clearance'
         return None
 
     def clear(self,a,b):
@@ -352,11 +352,11 @@ class SpillNavigationNode(Node):
                 raise
             self.interlock()
             return False
-        points=[self.pose()[:2]]+[(v.pose.position.x,v.pose.position.y) for v in path.poses]
+        points=[self.pose()]+[(v.pose.position.x,v.pose.position.y,yaw(v.pose.orientation)) for v in path.poses]
         return (len(points)>1 and all(math.isfinite(v) for pnt in points for v in pnt)
                 and path.header.frame_id==self.map_frame
-                and math.dist(points[-1],p[:2])<=self.xy_tolerance_m
-                and all(self.clear(a,b) for a,b in zip(points,points[1:])))
+                and math.dist(points[-1][:2],p[:2])<=self.xy_tolerance_m
+                and all(self.clear(a,b) for a,b in zip(points,points[1:]+[p])))
 
     def rotate(self, heading, tolerance):
         """Bounded residual correction; no blind retries without progress."""
@@ -374,7 +374,7 @@ class SpillNavigationNode(Node):
                 break
             if previous is not None and not yaw_progress_ok(previous, error, self.yaw_min_progress_rad):
                 raise RuntimeError(f'Yaw correction not converging: residual={math.degrees(error):.2f} deg')
-            if not self.clear(p, p):
+            if not self.clear(p, (p[0],p[1],heading)):
                 raise RuntimeError('Rotation clearance unavailable')
             previous = error
             goal = Spin.Goal()
@@ -424,9 +424,7 @@ class SpillNavigationNode(Node):
             for xy in points:
                 self.interlock()
                 p=(*xy,math.atan2(target[1]-xy[1],target[0]-xy[0]))
-                if (clear_segment(self.grid(),p,p,self.footprint_radius_m+self.xy_tolerance_m)
-                        and clear_spills(p,p,self.footprint_radius_m+self.xy_tolerance_m,self.disks,self.spill_margin_m)
-                        and self.plan(p)):
+                if self.clearance_problem(p,p,self.xy_tolerance_m) is None and self.plan(p):
                     self.get_logger().info(f'Selected approach pose: {p}')
                     self.navigate(p)
                     actual = self.pose()
@@ -448,7 +446,10 @@ class SpillNavigationNode(Node):
                 raise InputRejected(str(exc)) from exc
             predicted_end = (initial[0]+predicted_delta*math.cos(heading),
                              initial[1]+predicted_delta*math.sin(heading))
-            problem = self.clearance_problem(initial,predicted_end, self.fine_clearance_buffer_m if abs(predicted_delta)>self.min_translation_m else 0.0)
+            turned = (initial[0],initial[1],heading)
+            problem = (self.clearance_problem(initial,turned)
+                       or self.clearance_problem(turned,(*predicted_end,heading),
+                           self.fine_clearance_buffer_m if abs(predicted_delta)>self.min_translation_m else 0.0))
             if problem:
                 raise InputRejected('Fine translation blocked before rotation: '+problem)
             self.get_logger().info(f'Fine request: yaw={math.degrees(wrap(heading-initial[2])):.2f}deg, translation={predicted_delta:.3f}m')

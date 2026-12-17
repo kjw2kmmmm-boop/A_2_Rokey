@@ -35,9 +35,10 @@ from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from solvent.common.constants import MAP_FRAME, NAVIGATE_TO_SPILL_ACTION
 from solvent.common.ros_msgs import require_positive
-from solvent.nav.spill_approach_plan import approach_radius, disk_from_regions, smallest_gap
+from solvent.nav.spill_approach_plan import approach_radius, disk_from_regions
 from solvent.nav.spill_boundary import bounds_from_regions, circle_for_regions
-from solvent.nav.spill_geometry import clear_segment, Disk
+from solvent.nav.spill_geometry import Disk
+from solvent.nav.rectangular_footprint import clear_costmap, clear_disks
 from solvent.nav.spill_navigation_node import MotionResult, SpillNavigationNode
 from solvent_interfaces.action import NavigateToSpill
 from std_srvs.srv import Trigger
@@ -60,10 +61,6 @@ class SpillApproachNavigation(SpillNavigationNode):
     def __init__(self) -> None:
         """설정이 잘못되면 ValueError."""
         super().__init__()
-        self.body_half_m = [float(v) for v in
-                            self.declare_parameter('body_half_m', [0.466, 0.395]).value]
-        if len(self.body_half_m) != 2:
-            raise ValueError('body_half_m 는 [반 길이, 반 폭] 이어야 합니다')
         self.adjust_gap_m = require_positive(
             'adjust_gap_m', self.declare_parameter('adjust_gap_m', 0.05).value)
         self.adjust_max_distance_m = require_positive(
@@ -78,7 +75,7 @@ class SpillApproachNavigation(SpillNavigationNode):
         operation = OPERATIONS[mode]
         if operation == 'approach':
             self.approach_radius_m = approach_radius(
-                disk.radius, self.base_approach_m, self.footprint_radius_m, self.spill_margin_m,
+                disk.radius, self.base_approach_m, self.body_half_m[0], self.spill_margin_m,
                 self.xy_tolerance_m)
             self.approach_max_distance_m = self.approach_radius_m + self.xy_tolerance_m
         else:
@@ -104,15 +101,15 @@ class SpillApproachNavigation(SpillNavigationNode):
         super().interlock()
 
     def clearance_problem(self, a, b, extra=0.0) -> Optional[str]:
-        """접근은 원본(원) 검사. 거리 조정은 장애물만 원으로, 누출은 차체 사각형으로 검사한다."""
+        """Rectangle in both approach and close adjustment."""
         if not self.body_check:
-            return super().clearance_problem(a, b, extra)
-        if not clear_segment(self.grid(), a, b, self.footprint_radius_m + extra):
+            return super().clearance_problem(a,b,extra)
+        start = tuple(a) if len(a)==3 else (*a,self.pose()[2])
+        end = tuple(b) if len(b)==3 else (*b,start[2])
+        if not clear_costmap(self.grid(),start,end,self.body_half_m,self.footprint_padding_m+extra):
             return 'Costmap obstacle/unknown/boundary'
-        start = a if len(a) == 3 else (*a, self.pose()[2])
-        gap = smallest_gap(start, b, self.disks, self.body_half_m)
-        if gap < self.adjust_gap_m:
-            return f'차체와 누출 간격 {gap:.3f} m < {self.adjust_gap_m:.3f} m'
+        if not clear_disks(start,end,self.disks,self.body_half_m,self.adjust_gap_m):
+            return '차체와 누출 간격 부족'
         return None
 
 
