@@ -335,6 +335,25 @@ def _parts(repo: Path):
     return team, Drive, Endpoint, Scene
 
 
+IBC_MASS_CONFIG = 'isaac_sim/config/forklift_ibc_mass.yaml'
+
+
+def _apply_fixed_ibc_mass(repo, stage, tank_paths):
+    """설정 fixed_ibc_mass_kg 가 있으면 모든 IBC 루트 질량을 그 값으로 고정하고 전·후를 출력한다."""
+    import yaml
+    path = Path(repo) / IBC_MASS_CONFIG
+    value = (yaml.safe_load(path.read_text(encoding='utf-8')) or {}).get('fixed_ibc_mass_kg') if path.is_file() else None
+    if value is None:
+        return
+    mass_kg = float(value)
+    if not np.isfinite(mass_kg) or mass_kg <= 0:
+        raise ValueError(f'fixed_ibc_mass_kg 는 양수여야 함: {value}')
+    from isaac_sim.scripts.isaac_common.physics_utils import apply_fixed_mass_kg
+    for key, root in tank_paths.items():
+        before = apply_fixed_mass_kg(stage, root, mass_kg)
+        print(f'[지게차] IBC 질량 고정 {key}: {before} → {mass_kg:.1f} kg ({root})')
+
+
 def attach(repo, node):
     """재생 중에 부른다. 팀 지게차를 Task 연결에 붙이고 핸들을 돌려준다. 준비가 안 됐으면 예외."""
     from types import SimpleNamespace
@@ -364,6 +383,7 @@ def attach(repo, node):
                                       - (slot.x_m, slot.y_m)) > SLOT_TOLERANCE_M:
             raise ValueError(f'{key} 칸 좌표가 씬과 다름 ({slot.usd_prim_path})')
     tank_paths = {key: slot.usd_prim_path for key, slot in slots.items() if key not in ('A', 'B')}
+    _apply_fixed_ibc_mass(repo, stage, tank_paths)
     # 탱크·로봇 위치는 USD 에서 읽기만 한다 (물리가 매 프레임 USD 에 써 준다). SingleRigidPrim 을 만들면
     # 루트에는 강체가 하나 더 붙고(겹친 강체), Base 에 만들면 탱크 articulation 이 Base 하나만 남아 밸브 손잡이가
     # 떨어져 공중에 떴다 (2026-12-17 Isaac 시험: N_3 에 만든 뒤 링크 5 → 1, 손잡이 제자리).
