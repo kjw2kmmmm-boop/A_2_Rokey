@@ -162,6 +162,16 @@ def Xform "World"
             uniform token[] xformOpOrder = ["xformOp:translate"]
         }
 
+        # 4단계 지게차 대기 자세: n_4 회전점(8.2, 4.5)에서 동쪽을 봄. a/b 열을 마스터에게 비워 준다.
+        def Xform "ForkliftWait" (
+            displayName = "Forklift Wait (faces east)"
+        )
+        {
+            custom double zone:yawDeg = 0
+            double3 xformOp:translate = (8.2, 4.5, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
         def Xform "MasterWait_A"
         {
             double3 xformOp:translate = (13.25, 8.0, 0)
