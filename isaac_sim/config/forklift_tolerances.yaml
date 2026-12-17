@@ -1,0 +1,50 @@
+# 지게차 허용오차·중단 기준·정지거리 기본 설정.
+# 값은 config 化 이전 코드 상수와 똑같이 둔다 (이 파일을 바꿔야 기본 동작이 바뀐다).
+# 파일이 없으면 forklift_tolerances.DEFAULT_TOLERANCES 로 동작한다.
+turn_tolerance_deg: 2.0
+turn_speed_far: 0.075
+turn_speed_near: 0.035
+turn_speed_fine: 0.02
+turn_fine_deg: 5.0
+turn_abort_displacement_m: 0.28
+# 오차 판정 전에 차량이 멈춘 뒤 기다리는 시간 (s)
+settle_sec: 2.0
+dock_axle_to_pallet_m: 0.74
+dock_final_lateral_m: 0.02
+dock_final_heading_deg: 1.0
+dock_gate_lateral_m: 0.02
+dock_gate_heading_deg: 1.5
+dock_fork_contact_remaining_m: 1.0
+dock_gate_margin_m: 0.05
+dock_pallet_present_m: 0.16
+dock_abort_lateral_m: 0.15
+dock_abort_heading_deg: 12.0
+# 보정 가능 구간 상한: 이 이하면 후진·재정렬, abort 를 넘을 때만 중단 (기본값은 abort 와 같음)
+dock_recover_lateral_m: 0.15
+dock_recover_heading_deg: 12.0
+dock_backoff_m: 0.6
+dock_aisle_center_y_m: 3.5
+dock_aisle_clearance_m: 0.1
+dock_max_attempts: 3
+dock_min_speed: 0.02
+dock_max_speed: 0.08
+dock_stop_m: 0.005
+dock_control_period_s: 0.05
+dock_pass_timeout_s: 60.0
+aisle_max_speed: 0.14
+aisle_approach_deg: 8.0
+aisle_abort_lateral_m: 0.5
+aisle_abort_heading_deg: 15.0
+steer_settle_tolerance_deg: 3.0
+steer_settle_timeout_s: 5.0
+# 단계 재시도 횟수 (첫 시도 외). dock_max_attempts 와 별개로 단계 전체에 적용한다.
+max_retries: 2
+# 짐 있을 때 재시도 허용: 포크-탱크 상대 위치 오프셋 상한 (m), 탱크 기울기 상한 (deg)
+loaded_retry_max_fork_tank_offset_m: 0.10
+loaded_retry_max_tank_tilt_deg: 5.0
+loaded_retry_lift_steps: 81
+# 마스터 로봇 정지거리 (m). clear 는 stop 보다 크게 둔다: 멈춘 뒤 이만큼 멀어져야 다시 가서
+# 멈춤·출발 반복을 막는다 (기본 여유 0.3 m).
+robot_stop_m: 1.8
+robot_clear_m: 2.1
+slot_tolerance_m: 0.02

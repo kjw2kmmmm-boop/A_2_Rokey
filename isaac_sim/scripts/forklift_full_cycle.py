@@ -15,6 +15,8 @@
 ROS 쪽: ros2 launch solvent leak_response_isaac.launch.py forklift:=isaac (task_manager·isaac_bridge 지게차 모드)
 되돌리기: import builtins; builtins._forklift_full_cycle.close()
 """
+import asyncio
+import importlib.util
 from pathlib import Path
 import sys
 import time
@@ -27,10 +29,23 @@ SLOTS_FILE = 'src/solvent/config/facility_slots_team_trial.yaml'
 TEAM_FORKLIFT_DIR = 'isaac_sim/robot/forklift'
 RUN_ID = 'full-cycle'                   # leak_response.launch.py FULL_CYCLE_RUN_ID 와 같아야 한다
 ROBOT_BASE_PATH = '/ridgeback/base_link'
+# 허용오차·정지거리는 isaac_sim/config/forklift_tolerances.yaml 에서 읽는다 (기본값은 기존 상수와 같음).
+# 파일을 못 읽으면 아래 기본값으로 동작한다. 시험 설정은 FORKLIFT_TOLERANCE_CONFIG 로 가리킨다.
+try:
+    _tol_spec = importlib.util.spec_from_file_location(
+        'forklift_tolerances_shared',
+        Path(__file__).resolve().parents[1] / 'robot/forklift/forklift_tolerances.py')
+    _TOLMOD = importlib.util.module_from_spec(_tol_spec)
+    _tol_spec.loader.exec_module(_TOLMOD)
+    _TOLERANCES = _TOLMOD.load_tolerances()
+except Exception as _tol_error:
+    print(f'[지게차 허용오차] 설정 로딩 실패, 기본 정지거리 사용: {_tol_error}')
+    _TOLMOD, _TOLERANCES = None, {}
+
 # 지게차 몸통 중심 ↔ 로봇 중심 (m). 지게차(0.8 배) 반 길이 약 1.0 m + 로봇 반 대각선 약 0.6 m 에 여유를 더했다
-ROBOT_STOP_M = 1.8
-ROBOT_CLEAR_M = 2.1                     # 멈춘 뒤 이만큼 멀어져야 다시 간다 (멈춤·출발 반복을 막는 여유)
-SLOT_TOLERANCE_M = 0.02                 # 칸 설정 좌표와 씬의 IBC 자리 차이 허용 (팀 연결과 같은 값)
+ROBOT_STOP_M = float(_TOLERANCES.get('robot_stop_m', 1.8))
+ROBOT_CLEAR_M = float(_TOLERANCES.get('robot_clear_m', 2.1))   # 멈춘 뒤 이만큼 멀어져야 다시 간다 (멈춤·출발 반복을 막는 여유)
+SLOT_TOLERANCE_M = float(_TOLERANCES.get('slot_tolerance_m', 0.02))  # 칸 설정 좌표와 씬의 IBC 자리 차이 허용 (팀 연결과 같은 값)
 LINK_TIMEOUT_SEC = 5.0                  # 노트북 끊김 판정 (실제 s). leak_response.launch.py FULL_CYCLE_LINK_TIMEOUT_SEC 와 같게
 LIFT_POSE_TOPIC = '/lift/robot_pose'    # leak_detector 가 이 자리를 누출 감시에서 가린다 (common.constants 형식)
 # 탱크를 들거나 내려놓는 칸 중심. leak_detector 가 그 둘레 배경을 다시 배운다 (common.constants.LIFT_LOAD_POSE_TOPIC)
@@ -46,9 +61,17 @@ MIN_TIMELINE_SPAN_SEC = 3600.0
 TIMELINE_END_SEC = 1.0e6
 
 
-def robot_too_close(distance_m: float, stopped: bool, stop_m: float = ROBOT_STOP_M,
-                    clear_m: float = ROBOT_CLEAR_M) -> bool:
-    """지게차를 세워야 하는지. 이미 세웠으면 clear_m 보다 멀어질 때까지 세워 둔다. 거리를 모르면(nan) 세운다."""
+def robot_too_close(distance_m: float, stopped: bool, stop_m: float = None,
+                    clear_m: float = None) -> bool:
+    """지게차를 세워야 하는지. 이미 세웠으면 clear_m 보다 멀어질 때까지 세워 둔다. 거리를 모르면(nan) 세운다.
+
+    stop_m/clear_m 을 생략하면 모듈 전역값(설정 파일에서 읽은 값)을 그때그때 쓴다.
+    clear 가 stop 이하인 잘못된 설정이면 안전 쪽으로 계속 세워 둔다.
+    """
+    stop_m = ROBOT_STOP_M if stop_m is None else stop_m
+    clear_m = ROBOT_CLEAR_M if clear_m is None else clear_m
+    if clear_m <= stop_m:
+        return True
     if not np.isfinite(distance_m):
         return True
     return distance_m < (clear_m if stopped else stop_m)
@@ -162,6 +185,79 @@ def _parts(repo: Path):
                 print(f'[지게차] 정지 뒤 다시 받은 단계로 이어 감: {command["action"]} → {command["target"]}')
                 self._halted = False
             super().execute(command, done)
+
+        def _retry_log(self, event, **details) -> None:
+            """재시도 기록을 사이클 jsonl 로그에도 남긴다. 로그 실패가 원래 오류를 가리지 않는다."""
+            try:
+                self.cycle._log(event, **details)
+            except Exception as error:
+                print(f'[지게차] ⚠ 재시도 로그 실패 ({event}): {error}')
+
+        def _loaded_retry_measure(self):
+            """짐 재시도 판정용 포크-탱크 오프셋(m)과 탱크 기울기(deg). 못 재면 None."""
+            offset = tilt = None
+            try:
+                if self._offset is not None:
+                    offset = float(np.linalg.norm(self._relative() - self._offset))
+                elif self._pickup is not None:
+                    tank = self.cycle._snapshot()[2]
+                    offset = float(np.linalg.norm(
+                        np.asarray(tank[:2], dtype=float) - np.asarray(self._pickup[:2], dtype=float)))
+            except Exception as error:
+                print(f'[지게차] ⚠ 포크-탱크 오프셋 측정 실패: {error}')
+            try:
+                tilt = float(self.cycle.tank_tilt_deg())
+            except Exception as error:
+                print(f'[지게차] ⚠ 탱크 기울기 측정 실패: {error}')
+            return offset, tilt
+
+        async def _backoff_unloaded(self) -> None:
+            """짐 없을 때 재시도 전에 통로까지 후진해 포크를 뺀다. 못 빼면 그대로 재시도한다."""
+            try:
+                axle, heading, _ = self.cycle._snapshot()
+                await self.cycle._retreat(axle, heading)
+            except Exception as error:
+                self._retry_log('stage_retry_backoff_failed', error=str(error))
+                print(f'[지게차] ⚠ 재시도 전 후진 실패, 그대로 재시도: {error}')
+
+        async def _perform(self, action, site):
+            """단계 재시도 래퍼. 짐 없을 때와 짐 있을 때의 허용 조건은 forklift_tolerances 참조."""
+            self.cycle.retry_slow = False
+            retries = 0
+            while True:
+                try:
+                    return await team._TeamDrive._perform(self, action, site)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    loaded = (action in ('lift', 'lower')
+                              or (action == 'drive' and self._sequence.carrying()))
+                    offset, tilt = self._loaded_retry_measure() if loaded else (None, None)
+                    if _TOLMOD is None:
+                        allowed, reason = False, 'tolerances_module_missing'
+                    else:
+                        allowed, reason = _TOLMOD.stage_retry_allowed(
+                            stage=action, loaded=loaded, retries_done=retries,
+                            tolerances=_TOLERANCES, fork_tank_offset_m=offset,
+                            tank_tilt_deg=tilt)
+                    details = {
+                        'attempt': retries + 1,
+                        'max_retries': int(_TOLERANCES.get('max_retries', 2)),
+                        'stage': f'{action}:{site}', 'loaded': loaded, 'reason': reason,
+                        'error': str(error), 'fork_tank_offset_m': offset, 'tank_tilt_deg': tilt,
+                    }
+                    if not allowed:
+                        self._retry_log('stage_retry_denied', **details)
+                        raise
+                    retries += 1
+                    self._retry_log('stage_retry', **details)
+                    print(f"[지게차] 단계 재시도 {retries}/{details['max_retries']} "
+                          f"({action}:{site}, {reason})")
+                    if loaded:
+                        # 느린 재시도: _lift_to 구간을 잘게 나눠 차로 속도를 절반으로 늦춘다.
+                        self.cycle.retry_slow = True
+                    else:
+                        await self._backoff_unloaded()
 
         def step(self):
             self._guard_robot()
@@ -408,7 +504,7 @@ def attach(repo, node):
     finally:
         sys.path.remove(str(team_dir))
     with NamedTemporaryFile(prefix='full-cycle-forklift-', suffix='.jsonl', delete=False) as log:
-        cycle = forklift_cycle.Cycle(log.name)
+        cycle = forklift_cycle.Cycle(log.name, tolerances=_TOLERANCES or None)
 
     def select_tank(tank_id):
         prim = stage.GetPrimAtPath(body_paths[tank_id])
