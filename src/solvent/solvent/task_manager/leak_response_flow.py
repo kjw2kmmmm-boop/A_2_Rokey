@@ -327,6 +327,8 @@ class _Incident:
     phase: str = ''
     valve_tank: str = ''
     valve_closed_verified: bool = False
+    # None은 기존 독립 Flow 호출 호환용. 통합 실행은 매니저가 명시한다.
+    valve_required: Optional[bool] = None
     area_m2: float = 0.0
     robot_pose: Optional[tuple] = None
     adjustments: int = 0
@@ -385,12 +387,13 @@ class LeakResponseFlow:
         return (bool(incident_id) and incident_id not in (self._closed_id, self.incident_id)
                 and self.state in (State.IDLE, State.DONE, State.FAILED))
 
-    def start(self, incident_id: str, regions: BoxTuple) -> bool:
+    def start(self, incident_id: str, regions: BoxTuple, *,
+              valve_required: Optional[bool] = None) -> bool:
         """새 사건을 맡는다. can_start 가 False 면 아무것도 하지 않고 False."""
         if not self.can_start(incident_id):
             return False
         bounding_box(regions)
-        self._incident = _Incident(incident_id, tuple(regions))
+        self._incident = _Incident(incident_id, tuple(regions), valve_required=valve_required)
         self.command, self.ui_stage, self.failure, self.detail = None, None, '', ''
         self._go(State.WAIT_INSPECT, '누출 사건 접수')
         return True
@@ -410,10 +413,12 @@ class LeakResponseFlow:
         self._incident.phase = phase
         if self.state == State.WAIT_INSPECT and phase == PHASE_INSPECT:
             self._go(State.WAIT_VALVE_ORDER, '누출원 확인 단계 시작')
-            if self._incident.valve_tank:
+            if self._incident.valve_tank or self._incident.valve_required is False:
                 self._after_wait()
-            else:
+            elif self._incident.valve_required is None:
                 self._issue(Op.WAIT, duration_sec=self.config.valve_order_wait_sec)
+            # IBC 사건은 밸브 대상이 확인될 때까지 움직이지 않는다.
+            # 주기 상태가 대상을 재전달하며, 매니저의 기존 단계 기한이 대기를 제한한다.
         elif self.state == State.WAIT_TOOL and phase == PHASE_TOOL:
             self._check_distance()
         elif self.state == State.WAIT_CLEANING:
@@ -474,6 +479,9 @@ class LeakResponseFlow:
             self._after_report(command, success, message)
         elif success:
             if command.op == Op.CLOSE_VALVE:
+                if self._incident.valve_required is True and not valve_closed_verified:
+                    self.fail('밸브 폐쇄 센서 확인 없음: 오염 면적으로 대체할 수 없음')
+                    return
                 self._incident.valve_closed_verified = valve_closed_verified
             self._incident.motion_failures = 0
             self._after_motion()
@@ -562,10 +570,18 @@ class LeakResponseFlow:
         item, recheck = self._incident, self.state == State.RECHECK
         rework_check = self.state == State.CHECK_DISTANCE and item.clean_attempt > 1
         if success and seen is not None:
-            seen = drop_specks(seen, self.config.min_region_m2, self.config.min_clean_coverage)
+            # 물리/격자 청소에서는 D455의 실제 잔류 면적을 다시 경계 상자 면적으로
+            # 판정하지 않는다. 영역과 격자가 서로 다른 오염을 가리키는 것도 방지한다.
+            if not self.config.grid_clean_enabled:
+                seen = drop_specks(seen, self.config.min_region_m2, self.config.min_clean_coverage)
             if recheck:
+                before = seen.verdict
                 seen = drop_under_body(seen, self.config.body_front_m, self.config.body_side_m,
                                        self.config.min_clean_coverage)
+                if (self.config.grid_clean_enabled and before == Verdict.REMAIN
+                        and seen.verdict == Verdict.CLEAN):
+                    # 가려진 바닥은 확인되지 않은 것이지 청결이 확인된 것이 아니다.
+                    seen = replace(seen, verdict=Verdict.UNKNOWN)
             if rework_check and seen.verdict == Verdict.CLEAN and (
                     seen.coverage < self.config.min_clean_coverage):
                 seen = replace(seen, verdict=Verdict.UNKNOWN)

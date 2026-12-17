@@ -636,3 +636,31 @@ def test_missing_pose_retries_observation_before_advancing():
     run.expect(Op.WAIT)
     run.expect(Op.VERIFY, observation=seen())
     assert run.flow.state == State.WATCH
+
+def test_explicit_ibc_assignment_never_moves_before_valve_target():
+    flow = LeakResponseFlow(FlowConfig(), lambda: 0.0)
+    assert flow.start('ibc', SPILL, valve_required=True)
+    for _ in range(20):
+        flow.on_phase('INSPECT_SOURCE')
+        assert flow.state == State.WAIT_VALVE_ORDER and flow.command is None
+    flow.on_valve_order('N_1')
+    assert flow.command.op == Op.CLOSE_VALVE
+    flow.on_result(flow.command.number, True, valve_closed_verified=False)
+    assert flow.state == State.FAILED and flow.command is None
+
+
+def test_explicit_non_ibc_assignment_skips_valve_wait():
+    flow = LeakResponseFlow(FlowConfig(), lambda: 0.0)
+    assert flow.start('other', SPILL, valve_required=False)
+    flow.on_phase('INSPECT_SOURCE')
+    assert flow.command.op == Op.FOLD
+
+
+def test_grid_residual_is_not_discarded_by_response_box_threshold():
+    run = Runner(grid_clean_enabled=True)
+    run.to_source_check()
+    small = Box(3.08, 5.12, 3.13, 5.18)  # 0.003 m²: vision REMAIN, legacy filter would erase
+    observation = seen(regions=(small,), area=0.003, coverage=1.0)
+    run.expect(Op.VERIFY, observation=observation)
+    assert run.flow.state == State.WATCH
+    assert run.flow.command.op == Op.WAIT

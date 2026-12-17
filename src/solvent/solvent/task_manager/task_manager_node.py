@@ -708,7 +708,18 @@ class TaskManagerNode(Node):
             leak_phase=status.leak_phase, incident_id=status.incident_id,
             dispatch_allowed=status.dispatch_allowed, safety_confirmed=status.safety_confirmed,
             tie_unresolved=status.tie_unresolved, recovery_blocker=status.recovery_blocker,
-            reason=status.reason)
+            reason=status.reason,
+            leak_valve_required=status.leak_valve_required,
+            leak_valve_target=status.leak_valve_target,
+            leak_clean_attempt=status.leak_clean_attempt)
+        origin = status.leak_event
+        if origin is not None:
+            msg.leak_event_id = origin.event_id
+            msg.leak_event_source = origin.camera_id
+            msg.leak_event_zone = origin.zone
+            box = origin.regions[0]
+            msg.leak_x_m = (box.x_min_m + box.x_max_m) / 2.0
+            msg.leak_y_m = (box.y_min_m + box.y_max_m) / 2.0
         msg.header.stamp = self.get_clock().now().to_msg()
         self.status_pub.publish(msg)
 

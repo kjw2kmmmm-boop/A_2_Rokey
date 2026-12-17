@@ -47,7 +47,7 @@ from solvent.common.constants import (
 from solvent.common.geometry import angle_difference, quaternion_to_yaw
 from solvent.nav.spill_names import ODOM
 from solvent.common.node_runner import run_node
-from solvent.common.payloads import leak_event, LEAK_STAGE_DETECTED
+from solvent.common.payloads import leak_event
 from solvent.common.ros_msgs import (
     make_pose_stamped, parse_json_string, require_positive, to_json_string,
 )
@@ -55,7 +55,7 @@ from solvent.common.watchdog import FreshnessWatch
 from solvent.task_manager.leak_response_flow import (
     Command, FlowConfig, LeakResponseFlow, Observation, Op, State, Verdict,
 )
-from solvent.task_manager.node_guards import LeakEventInput, parse_leak_event
+from solvent.task_manager.node_guards import LeakEventInput
 from solvent.task_manager.ros_names import (
     SAFETY_ACTION_TOPIC, SAFETY_STATUS_TOPIC, TASK_LEAK_REPORT_SERVICE,
 )
@@ -241,7 +241,6 @@ class LeakResponseNode(Node):
                 self.create_subscription(String, SIM_CLEAN_STATE_TOPIC, self._on_clean_state, 10)
         self.default_half_m = self._positive('default_spill_half_m', 0.25)
         self.status_watch = FreshnessWatch(self._positive('status_timeout_sec', 2.0))
-        self.latest_event: Optional[LeakEventInput] = None   # CCTV 가 마지막으로 알린 누출
         self.event: Optional[LeakEventInput] = None          # 지금 대응 중인 누출
         self.spills: dict = {}                               # event_id → CCTV 범위 (Box 튜플)
         self.call = None
@@ -253,7 +252,6 @@ class LeakResponseNode(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.create_subscription(SafetyStatus, SAFETY_STATUS_TOPIC, self._on_status, 10)
         self.create_subscription(SafetyAction, SAFETY_ACTION_TOPIC, self._on_action, 50)
-        self.create_subscription(String, LEAK_EVENT_TOPIC, self._on_leak_event, 20)
         self.create_subscription(UInt8, LEAK_CLEAN_PASSES_TOPIC, self._on_clean_passes, 10)
         self.create_subscription(SpillDetection, SPILL_DETECTION_TOPIC, self._on_spill, 20)
         self.event_pub = self.create_publisher(String, LEAK_EVENT_TOPIC, 10)
@@ -305,15 +303,6 @@ class LeakResponseNode(Node):
             return
         self.get_logger().info(f'청소 횟수 {msg.data}번으로 설정')
 
-    def _on_leak_event(self, msg: String) -> None:
-        data = parse_json_string(msg)
-        if data is None or data.get('stage') != LEAK_STAGE_DETECTED:
-            return                      # 이 노드가 보낸 단계 알림도 여기서 걸러진다
-        try:
-            self.latest_event = parse_leak_event(msg.data)
-        except ValueError as error:
-            self.get_logger().warn(f'위치를 쓸 수 없는 누출 이벤트: {error}')
-
     def _on_spill(self, msg: SpillDetection) -> None:
         if msg.header.frame_id != MAP_FRAME or not msg.regions:
             return
@@ -332,42 +321,39 @@ class LeakResponseNode(Node):
             if self.flow.state != State.IDLE:
                 self._abort(f'매니저가 누출 대응을 끝냄 (mode={msg.mode}): {msg.reason}')
             return
-        if msg.mode == SafetyStatus.MODE_LEAK_RESPONSE:
-            self._maybe_start(msg.incident_id)
-        self.flow.on_phase(msg.leak_phase)
-
-    def _maybe_start(self, incident_id: str) -> None:
-        if not self.flow.can_start(incident_id):
+        if self.flow.active and self.flow.incident_id != msg.incident_id:
+            self._abort('대응 중 매니저 사건 ID 변경')
             return
-        event = self.latest_event
-        if event is None:
-            self.get_logger().error(f'[incident={incident_id}] 누출 위치를 받지 못해 출발할 수 없음',
+        if msg.mode == SafetyStatus.MODE_LEAK_RESPONSE:
+            self._maybe_start(msg)
+        if self.flow.incident_id != msg.incident_id:
+            return
+        # 상태 스냅샷의 사건·대상·회차가 함께 오므로 action/status 도착 순서에 의존하지 않는다.
+        if msg.leak_phase == 'INSPECT_SOURCE' and msg.leak_valve_target:
+            self.flow.on_valve_order(msg.leak_valve_target)
+        self.flow.on_phase(msg.leak_phase)
+        if msg.leak_phase == 'CLEANING' and msg.leak_clean_attempt:
+            self.flow.on_clean_order(msg.leak_clean_attempt)
+
+    def _maybe_start(self, msg: SafetyStatus) -> None:
+        if not self.flow.can_start(msg.incident_id):
+            return
+        if not msg.leak_event_id or not all(map(math.isfinite, (msg.leak_x_m, msg.leak_y_m))):
+            self.get_logger().error(f'[incident={msg.incident_id}] 매니저가 확정한 누출 위치 대기',
                                     throttle_duration_sec=5.0)
             return
+        event = LeakEventInput(msg.leak_event_id, msg.leak_event_source, msg.leak_event_zone,
+                               msg.leak_x_m, msg.leak_y_m)
         half = self.default_half_m
         regions = self.spills.get(event.event_id) or (
             Box(event.x_m - half, event.y_m - half, event.x_m + half, event.y_m + half),)
-        self.flow.start(incident_id, regions)
+        self.flow.start(msg.incident_id, regions, valve_required=msg.leak_valve_required)
         self.event, self.sent_stage, self.stop_requested = event, None, False
 
     def _on_action(self, msg: SafetyAction) -> None:
-        if msg.kind in STOP_KINDS:
-            if msg.target == MASTER_ROBOT_ID and self.flow.active:
-                self._abort(f'정지 지시: {msg.reason}')
-            return
-        if msg.kind not in (SafetyAction.KIND_CLOSE_IBC_VALVE, SafetyAction.KIND_START_CLEANING):
-            return
-        self._maybe_start(msg.incident_id)     # 지시가 상태보다 먼저 올 수 있다
-        if self.flow.incident_id != msg.incident_id:
-            self.get_logger().warn(f'[incident={msg.incident_id}] 맡지 않은 사건의 지시라 무시')
-        elif msg.kind == SafetyAction.KIND_CLOSE_IBC_VALVE:
-            self.flow.on_valve_order(msg.target)
-        else:
-            attempt = attempt_from_action_id(msg.action_id)
-            if attempt is None:
-                self.flow.fail(f'청소 회차를 알 수 없음: {msg.action_id}')
-            else:
-                self.flow.on_clean_order(attempt)
+        # 정지는 지연 없이 적용한다. 밸브·청소 지시는 주기 상태에서 동일 사건 기준으로 받는다.
+        if msg.kind in STOP_KINDS and msg.target == MASTER_ROBOT_ID and self.flow.active:
+            self._abort(f'정지 지시: {msg.reason}')
 
     # ── 주기 처리 ────────────────────────────────────────
     def _tick(self) -> None:
@@ -386,7 +372,7 @@ class LeakResponseNode(Node):
         command, self.call, self.call_command = self.call_command, None, None
         success, message, payload = reply
         observation = None
-        valve_closed_verified = (command.op == Op.CLOSE_VALVE and success
+        valve_closed_verified = (command.op == Op.CLOSE_VALVE and success and payload is not None
                                  and payload.valve_id == valve_id_for_tank(command.tank_id)
                                  and math.isfinite(payload.valve_angle_rad))
         if command.op == Op.VERIFY and success:

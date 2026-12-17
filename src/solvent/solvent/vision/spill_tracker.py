@@ -145,6 +145,7 @@ class _Incident:
     clean_confirmed: bool = False
     closed_stamp_sec: Optional[float] = None
     camera_ids: set[str] = field(default_factory=set)
+    origin: Optional[Detection] = None
 
 
 class SpillTracker:
@@ -201,6 +202,11 @@ class SpillTracker:
         """해당 사건이 열려 있고 마지막 CV 재확인이 CLEAN이면 True."""
         incident = self._open(incident_id)
         return incident is not None and incident.clean_confirmed
+
+    def origin_detection(self, incident_id: str) -> Optional[Detection]:
+        """사건을 처음 만든 감지. 뒤늦은 다른 CCTV 이벤트로 바꾸지 않는다."""
+        incident = self._open(incident_id)
+        return None if incident is None else incident.origin
 
     def inspection_regions(self, incident_id: str) -> tuple[Box, ...]:
         """열린 사건의 현재 오염 영역을 여유 거리 없이 반환한다."""
@@ -269,7 +275,7 @@ class SpillTracker:
         self._next_number += 1
         self._incidents[incident_id] = _Incident(
             incident_id, detection.zone, detection.regions, detection.stamp_sec, {key},
-            detection.regions, camera_ids={detection.camera_id})
+            detection.regions, camera_ids={detection.camera_id}, origin=detection)
         if self._active_id is None:
             self._active_id = incident_id
             return DetectionResult(True, incident_id, True, '새 유출')

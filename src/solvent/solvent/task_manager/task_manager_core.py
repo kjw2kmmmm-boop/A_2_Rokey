@@ -207,6 +207,10 @@ class CoreStatus:
     tie_unresolved: bool
     recovery_blocker: str
     reason: str
+    leak_event: Optional[Detection] = None
+    leak_valve_required: bool = False
+    leak_valve_target: str = ''
+    leak_clean_attempt: int = 0
 
 
 @dataclass
@@ -972,7 +976,11 @@ class TaskManagerCore:
             supervisor.incident_id or '', supervisor.dispatch_allowed(now_sec),
             supervisor.safety_confirmed(now_sec), supervisor.tie_unresolved,
             self._recovery_blocker(now_sec) if supervisor.mode == SafetyMode.RECOVERING else '',
-            supervisor.reason)
+            supervisor.reason,
+            leak_event=self.tracker.origin_detection(supervisor.incident_id or ''),
+            leak_valve_required=supervisor.cause == LeakCause.IBC_VALVE,
+            leak_valve_target=self._valve_targets.get(supervisor.incident_id or '', ''),
+            leak_clean_attempt=supervisor.cleaning_attempts if supervisor.incident_id else 0)
 
     # ---- 내부 ----------------------------------------------------------------
     def _start_job(self, assignment: Assignment, now_sec: float) -> None:
