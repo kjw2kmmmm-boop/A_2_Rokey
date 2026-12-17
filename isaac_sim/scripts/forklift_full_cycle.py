@@ -455,6 +455,17 @@ def _apply_fixed_ibc_mass(repo, stage, tank_paths):
         print(f'[지게차] IBC 질량 고정 {key}: {before} → {mass_kg:.1f} kg ({root})')
 
 
+DEMO_SCENE = 'isaac_sim/scenes/demo_final.usda'   # 1차 시연 최종 조립 씬 (2026-12-18 사용자 결정)
+
+
+def _require_demo_scene(stage, repo) -> None:
+    """시연은 최종 조립 씬에서만 돈다. 다른 씬이면 시작하지 않는다 (씬·에셋 혼선 방지)."""
+    opened = Path(stage.GetRootLayer().realPath or '').resolve()
+    expected = (Path(repo) / DEMO_SCENE).resolve()
+    if opened != expected:
+        raise RuntimeError(f'시연 씬이 아님: {opened} (이 씬을 열 것: {expected})')
+
+
 def attach(repo, node):
     """재생 중에 부른다. 팀 지게차를 Task 연결에 붙이고 핸들을 돌려준다. 준비가 안 됐으면 예외."""
     from types import SimpleNamespace
@@ -471,6 +482,7 @@ def attach(repo, node):
 
     context, timeline = omni.usd.get_context(), omni.timeline.get_timeline_interface()
     stage = context.get_stage()
+    _require_demo_scene(stage, repo)
     if not timeline.is_playing():
         raise RuntimeError('재생 중이 아님')
     if not stage.GetPrimAtPath(FORKLIFT_PATH + '/body'):
