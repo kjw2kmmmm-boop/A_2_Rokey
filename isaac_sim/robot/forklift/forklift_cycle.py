@@ -15,6 +15,8 @@ from isaacsim.core.utils.types import ArticulationAction
 
 from forklift_isaac import IsaacForklift, Waypoint
 import forklift_lane as lane
+from forklift_tolerances import (classify_dock_error, load_tolerances, tilt_deg_from_up,
+                                 validate_tolerances)
 
 # 제자리 회전: 3°에서 멈추면 늘 한쪽으로 2.9° 치우쳐 끝났다(2026-12-13 반복 시험 9회).
 TURN_TOLERANCE_DEG = 2.0
@@ -53,6 +55,55 @@ STEER_SETTLE_TOLERANCE_DEG = 3.0
 # 회전 직후 조향 바퀴가 85° 근처에 남아 반대쪽 30°대까지 돌릴 수 있다(85° 이동에 약 2 s 관측).
 STEER_SETTLE_TIMEOUT_S = 5.0
 
+# 허용오차·중단 기준·정지거리는 설정 파일(isaac_sim/config/forklift_tolerances.yaml)에서 읽는다.
+# 기본 파일 값이 위 상수와 같아 기본 동작은 바뀌지 않고, 파일이 없으면 위 상수대로 동작한다.
+try:
+    _IMPORT_TOLERANCES = load_tolerances()
+except Exception as _tol_error:  # 잘못된 설정으로 시험이 조용히 다른 값으로 도는 것을 막는다
+    print(f"[지게차 허용오차] 설정 로딩 실패, 기본값 사용: {_tol_error}")
+    from forklift_tolerances import DEFAULT_TOLERANCES as _DEFAULT_TOLERANCES
+    _IMPORT_TOLERANCES = dict(_DEFAULT_TOLERANCES)
+
+_T = _IMPORT_TOLERANCES
+TURN_TOLERANCE_DEG = float(_T['turn_tolerance_deg'])
+TURN_SPEED_FAR = float(_T['turn_speed_far'])
+TURN_SPEED_NEAR = float(_T['turn_speed_near'])
+TURN_SPEED_FINE = float(_T['turn_speed_fine'])
+TURN_FINE_DEG = float(_T['turn_fine_deg'])
+TURN_ABORT_DISPLACEMENT_M = float(_T['turn_abort_displacement_m'])
+SETTLE_SEC = float(_T['settle_sec'])
+DOCK_AXLE_TO_PALLET_M = float(_T['dock_axle_to_pallet_m'])
+DOCK_FINAL_LATERAL_M = float(_T['dock_final_lateral_m'])
+DOCK_FINAL_HEADING_DEG = float(_T['dock_final_heading_deg'])
+DOCK_GATE_LATERAL_M = float(_T['dock_gate_lateral_m'])
+DOCK_GATE_HEADING_DEG = float(_T['dock_gate_heading_deg'])
+DOCK_FORK_CONTACT_REMAINING_M = float(_T['dock_fork_contact_remaining_m'])
+DOCK_GATE_MARGIN_M = float(_T['dock_gate_margin_m'])
+DOCK_PALLET_PRESENT_M = float(_T['dock_pallet_present_m'])
+DOCK_ABORT_LATERAL_M = float(_T['dock_abort_lateral_m'])
+DOCK_ABORT_HEADING_DEG = float(_T['dock_abort_heading_deg'])
+DOCK_RECOVER_LATERAL_M = float(_T['dock_recover_lateral_m'])
+DOCK_RECOVER_HEADING_DEG = float(_T['dock_recover_heading_deg'])
+DOCK_BACKOFF_M = float(_T['dock_backoff_m'])
+DOCK_AISLE_CENTER_Y_M = float(_T['dock_aisle_center_y_m'])
+DOCK_AISLE_CLEARANCE_M = float(_T['dock_aisle_clearance_m'])
+DOCK_MAX_ATTEMPTS = int(_T['dock_max_attempts'])
+DOCK_MIN_SPEED = float(_T['dock_min_speed'])
+DOCK_MAX_SPEED = float(_T['dock_max_speed'])
+DOCK_STOP_M = float(_T['dock_stop_m'])
+DOCK_CONTROL_PERIOD_S = float(_T['dock_control_period_s'])
+DOCK_PASS_TIMEOUT_S = float(_T['dock_pass_timeout_s'])
+AISLE_MAX_SPEED = float(_T['aisle_max_speed'])
+AISLE_APPROACH_DEG = float(_T['aisle_approach_deg'])
+AISLE_ABORT_LATERAL_M = float(_T['aisle_abort_lateral_m'])
+AISLE_ABORT_HEADING_DEG = float(_T['aisle_abort_heading_deg'])
+STEER_SETTLE_TOLERANCE_DEG = float(_T['steer_settle_tolerance_deg'])
+STEER_SETTLE_TIMEOUT_S = float(_T['steer_settle_timeout_s'])
+MAX_RETRIES = int(_T['max_retries'])
+LOADED_RETRY_MAX_OFFSET_M = float(_T['loaded_retry_max_fork_tank_offset_m'])
+LOADED_RETRY_MAX_TILT_DEG = float(_T['loaded_retry_max_tank_tilt_deg'])
+LOADED_RETRY_LIFT_STEPS = int(_T['loaded_retry_lift_steps'])
+
 
 class CycleForklift(IsaacForklift):
     direct_control = False
@@ -66,8 +117,12 @@ class CycleForklift(IsaacForklift):
 
 
 class Cycle:
-    def __init__(self, log_path):
+    def __init__(self, log_path, tolerances=None):
         self.log_path = Path(log_path)
+        # tolerances 를 주면 임포트 때 읽은 설정 위에 그 dict 를 덮는다 (시험 실행기).
+        self.tolerances = (validate_tolerances({**_IMPORT_TOLERANCES, **tolerances})
+                           if tolerances else dict(_IMPORT_TOLERANCES))
+        self.retry_slow = False
         self.phase = "initialization"
         self.driver = CycleForklift()
         self.stage = self.driver.stage
@@ -91,6 +146,18 @@ class Cycle:
         self.lift = np.array([self.art.get_dof_index("lift_joint")])
         self.driver.set_obstacle(False)
         self.task = None
+
+    def _tol(self, key):
+        """이 사이클의 허용오차 값. __init__ 을 거치지 않은 인스턴스도 임포트 기본값으로 동작한다."""
+        tolerances = getattr(self, 'tolerances', None) or _IMPORT_TOLERANCES
+        return tolerances[key]
+
+    def tank_tilt_deg(self):
+        """탱크 위쪽이 연직에서 기울어진 각도 (deg). 짐 있을 때 단계 재시도 판정용."""
+        self._check()
+        pose = UsdGeom.XformCache().GetLocalToWorldTransform(self.tank)
+        up = pose.TransformDir(Gf.Vec3d(0, 0, 1))
+        return tilt_deg_from_up((float(up[0]), float(up[1]), float(up[2])))
 
     def _log(self, event, **details):
         record = {"time": round(time.time(), 3), "sim_time_s": self.timeline.get_current_time(), "phase": self.phase,
@@ -163,7 +230,11 @@ class Cycle:
             )
             stable_samples = stable_samples + 1 if stable else 0
             if stable_samples >= 3:
-                self._log("vehicle_still", reason=reason, **measured)
+                # 오차 판정 전에 멈춘 뒤 settle_sec 더 기다려 관성·쏠림이 잦은 뒤 잰다.
+                settle_sec = float(self._tol('settle_sec'))
+                if settle_sec > 0:
+                    await asyncio.sleep(settle_sec)
+                self._log("vehicle_still", reason=reason, settle_sec=settle_sec, **self._measurements())
                 return
             previous_axle = axle
             await asyncio.sleep(0.1)
@@ -183,7 +254,7 @@ class Cycle:
             axle_start, forward, _ = self._snapshot()
             initial = math.atan2(forward[1], forward[0])
             error = math.atan2(math.sin(target - initial), math.cos(target - initial))
-            if abs(error) < math.radians(TURN_TOLERANCE_DEG):
+            if abs(error) < math.radians(float(self._tol('turn_tolerance_deg'))):
                 return
             steer = math.copysign(math.radians(85), error)
             self.driver._apply(0.0, steer)
@@ -197,21 +268,21 @@ class Cycle:
                 yaw = math.atan2(forward[1], forward[0])
                 error = math.atan2(math.sin(target - yaw), math.cos(target - yaw))
                 shift = float(np.linalg.norm(axle - axle_start))
-                if shift > 0.28:
+                if shift > float(self._tol('turn_abort_displacement_m')):
                     self._log("turn_displacement_exceeded", target_deg=target_deg,
                               start_axle_xy_m=axle_start.tolist(), shift_m=shift,
                               error_deg=math.degrees(error), **self._measurements())
-                    raise RuntimeError("회전 중 전륜 기준점 이동이 0.28 m를 초과했습니다.")
-                if abs(error) < math.radians(TURN_TOLERANCE_DEG):
+                    raise RuntimeError("회전 중 전륜 기준점 이동이 중단 기준을 초과했습니다.")
+                if abs(error) < math.radians(float(self._tol('turn_tolerance_deg'))):
                     self._log("turn_complete", target_deg=target_deg,
                               error_deg=math.degrees(error), **self._measurements())
                     return
                 if abs(error) > math.radians(15):
-                    speed = TURN_SPEED_FAR
-                elif abs(error) > math.radians(TURN_FINE_DEG):
-                    speed = TURN_SPEED_NEAR
+                    speed = float(self._tol('turn_speed_far'))
+                elif abs(error) > math.radians(float(self._tol('turn_fine_deg'))):
+                    speed = float(self._tol('turn_speed_near'))
                 else:
-                    speed = TURN_SPEED_FINE
+                    speed = float(self._tol('turn_speed_fine'))
                 # 지나치면 조향을 반대로 170° 돌리는 대신 같은 조향각으로 후진해 되돌린다.
                 self.driver._apply(math.copysign(speed, error * steer), steer)
                 await asyncio.sleep(0.05)
@@ -227,7 +298,9 @@ class Cycle:
         index = self.lift[0]
         start = float(self.art.get_joint_positions()[index])
         self._log("lift_start", action=action, target_m=target, **self._measurements())
-        for z in np.linspace(start, target, 41)[1:]:
+        # 짐 있을 때 재시도에서는 구간을 잘게 나눠 천천히 움직인다 (loaded_retry_lift_steps).
+        steps = int(self._tol('loaded_retry_lift_steps')) if getattr(self, 'retry_slow', False) else 41
+        for z in np.linspace(start, target, steps)[1:]:
             self._check()
             self.art.apply_action(ArticulationAction(
                 joint_positions=np.array([z]), joint_indices=self.lift))
@@ -266,13 +339,13 @@ class Cycle:
     async def _settle_steer(self, steer):
         """Swing the rear wheel to the first command before rolling (it starts near ±85°)."""
         index = self.driver.swivel[0]
-        deadline = asyncio.get_running_loop().time() + STEER_SETTLE_TIMEOUT_S
+        deadline = asyncio.get_running_loop().time() + float(self._tol('steer_settle_timeout_s'))
         while asyncio.get_running_loop().time() < deadline:
             self.driver._apply(0.0, steer)
             actual = float(self.art.get_joint_positions()[index])
-            if abs(actual - steer) <= math.radians(STEER_SETTLE_TOLERANCE_DEG):
+            if abs(actual - steer) <= math.radians(float(self._tol('steer_settle_tolerance_deg'))):
                 return
-            await asyncio.sleep(DOCK_CONTROL_PERIOD_S)
+            await asyncio.sleep(float(self._tol('dock_control_period_s')))
         raise RuntimeError("도킹 전 조향각이 명령에 도달하지 않았습니다.")
 
     async def _follow_lane(self, target, forward, stop_remaining, *, reverse=False,
@@ -286,6 +359,8 @@ class Cycle:
         more than abort_lateral_m / abort_heading_deg stops the vehicle with an error.
         """
         approach = math.radians(approach_deg)
+        if getattr(self, 'retry_slow', False):
+            max_speed = max_speed * 0.5  # 짐 있을 때 재시도는 차로 속도를 절반으로 늦춘다
         self._log("lane_start", target_xy_m=list(map(float, target)), reverse=reverse,
                   stop_remaining_m=float(stop_remaining), **self._measurements())
         self.driver.direct_control = True
@@ -343,33 +418,49 @@ class Cycle:
         docking fails (the caller stops the task).
         """
         _, heading, pallet = self._snapshot()
-        if float(heading @ forward) < math.cos(math.radians(DOCK_ABORT_HEADING_DEG)):
-            raise RuntimeError("도킹 방향 오차가 12°를 넘습니다.")
+        if float(heading @ forward) < math.cos(
+                math.radians(float(self._tol('dock_abort_heading_deg')))):
+            raise RuntimeError("도킹 방향 오차가 중단 기준을 넘습니다.")
         pallet_xy = np.asarray(pallet_xy, dtype=float)
-        pallet_present = float(np.linalg.norm(pallet[:2] - pallet_xy)) < DOCK_PALLET_PRESENT_M
+        pallet_present = float(np.linalg.norm(pallet[:2] - pallet_xy)) < float(
+            self._tol('dock_pallet_present_m'))
         if pallet_present:
             # 인양: 칸 중심이 아니라 실제 IBC 중심선으로 들어가야 포크가 팔레트를 밀지 않는다.
             pallet_xy = np.asarray(pallet[:2], dtype=float)
-        target = pallet_xy - DOCK_AXLE_TO_PALLET_M * forward
+        target = pallet_xy - float(self._tol('dock_axle_to_pallet_m')) * forward
         backoff_limit = lane.max_backoff_remaining(
-            target, forward, DOCK_AISLE_CENTER_Y_M, DOCK_AISLE_CLEARANCE_M)
-        for attempt in range(1, DOCK_MAX_ATTEMPTS + 1):
+            target, forward, float(self._tol('dock_aisle_center_y_m')),
+            float(self._tol('dock_aisle_clearance_m')))
+        max_attempts = int(self._tol('dock_max_attempts'))
+        for attempt in range(1, max_attempts + 1):
             result = await self._follow_lane(target, forward, 0.0, guard_contact=pallet_present)
             error = self._lane_error(target, forward)
-            if result == "arrived" and lane.within(
-                    error, DOCK_FINAL_LATERAL_M, math.radians(DOCK_FINAL_HEADING_DEG)):
+            classification = classify_dock_error(
+                error.lateral_m, math.degrees(error.heading_rad), self.tolerances
+                if getattr(self, 'tolerances', None) else _IMPORT_TOLERANCES)
+            if result == "arrived" and classification == 'ok':
                 self._log("dock_complete", attempt=attempt, lateral_m=error.lateral_m,
                           heading_deg=math.degrees(error.heading_rad), **self._measurements())
                 return
+            if classification == 'abort':
+                # 보정 구간(recover_* 이하)을 넘는 오차는 후진·재정렬로 되돌리지 않고 중단한다.
+                self._log("dock_abort", attempt=attempt, reason=result or "final_out_of_tolerance",
+                          classification=classification,
+                          lateral_m=error.lateral_m,
+                          heading_deg=math.degrees(error.heading_rad), **self._measurements())
+                raise RuntimeError(
+                    f"도킹 오차가 중단 구간입니다(시도 {attempt}): 옆 {error.lateral_m:+.3f} m, "
+                    f"방향 {math.degrees(error.heading_rad):+.1f}°")
             self._log("dock_retry", attempt=attempt, reason=result or "final_out_of_tolerance",
+                      classification=classification,
                       lateral_m=error.lateral_m, heading_deg=math.degrees(error.heading_rad),
                       **self._measurements())
-            if attempt == DOCK_MAX_ATTEMPTS:
+            if attempt == max_attempts:
                 break
-            back_to = min(error.remaining_m + DOCK_BACKOFF_M, backoff_limit)
-            if back_to > error.remaining_m + DOCK_STOP_M:
+            back_to = min(error.remaining_m + float(self._tol('dock_backoff_m')), backoff_limit)
+            if back_to > error.remaining_m + float(self._tol('dock_stop_m')):
                 await self._follow_lane(target, forward, back_to, reverse=True)
-        raise RuntimeError(f"도킹 정렬 실패({DOCK_MAX_ATTEMPTS}회): 옆 {error.lateral_m:+.3f} m, "
+        raise RuntimeError(f"도킹 정렬 실패({max_attempts}회): 옆 {error.lateral_m:+.3f} m, "
                            f"방향 {math.degrees(error.heading_rad):+.1f}°")
 
     async def _pickup(self, xy, forward):
@@ -412,10 +503,11 @@ class Cycle:
             await self._pivot(0 if dx > 0 else 180)
             aisle_dir = np.array([1.0 if dx > 0 else -1.0, 0.0])
             await self._follow_lane(
-                np.array([xy[0], DOCK_AISLE_CENTER_Y_M]), aisle_dir, 0.0,
-                max_speed=AISLE_MAX_SPEED, approach_deg=AISLE_APPROACH_DEG,
-                abort_lateral_m=AISLE_ABORT_LATERAL_M,
-                abort_heading_deg=AISLE_ABORT_HEADING_DEG)
+                np.array([xy[0], float(self._tol('dock_aisle_center_y_m'))]), aisle_dir, 0.0,
+                max_speed=float(self._tol('aisle_max_speed')),
+                approach_deg=float(self._tol('aisle_approach_deg')),
+                abort_lateral_m=float(self._tol('aisle_abort_lateral_m')),
+                abort_heading_deg=float(self._tol('aisle_abort_heading_deg')))
         await self._pivot(90 if forward[1] > 0 else -90)
 
     def _slot_position(self, name):
