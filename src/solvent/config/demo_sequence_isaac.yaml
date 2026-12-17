@@ -1,0 +1,10 @@
+# demo_sequence 를 Isaac 풀사이클(forklift_full_cycle.py)과 붙일 때 demo_sequence.yaml 뒤에 덧붙인다.
+#   ros2 run solvent demo_sequence --ros-args --params-file .../demo_sequence.yaml --params-file .../demo_sequence_isaac.yaml
+# Isaac 브리지(task_ros_bridge._check_run)는 run_id 가 자기 RUN_ID 와 같은 명령만 받고, 지게차 명령은
+# 자기 프레임(forklift_full_cycle.LIFT_POSE_FRAME = 'map')만 받는다. leak_response.launch.py 의
+# FULL_CYCLE_RUN_ID 와 같은 값이다.
+demo_sequence:
+  ros__parameters:
+    run_id: full-cycle
+    lift_goal_frame_id: map
+    use_sim_time: true

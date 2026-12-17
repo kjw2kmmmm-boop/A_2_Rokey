@@ -224,7 +224,10 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         self._home_frame = str(params['home_frame_id'])
         share_config = _share_config_path(str(params['facility_slots_file']))
         slots = load_facility_slots(share_config)
-        self._slots_pose = {name: (s.frame_id, s.x_m, s.y_m, s.yaw_rad) for name,
+        # Isaac 풀사이클 브리지는 frame_id 가 자기 프레임('map')인 지게차 명령만 받는다.
+        # task_manager 도 forklift:=isaac 에서 frame_id 를 'map' 으로 덮어쓴다 (leak_response.launch.py)
+        goal_frame = str(params['lift_goal_frame_id'])
+        self._slots_pose = {name: (goal_frame or s.frame_id, s.x_m, s.y_m, s.yaw_rad) for name,
                             s in slots.items()}
         self._slots_pose['lift_initial'] = (
             self._home_frame, self._lift_initial_xy[0], self._lift_initial_xy[1],
@@ -299,6 +302,7 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         # (108, 2026-12-17 launch_1217_215338). 빈 문자열이면 확인하지 않는다 (Nav2 없는 mock).
         values['nav2_lifecycle_node'] = str(d('nav2_lifecycle_node', 'bt_navigator').value)
         values['home_frame_id'] = str(d('home_frame_id', 'map').value)
+        values['lift_goal_frame_id'] = str(d('lift_goal_frame_id', '').value)  # 빈 값: 칸 파일 프레임
         values['facility_slots_file'] = str(d('facility_slots_file', FACILITY_SLOTS_FILE).value)
         return values
 
