@@ -480,7 +480,8 @@ class LeakScenario:
         diameter, _area = self._size()
         state = {'reply_id': reply_id, 'success': success, 'message': message,
                  'active': self.controller is not None,
-                 'leaking': self.growing and self.valve_opened,
+                 'leaking': (self.growing and self.valve_opened and self.valve_angle_deg is not None
+                             and self.valve_angle_deg >= -START_ANGLE_DEG),
                  'valve_id': self.valve_id, 'valve_angle_deg': self.valve_angle_deg,
                  'waiting_for_valve': self.growing and not self.valve_opened,
                  'stop_reason': self.stop_reason,

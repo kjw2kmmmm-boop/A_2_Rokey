@@ -30,12 +30,13 @@ class Runner:
         self.flow = LeakResponseFlow(FlowConfig(**config), lambda: 0.0)
         assert self.flow.start('run-spill-1', SPILL)
 
-    def expect(self, op, success=True, message='', observation=None):
+    def expect(self, op, success=True, message='', observation=None, *, valve_closed_verified=False):
         """다음 명령이 op 인지 보고 결과를 준다."""
         command = self.flow.command
         assert command is not None, f'{op} 를 기다렸는데 명령 없음 ({self.flow.state})'
         assert command.op == op, f'{op} 를 기다렸는데 {command.op} ({self.flow.state})'
-        self.flow.on_result(command.number, success, message, observation)
+        self.flow.on_result(command.number, success, message, observation,
+                            valve_closed_verified=valve_closed_verified)
         return command
 
     def to_source_check(self):
@@ -113,7 +114,6 @@ def test_valve_is_closed_before_approach():
     run = Runner()
     run.flow.on_phase('INSPECT_SOURCE')
     run.flow.on_valve_order('N_1')
-    run.expect(Op.WAIT)
     assert run.expect(Op.CLOSE_VALVE, success=False, message='손잡이 놓침').tank_id == 'N_1'
     assert run.flow.state == State.FAILED
     assert run.flow.command is None
@@ -209,7 +209,7 @@ def test_only_specks_left_needs_enough_view(coverage, expected):
     result = Observation(Verdict.REMAIN, MEASURED[1:], 0.003, coverage=coverage)
     assert drop_specks(result, 0.006, 0.9).verdict == expected
     unseen = Observation(Verdict.UNKNOWN, coverage=coverage)
-    assert drop_specks(unseen, 0.006, 0.9).verdict == expected
+    assert drop_specks(unseen, 0.006, 0.9).verdict == Verdict.UNKNOWN
 
 
 def test_failed_motion_is_tried_once_more_then_fails():
@@ -561,7 +561,7 @@ def test_recheck_after_first_half_looks_at_whole_spill_unless_one_pass(passes, f
     recheck = run.flow.command
     assert recheck.op == Op.VERIFY
     far = max(region.y_max_m for region in recheck.regions)
-    assert far == pytest.approx(far_edge_m + FlowConfig().verify_margin_m)
+    assert far == pytest.approx(far_edge_m)
 
 
 def test_clean_passes_must_be_one_or_two():
@@ -587,3 +587,52 @@ def test_response_requires_home_arrival_and_stop_when_enabled(arrived):
     assert run.expect(Op.REPORT).report == Report.MASTER_RETURNED
     assert run.flow.state == State.DONE
     assert run.flow.ui_stage == 'done'
+
+
+
+@pytest.mark.parametrize('verified', [False, True])
+def test_source_watch_only_skipped_on_verified_valve_closure(verified):
+    run = Runner(grid_clean_enabled=True)
+    # 지시가 상태보다 먼저 도착해도 1초 타이머가 필요 없다.
+    run.flow.on_valve_order('N_1')
+    run.flow.on_phase('INSPECT_SOURCE')
+    run.expect(Op.CLOSE_VALVE, valve_closed_verified=verified)
+    for op in (Op.FOLD, Op.APPROACH, Op.LOOK):
+        run.expect(op)
+    assert run.flow.command.include_grid is verified
+    grid = object()
+    observation = Observation(Verdict.REMAIN, SPILL, .07, robot_at(.8), grid=grid)
+    run.expect(Op.VERIFY, observation=observation)
+    if not verified:
+        run.expect(Op.WAIT)
+        run.expect(Op.VERIFY, observation=observation)
+    assert run.expect(Op.REPORT).report == Report.SOURCE_RESOLVED
+    run.flow.on_phase('AWAIT_TOOL')
+    if not verified:
+        # 이전 검사가 요약뿐이어도 팔을 접거나 카메라 자세를 다시 잡지는 않는다.
+        assert run.flow.command.op == Op.VERIFY and run.flow.command.include_grid
+        run.expect(Op.VERIFY, observation=observation)
+    assert run.expect(Op.REPORT).report == Report.TOOL_READY
+    run.flow.on_phase('CLEANING')
+    run.flow.on_clean_order(1)
+    assert run.flow.command.op == Op.CLEAN and run.flow.command.grid is grid
+
+
+def test_recheck_keeps_residue_crossing_the_body_edge():
+    run = Runner()
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    crossing_body = Box(2.95, 4.75, 3.25, 4.88)
+    run.expect(Op.VERIFY, observation=seen(regions=(crossing_body,), coverage=1.0))
+    assert run.flow.command.verdict == Verdict.REMAIN
+    assert run.flow.command.regions == (crossing_body,)
+
+
+def test_missing_pose_retries_observation_before_advancing():
+    run = Runner(max_checks=2)
+    run.to_source_check()
+    run.expect(Op.VERIFY, observation=Observation(Verdict.REMAIN, SPILL, .07))
+    assert run.flow.state == State.CHECK
+    run.expect(Op.WAIT)
+    run.expect(Op.VERIFY, observation=seen())
+    assert run.flow.state == State.WATCH

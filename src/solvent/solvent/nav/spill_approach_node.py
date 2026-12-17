@@ -36,7 +36,7 @@ from rclpy.signals import SignalHandlerOptions
 from solvent.common.constants import MAP_FRAME, NAVIGATE_TO_SPILL_ACTION
 from solvent.common.ros_msgs import require_positive
 from solvent.nav.spill_approach_plan import approach_radius, disk_from_regions, smallest_gap
-from solvent.nav.spill_boundary import bounds_from_regions, circle_for_regions, edge_reference
+from solvent.nav.spill_boundary import bounds_from_regions, circle_for_regions
 from solvent.nav.spill_geometry import clear_segment, Disk
 from solvent.nav.spill_navigation_node import MotionResult, SpillNavigationNode
 from solvent_interfaces.action import NavigateToSpill
@@ -68,8 +68,6 @@ class SpillApproachNavigation(SpillNavigationNode):
             'adjust_gap_m', self.declare_parameter('adjust_gap_m', 0.05).value)
         self.adjust_max_distance_m = require_positive(
             'adjust_max_distance_m', self.declare_parameter('adjust_max_distance_m', 0.50).value)
-        self.work_distance_m = require_positive(
-            'work_distance_m', self.declare_parameter('work_distance_m', 0.80).value)
         self.base_approach_m = self.approach_radius_m
         self.cancel_event = threading.Event()
         self.body_check = False
@@ -104,22 +102,6 @@ class SpillApproachNavigation(SpillNavigationNode):
         if self.cancel_event.is_set():
             raise CancelRequested('취소 요청')
         super().interlock()
-
-    def plan(self, p) -> bool:
-        """접근 자리 후보 p 에 갈 수 있고, 거기서 청소 거리까지 다가갈 수도 있으면 True."""
-        disk = self.target_disk
-        if self.spill_bounds is not None:
-            try:
-                work = edge_reference(self.spill_bounds, p, self.work_distance_m).stop()
-            except ValueError:
-                return False
-        else:
-            ratio = self.work_distance_m / math.dist(p[:2], (disk.x, disk.y))
-            work = (disk.x + (p[0] - disk.x) * ratio, disk.y + (p[1] - disk.y) * ratio)
-        extra = self.fine_clearance_buffer_m + self.xy_tolerance_m     # 도착 오차까지 여유
-        if not clear_segment(self.grid(), p, work, self.footprint_radius_m + extra):
-            return False
-        return super().plan(p)
 
     def clearance_problem(self, a, b, extra=0.0) -> Optional[str]:
         """접근은 원본(원) 검사. 거리 조정은 장애물만 원으로, 누출은 차체 사각형으로 검사한다."""

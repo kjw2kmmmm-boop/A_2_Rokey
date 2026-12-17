@@ -22,6 +22,9 @@ def _wrist_inspector(context) -> list:
     config = Path(get_package_share_directory('solvent')) / 'config' / 'wrist_inspector.yaml'
     slow = parse_slow_sim(LaunchConfiguration('slow_sim').perform(context))
     limits = scaled_parameters(config, ('request_timeout_sec',), slow)
+    coverage = LaunchConfiguration('min_coverage').perform(context)
+    if coverage:
+        limits['min_coverage'] = float(coverage)
     sim_time = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'),
                                                value_type=bool)}
     return [Node(package='solvent', executable='wrist_inspector', name='wrist_inspector',
@@ -36,6 +39,8 @@ def generate_launch_description() -> LaunchDescription:
                                                value_type=bool)}
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='false'),
+        DeclareLaunchArgument('min_coverage', default_value='',
+                              description='청결 판정에 필요한 최소 관측률. 비우면 비전 기본값 사용'),
         Node(package='solvent', executable='leak_detector', name='leak_detector', output='screen',
              parameters=[os.path.join(config, 'leak_detector.yaml'), sim_time,
                          {'publish_ui_topics': True}]),

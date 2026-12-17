@@ -386,6 +386,9 @@ class LeakResponseNode(Node):
         command, self.call, self.call_command = self.call_command, None, None
         success, message, payload = reply
         observation = None
+        valve_closed_verified = (command.op == Op.CLOSE_VALVE and success
+                                 and payload.valve_id == valve_id_for_tank(command.tank_id)
+                                 and math.isfinite(payload.valve_angle_rad))
         if command.op == Op.VERIFY and success:
             success, message, observation = self._read_verify(payload)
         elif command.op == Op.REPORT and success:
@@ -398,7 +401,8 @@ class LeakResponseNode(Node):
                 self.get_logger().info(text)
             else:
                 self.get_logger().warn(text)
-        self.flow.on_result(command.number, success, message, observation)
+        self.flow.on_result(command.number, success, message, observation,
+                            valve_closed_verified=valve_closed_verified)
 
     def _sync_call(self) -> None:
         """Flow 가 원하는 명령과 실제 진행 중인 호출을 맞춘다."""

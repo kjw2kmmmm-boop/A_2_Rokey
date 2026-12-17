@@ -254,3 +254,22 @@ def test_puddle_expands_during_droplet_fall_at_a_fixed_simulation_rate(jet_speed
     elapsed = len(wet_areas) * model.puddle_step_sec
     assert s.PUDDLE_GROWTH_SEC - 1e-9 <= elapsed < s.PUDDLE_GROWTH_SEC + model.puddle_step_sec + 1e-9
     assert wet_areas[-1] == np.count_nonzero(model.wettable)
+
+
+@pytest.mark.parametrize('angle_deg, emitting', [(25.0, False), (33.0, True), (60.0, True)])
+def test_leak_display_matches_emission_threshold(angle_deg, emitting):
+    import json
+    from types import SimpleNamespace
+
+    scenario = s.LeakScenario.__new__(s.LeakScenario)
+    scenario.controller = SimpleNamespace(model=SimpleNamespace(target_reached=True))
+    scenario.growing, scenario.valve_opened = True, True
+    scenario.valve_id, scenario.valve_angle_deg = 'IBC_North_2_Outlet', angle_deg
+    scenario.stop_reason, scenario.center = '', (4.8, 4.3)
+    scenario._size = lambda: (.495, .1557)
+    messages = []
+    scenario._string = lambda data: json.loads(data)
+    scenario.publisher = SimpleNamespace(publish=messages.append)
+    scenario._publish()
+    assert messages[0]['leaking'] is emitting
+    assert messages[0]['stop_reason'] == ''

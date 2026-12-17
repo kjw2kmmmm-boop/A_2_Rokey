@@ -53,13 +53,23 @@ SLOW_DRIVE = ('cmd_timeout', 'odom_timeout')      # slow_sim:=N 이면 N 배로 
 
 def _pose_now(start: tuple, timeout_sec: float) -> tuple:
     """재생할 때 위치 start (x, y, yaw) 에 /odom 을 더한 지금 map 위치. 안 오면 RuntimeError."""
+    if not all(map(math.isfinite, start)):
+        raise RuntimeError('지도 시작 위치에 유효하지 않은 값이 있습니다')
     context = rclpy.Context()
     rclpy.init(context=context)
     node = rclpy.create_node('leak_response_start_pose', context=context)
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(node)
     received = []
-    node.create_subscription(Odometry, ODOM_TOPIC, received.append, qos_profile_sensor_data)
+
+    def on_odom(msg: Odometry) -> None:
+        pose = msg.pose.pose
+        q = pose.orientation
+        values = (pose.position.x, pose.position.y, q.x, q.y, q.z, q.w)
+        if all(map(math.isfinite, values)) and math.hypot(q.x, q.y, q.z, q.w) >= 1e-6:
+            received.append(pose)
+
+    node.create_subscription(Odometry, ODOM_TOPIC, on_odom, qos_profile_sensor_data)
     deadline = time.monotonic() + timeout_sec
     try:
         while not received and time.monotonic() < deadline:
@@ -69,9 +79,9 @@ def _pose_now(start: tuple, timeout_sec: float) -> tuple:
         node.destroy_node()
         rclpy.shutdown(context=context)
     if not received:
-        raise RuntimeError(f'{ODOM_TOPIC} 이 {timeout_sec:.0f}초 동안 오지 않아 로봇 위치를 모릅니다. '
-                           'Isaac 이 재생 중인지, ROS_DOMAIN_ID 가 같은지 확인하세요')
-    pose = received[-1].pose.pose
+        raise RuntimeError(f'{timeout_sec:.0f}초 동안 유효한 {ODOM_TOPIC} 위치·방향을 받지 못했습니다. '
+                           'Isaac 재생 상태, odom 메시지, ROS_DOMAIN_ID를 확인하세요')
+    pose = received[-1]
     turn = pose.orientation
     dx, dy = rotate_2d(pose.position.x, pose.position.y, start[2])
     yaw = normalize_angle(start[2] + quaternion_to_yaw(turn.x, turn.y, turn.z, turn.w))

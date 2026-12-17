@@ -20,6 +20,8 @@
 """
 from pathlib import Path
 
+import yaml
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
@@ -95,7 +97,10 @@ def _nodes(context) -> list:
     status = scaled('master_status.yaml', SLOW_STATUS)
     for name, value in scaled('master_status.yaml', ('publish_period_sec',)).items():
         status[name] = value / slow ** 2
-    response = [_config('leak_response.yaml'), *([limits] if limits else []),
+    response_file = _config('leak_response.yaml')
+    with open(response_file, encoding='utf-8') as stream:
+        coverage = yaml.safe_load(stream)['leak_response']['ros__parameters']['min_clean_coverage']
+    response = [response_file, *([limits] if limits else []),
                 {'grid_clean_enabled': physical, 'home_return_enabled': home_return, **home}]
     nodes = [
         node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager]),
@@ -118,7 +123,7 @@ def _nodes(context) -> list:
                          sim_time, *([approach] if approach else [])]),
         _include('arm_control.launch.py', clean=clean, slow_sim=str(slow),
                  guard_valve_path=LaunchConfiguration('guard_valve_path').perform(context)),
-        _include('vision.launch.py', slow_sim=str(slow)),
+        _include('vision.launch.py', slow_sim=str(slow), min_coverage=str(coverage)),
     ]
 
 

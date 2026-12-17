@@ -105,7 +105,8 @@ export function createLeakTestView(root, config, { run, publish }) {
         : a.stopReason === 'valve_unavailable' ? '밸브 상태를 읽을 수 없음'
         : a.stopReason === 'valve_closed' ? '밸브 폐쇄로 분출 중단'
         : a.targetReached && a.leaking ? '고정 웅덩이 유지 · 분출 중'
-        : a.leaking ? '분출 중 · 웅덩이 확산 중' : '';
+        : a.leaking ? '분출 중 · 웅덩이 확산 중'
+        : !a.stopReason ? '분출 없음 · 밸브 폐쇄 확인 대기' : '';
       const size = a.diameterM === null ? '' : ` · 젖은 길이 ${Math.round(a.diameterM * CM_PER_M)} cm`;
       now.textContent = `${tankName(a.tankId)} 앞 누출${size}${detail ? ` · ${detail}` : ''}`;
     }

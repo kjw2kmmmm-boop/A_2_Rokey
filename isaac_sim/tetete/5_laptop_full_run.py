@@ -34,7 +34,7 @@ import rclpy  # noqa: E402
 from rclpy.qos import qos_profile_sensor_data  # noqa: E402
 from rclpy.signals import SignalHandlerOptions  # noqa: E402
 from rosgraph_msgs.msg import Clock  # noqa: E402
-from sensor_msgs.msg import Image, JointState  # noqa: E402
+from sensor_msgs.msg import Image  # noqa: E402
 from solvent_interfaces.msg import SafetyStatus  # noqa: E402
 from solvent_interfaces.srv import InjectLeak  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
@@ -49,9 +49,6 @@ SPEED_CHECK_SEC = 10.0
 SLOW_MARGIN, SLOW_MAX = 1.5, 20.0   # 카메라·청소로 더 느려질 여유, slow_sim 이 받는 최댓값
 VIDEO_WAIT_SEC = 180.0
 # CCTV 화면이 안정됐는지: 시뮬레이션 2초 간격의 두 화면에서 크게 달라진 곳이 이 비율보다 적은 것이 연속 3번
-BASE_JOINTS = ('dummy_base_prismatic_x_joint', 'dummy_base_prismatic_y_joint',
-               'dummy_base_revolute_z_joint')      # ridgeback_drive.yaml joint_names
-START_POSE_TOLERANCE = 0.05                        # m, rad
 RUN_STATE_RUNNING = 'RUNNING'
 CAMERAS = ('nw', 'ne', 'sw', 'se')
 SETTLE_GAP_SEC, SETTLE_COUNT, SETTLE_WAIT_SEC = 2.0, 3, 300.0
@@ -104,10 +101,6 @@ class Run:
         self.node.create_subscription(String, '/sim/clean_state', lambda m: self.sim_ready.append(1)
                                       if not self.sim_ready else None, 10)
         self.node.create_subscription(Clock, '/clock', self._on_clock, qos_profile_sensor_data)
-        self.joints = {}
-        self.node.create_subscription(
-            JointState, '/m0609/joint_states',
-            lambda m: self.joints.update(zip(m.name, m.position)), qos_profile_sensor_data)
         self.images = {}
         for name in CAMERAS:
             self.node.create_subscription(
@@ -134,14 +127,6 @@ class Run:
             before, start = now, self.clock
             self.wait(lambda: self.clock - start >= SETTLE_GAP_SEC, 120.0, '시뮬레이션 시간이 멈춤')
         say(f'CCTV 화면 안정됨 (달라진 곳 {worst * 100:.2f}%)')
-
-    def _check_start_pose(self) -> None:
-        """로봇이 씬 시작 자리에 있는지 본다. 아니면 지도 위 위치가 틀린 채로 주행하게 된다."""
-        self.wait(lambda: self.joints, 30.0, '/m0609/joint_states 가 오지 않습니다')
-        moved = [abs(self.joints.get(name, 0.0)) for name in BASE_JOINTS]
-        if max(moved) > START_POSE_TOLERANCE:
-            raise RuntimeError('로봇이 시작 자리에 있지 않습니다 (x, y, 방향 차이 '
-                               f'{", ".join(f"{value:.2f}" for value in moved)}). 다시 실행하세요')
 
     def _slow_sim(self) -> float:
         """시뮬레이션이 실제보다 몇 배 느린지 재서 launch 의 slow_sim 값으로 (여유 포함, 1~20)."""
@@ -197,7 +182,6 @@ class Run:
         self.wait(lambda: self.sim_ready and self.odom, ISAAC_WAIT_SEC,
                   'Isaac 의 /odom 또는 /sim/clean_state 가 오지 않습니다')
         self.wait(lambda: self.clock is not None, 30.0, '/clock 이 오지 않습니다')
-        self._check_start_pose()
         slow = self._slow_sim()
         self._wait_cameras_settled()
         say('Isaac 연결됨. ROS 노드를 켭니다')
