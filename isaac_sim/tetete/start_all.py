@@ -7,6 +7,10 @@
         # (--remote 는 2_run_remotely.py 에 적힌 10.10.0.7 로만 된다)
     python3 ~/A_2_Rokey/isaac_sim/tetete/start_all.py --isaac 127.0.0.1   # 한 대: Isaac 노트북에서
     (한 대일 때는 start_local.py 를 실행해도 같다)
+    python3 ~/a2_merge/isaac_sim/tetete/start_all.py --forklift   # 팀 지게차 + N 쪽 주입 사이클 (S 는 채운 것으로 봄)
+        # 지게차가 N_1~N_3 을 A/B 로 옮김 → 로봇이 위 밸브 열기 → 주입(가짜 20 s) → 위 밸브 잠그고 복귀 → 지게차가 제자리로.
+        # 누출이 나면 지게차가 서고, 청소 뒤 로봇이 시작 자리로 돌아간다.
+        # 화면의 '복구 승인'을 누르면 지게차가 이어 간다. (--remote 와 같이 쓰면 Isaac 쪽 지게차는 안 켜진다)
 
 PC 2 의 Isaac 에 2_run_remotely.py 보내기 (Run Remotely 와 같은 통로) → 씬·로봇팔·CCTV·누출·청소 연결
 → ROS 노드·Nav2·프론트엔드 켜기 → 작업 시작 → 브라우저 열기. 누출은 프론트엔드에서 만든다.
@@ -73,13 +77,24 @@ def code_server_address(isaac: str, host: str = LAPTOP[0]) -> tuple:
     return ('127.0.0.1', LAPTOP[1]) if isaac in LOCAL_HOSTS else (host, LAPTOP[1])
 
 
-def code_for_isaac(address: tuple) -> bytes:
-    """Isaac 에 보낼 2_run_remotely.py. 코드 서버 주소를 실제로 켠 주소로 바꾼다."""
+def code_for_isaac(address: tuple, clean_tool: str = 'two_tool', forklift: bool = False) -> bytes:
+    """Isaac 에 보낼 2_run_remotely.py. 코드 서버 주소를 실제로 켠 주소로, 청소 방식을 고른 것으로 바꾼다."""
     text = (HERE / '2_run_remotely.py').read_text(encoding='utf-8')
     if BAKED_URL not in text:
         raise RuntimeError(f'2_run_remotely.py 에 {BAKED_URL} 가 없어 주소를 바꾸지 못했습니다')
     url = f'http://{address[0]}:{address[1]}'
-    return text.replace(BAKED_URL, url).replace('10.10.0.7:8765', url[7:]).encode('utf-8')
+    text = text.replace(BAKED_URL, url).replace('10.10.0.7:8765', url[7:])
+    if clean_tool != 'two_tool':
+        marker = "clean_tool = 'two_tool'"
+        if marker not in text:
+            raise RuntimeError(f'2_run_remotely.py 에 {marker} 가 없어 청소 방식을 바꾸지 못했습니다')
+        text = text.replace(marker, f"clean_tool = '{clean_tool}'")
+    if forklift:
+        marker = 'forklift = False'
+        if marker not in text:
+            raise RuntimeError(f'2_run_remotely.py 에 {marker} 가 없어 지게차를 켜지 못했습니다')
+        text = text.replace(marker, 'forklift = True', 1)
+    return text.encode('utf-8')
 
 
 def busy_ports() -> list:
@@ -180,6 +195,10 @@ def main() -> None:
                         help='Isaac PC 주소 (VS Code extensionIP 와 같다). 같은 PC 면 127.0.0.1')
     parser.add_argument('--host', default=LAPTOP[0],
                         help='이 PC(ROS·Nav2·비전·프론트) 주소. Isaac PC 가 이 주소로 코드를 받으러 온다')
+    parser.add_argument('--clean-tool', default='two_tool', choices=['two_tool', 'vertical'],
+                        help='two_tool: 지금 두 도구 청소 (기본). vertical: main(1차 통합)의 세로 청소')
+    parser.add_argument('--forklift', action='store_true',
+                        help='팀 지게차를 붙여 N_1 → A 이송 중에 누출 대응 (Isaac PC 인터넷 필요)')
     parser.add_argument('--remote', action='store_true',
                         help='자동으로 보내지 않고 Run Remotely 를 직접 누른다')
     parser.add_argument('--no-browser', action='store_true', help='브라우저를 열지 않는다')
@@ -197,7 +216,9 @@ def main() -> None:
     full.WINDOW = True                    # 열려 있는 Isaac 창, 원래 시간 제한
     full.OUT.mkdir(exist_ok=True)
     address = code_server_address(args.isaac, args.host)
-    code = code_for_isaac(address)
+    if args.forklift and args.clean_tool != 'two_tool':
+        sys.exit('--forklift 는 두 도구 청소(--clean-tool two_tool)로만 시험했습니다')
+    code = code_for_isaac(address, args.clean_tool, args.forklift)
     serve, setup, unused = full.load_server(), IsaacSetup(), threading.Event()
     server = full.ThreadingHTTPServer(
         address, setup.handler(serve.make_handler(serve.make_bundle(REPO), unused)))
@@ -215,7 +236,7 @@ def main() -> None:
         os.environ['ROS_DOMAIN_ID'] = setup.domain    # Isaac 과 같게. rclpy 를 켜기 전에 정한다
         full.rclpy.init(signal_handler_options=full.SignalHandlerOptions.NO)
         run = full.Run('', 0.0)
-        run.prepare(args.leak_cause)
+        run.prepare(args.leak_cause, args.forklift)
         full.say(f'===== 준비 끝. {FRONTEND_URL} 에서 누출을 만드세요 ({MIN_SPEED_TEXT}) =====')
         full.say(f'다른 PC 브라우저에서는 http://{args.host}:8000/#control (포트 8000·9090·8080 이 열려 있어야 함)')
         if not args.no_browser:

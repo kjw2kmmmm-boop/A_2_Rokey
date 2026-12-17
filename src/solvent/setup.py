@@ -47,6 +47,8 @@ setup(
             'spill_approach = solvent.nav.spill_approach_node:main',
             'master_status = solvent.nav.master_status_node:main',
             'task_manager = solvent.task_manager.task_manager_node:main',
+            'isaac_bridge = solvent.facility.isaac_bridge_node:main',
+            'fill_valve_coordinator = solvent.facility.fill_valve_coordinator_node:main',
             'leak_response = solvent.task_manager.leak_response_node:main',
             'leak_scenario = solvent.facility.leak_scenario_node:main',
             'mock_master = solvent.facility.mock_master_node:main',

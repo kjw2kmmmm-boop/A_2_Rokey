@@ -44,6 +44,7 @@ JOINT_COMMAND_TOPIC = '/m0609/joint_command'
 JOINT_STATES_TOPIC = '/m0609/joint_states'
 VALVE_STATES_TOPIC = '/valve_states'
 VALVE_PUBLISH_HZ = 20.0
+PRINT_STEP_RAD = math.radians(10.0)     # 각도가 이만큼 바뀔 때만 콘솔에 찍는다
 MAKE_ARM_GRAPH = True                   # 로봇에 이미 joint_command 그래프가 있으면 False
 
 NODE_SUB_JOINT_STATE = 'isaacsim.ros2.bridge.ROS2SubscribeJointState'
@@ -223,6 +224,7 @@ class ValveSim:
         self._ros = self._start_rclpy()
         self._since_publish = 0.0
         self._printed = {}
+        self._is_rigid = {}         # 경로 → 강체 여부 (PhysX 에 물어볼지)
         self.loop = sim_loop.UpdateLoop(self._on_update, 'valve_sim').start()
         timeline.play()
 
@@ -279,11 +281,25 @@ class ValveSim:
         return node, node.create_publisher(JointState, VALVE_STATES_TOPIC, 10), JointState
 
     def _body_world(self, path: str) -> np.ndarray:
+        """
+        강체면 PhysX 자세, 아니거나 PhysX 값이 비정상이면 USD 자세 (4x4).
+
+        2026-12-17 Isaac: 탱크 루트에 강체가 겹쳐 붙은 씬에서 PhysX 가 ret_val True 와 함께 쓰레기 값(위치 2e7,
+        회전 4e-41)을 돌려줘 각도가 ±180° 로 튀었다. 그래서 값이 유한하고 쿼터니언 크기가 1 일 때만 믿는다.
+        """
         from omni.physx import get_physx_interface
-        pose = get_physx_interface().get_rigidbody_transformation(path)
-        if pose and pose.get('ret_val'):
-            x, y, z, w = pose['rotation']
-            return make_pose(tuple(pose['position']), (w, x, y, z))
+        from pxr import UsdPhysics
+        if path not in self._is_rigid:
+            prim = self.stage.GetPrimAtPath(path)
+            self._is_rigid[path] = bool(prim) and prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        if self._is_rigid[path]:
+            pose = get_physx_interface().get_rigidbody_transformation(path)
+            if pose and pose.get('ret_val'):
+                position = np.asarray(tuple(pose['position']), dtype=float)
+                x, y, z, w = pose['rotation']
+                quat = np.array([w, x, y, z], dtype=float)
+                if np.isfinite(position).all() and np.isfinite(quat).all() and abs(np.linalg.norm(quat) - 1.0) < 1e-3:
+                    return make_pose(tuple(position), tuple(quat))
         return usd.world_transform(self.stage, path)
 
     def _on_update(self, dt: float) -> None:
@@ -293,9 +309,9 @@ class ValveSim:
         self._since_publish = 0.0
         angles = {v.valve_id: v.angle_rad(self._body_world) for v in self.valves}
         for valve_id, angle in angles.items():
-            step = int(math.degrees(angle) // 10)            # 10° 넘게 바뀔 때만 출력
-            if self._printed.get(valve_id, 0) != step:
-                self._printed[valve_id] = step
+            # 10° 넘게 바뀔 때만 출력. 칸(//10)으로 나누면 ±180° 경계에서 -180·180 을 오가며 매번 찍혔다
+            if abs(math.remainder(angle - self._printed.get(valve_id, 0.0), 2 * math.pi)) >= PRINT_STEP_RAD:
+                self._printed[valve_id] = angle
                 print(f'[밸브] {valve_id} {math.degrees(angle):.0f}°')
         if self._ros is not None:
             node, publisher, joint_state = self._ros

@@ -17,6 +17,8 @@ rosbridge(9090), web_video_server(8080), 프론트엔드(http://localhost:8000/#
   rviz       true | false
   clean      physical(기본) 은 도구를 실제로 집어 닦는다. sweep 은 닦는 동작만 한다
   facility, leak_cause   leak_response.launch.py 로 그대로 넘긴다
+  forklift   none | isaac. isaac 이면 팀 지게차가 N_1 → A 를 옮기는 중에 누출 대응을 한다 (leak_response.launch.py).
+             대응이 끝난 로봇은 initial_x/y/yaw 로 돌아간다. Isaac 쪽은 start_all.py --forklift 로 켠다
 """
 import math
 import os
@@ -131,7 +133,8 @@ def _actions(context) -> list:
             'use_sim_time': 'true', 'autostart': 'true', 'slam': 'False'}),
         _include('solvent', 'leak_response.launch.py', {
             'robot': 'real', 'clean': value('clean'), 'facility': value('facility'),
-            'leak_cause': value('leak_cause'), 'slow_sim': str(slow)}),
+            'leak_cause': value('leak_cause'), 'slow_sim': str(slow), 'forklift': value('forklift'),
+            'home_x': str(start[0]), 'home_y': str(start[1]), 'home_yaw': str(start[2])}),
         _include('rosbridge_server', 'rosbridge_websocket_launch.xml', {}),
         Node(package='web_video_server', executable='web_video_server', output='screen'),
         ExecuteProcess(cmd=['python3', '-u', str(repo / FRONTEND_SERVER)], output='screen'),
@@ -160,5 +163,6 @@ def generate_launch_description() -> LaunchDescription:
                               description='UNKNOWN | IBC_VALVE | SUPPLY_LINE | TRANSPORT'),
         DeclareLaunchArgument('slow_sim', default_value='1.0',
                               description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
+        DeclareLaunchArgument('forklift', default_value='none', description='none | isaac'),
         OpaqueFunction(function=_actions),
     ])

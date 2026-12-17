@@ -17,7 +17,7 @@ from forklift_isaac import IsaacForklift, Waypoint
 import forklift_lane as lane
 
 # 제자리 회전: 3°에서 멈추면 늘 한쪽으로 2.9° 치우쳐 끝났다(2026-12-13 반복 시험 9회).
-TURN_TOLERANCE_DEG = 1.0
+TURN_TOLERANCE_DEG = 2.0
 TURN_SPEED_FAR = 0.075      # 오차 15° 초과 (CycleForklift._apply 입력 단위)
 TURN_SPEED_NEAR = 0.035     # 오차 5° 초과
 TURN_SPEED_FINE = 0.02      # 마지막 5° 이내: 허용치 안에서 멈추도록 천천히
@@ -150,16 +150,16 @@ class Cycle:
         await self._wait_until_still("주행 종료")
 
     async def _wait_until_still(self, reason):
-        deadline = asyncio.get_running_loop().time() + 5.0
+        deadline = asyncio.get_running_loop().time() + 10
         previous_axle = None
         stable_samples = 0
         while asyncio.get_running_loop().time() < deadline:
             measured = self._measurements()
             axle = np.array(measured["axle_xy_m"])
             stable = (
-                abs(measured["wheel_rad_s"]) <= 0.15
+                abs(measured["wheel_rad_s"]) <= 0.40
                 and previous_axle is not None
-                and np.linalg.norm(axle - previous_axle) <= 0.003
+                and np.linalg.norm(axle - previous_axle) <= 0.01
             )
             stable_samples = stable_samples + 1 if stable else 0
             if stable_samples >= 3:

@@ -20,6 +20,8 @@ WRIST_CAMERA_FRAME = 'wrist_camera_optical_frame'   # 광학 프레임 (z 앞, x
 # 로봇 (namespace 이름 = robot_id). frontend/js/config.js 의 robots[].id 와 같다
 ROBOT_IDS = ('master', 'lift')
 ROBOT_POSE_TOPIC_FORMAT = '/{robot_id}/robot_pose'      # geometry_msgs/PoseStamped (map 기준)
+# PoseStamped (map). 지게차가 탱크를 들거나 내려놓는 칸 중심. 그동안만 온다
+LIFT_LOAD_POSE_TOPIC = '/lift/load_pose'
 # std_msgs/String (JSON, common.payloads.robot_state)
 ROBOT_STATE_TOPIC_FORMAT = '/{robot_id}/robot_state'
 
@@ -43,6 +45,10 @@ VALVE_STATES_TOPIC = '/valve_states'
 # solvent_interfaces/action/CloseValve (task_manager 가 보냄)
 CLOSE_VALVE_ACTION = '/amr_control/close_valve'
 OPEN_VALVE_ACTION = '/amr_control/open_valve'      # 같은 CloseValve 형식, 여는 동작
+# 지게차 전체 사이클 (fill_valve_coordinator_node): 주입 앞뒤로 위 밸브를 열고 잠근다.
+# task_manager 의 /facility/operation 을 받아 FILL 이면 밸브를 다루고, 시설 동작은 isaac_bridge 의 이 이름으로 넘긴다
+ISAAC_FACILITY_OPERATION_ACTION = '/facility/operation_isaac'
+FACILITY_NOTICE_TOPIC = '/facility/notice'          # std_msgs/String: 화면에 띄울 시설 알림 (예: 위 밸브 열림, 현장 확인)
 # solvent_interfaces/action/MoveArm (마스터 로봇 arm_control 이 받음): 누출 확인 자세, 접기
 MOVE_ARM_ACTION = '/arm_control/move_arm'
 

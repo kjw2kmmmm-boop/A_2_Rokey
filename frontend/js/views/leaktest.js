@@ -18,6 +18,7 @@ export function createLeakTestView(root, config, { run, publish }) {
   let scenario = null; // 마지막으로 받은 누출 시험 상태
   let scenarioMs = 0;
   let safetyMs = 0;
+  let notice = ''; // 마지막 시설 알림 (/facility/notice)
 
   // ── 작업 관리자 상태 + 복구 ──
   const safetyBadge = el('span', 'badge badge-stale', '데이터 없음');
@@ -139,8 +140,13 @@ export function createLeakTestView(root, config, { run, publish }) {
       mode.className = `safety-mode mode-${s.mode}`;
       const rows = [['작업', s.runState], ['대응 단계', s.phaseLabel], ['이유', s.reason || '-']];
       if (s.blocker) rows.push(['승인 막힘', s.blocker]);
+      if (notice) rows.push(['시설 알림', notice]);
       detail.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', null, k), el('dd', null, v)]));
       refresh();
+    },
+    /** 시설 알림 한 줄. 다음 작업 관리자 상태가 올 때 함께 보인다 */
+    setNotice(text) {
+      notice = text;
     },
     /** adapters.toLeakScenario 결과 */
     setScenario(s) {
