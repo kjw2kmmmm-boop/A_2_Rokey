@@ -254,13 +254,14 @@ def leak_plan(cfg: DemoConfig) -> list:
              milestone='recovery_approved'),
         Step('R01_close_A', 'master', CmdKind.CLOSE_VALVE, {'valve_id': top_valve_id(a),
                                                             'navigate': True},
+             # 스토리: 공급 정지가 확인된 상태에서 잠근다
              ('X03_recovery_approved',
-              ), gate='lift_stopped', nav_retry=True, max_attempts=cfg.nav_max_attempts,
+              ), gate='lift_stopped_A_stopped', nav_retry=True, max_attempts=cfg.nav_max_attempts,
              milestone='A_top_valve_close_reported'),
         Step('R02_close_B', 'master', CmdKind.CLOSE_VALVE, {'valve_id': top_valve_id(b),
                                                             'navigate': True},
              ('R01_close_A',
-              ), gate='lift_stopped', nav_retry=True, max_attempts=cfg.nav_max_attempts,
+              ), gate='lift_stopped_B_stopped', nav_retry=True, max_attempts=cfg.nav_max_attempts,
              milestone='B_top_valve_close_reported'),
         Step('R03_master_home', 'master', CmdKind.MASTER_HOME, {}, ('R02_close_B',),
              gate='lift_stopped',
@@ -620,6 +621,10 @@ class DemoSequence:
             'A_flowing': lambda: self._station_is('A', 'flow', FLOW_FLOWING),
             'B_flowing': lambda: self._station_is('B', 'flow', FLOW_FLOWING),
             'A_stopped': lambda: self._station_is('A', 'flow', FLOW_STOPPED),
+            'lift_stopped_A_stopped': lambda: (self._motion('lift') == MOTION_STOPPED
+                                               and self._station_is('A', 'flow', FLOW_STOPPED)),
+            'lift_stopped_B_stopped': lambda: (self._motion('lift') == MOTION_STOPPED
+                                               and self._station_is('B', 'flow', FLOW_STOPPED)),
             'A_target_reached': lambda: self._target_reached('A'),
             'isolated': self._isolated,
             'leak_cleaned': lambda: bool(self._leak_phases_seen) and

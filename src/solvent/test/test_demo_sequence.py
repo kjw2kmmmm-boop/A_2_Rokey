@@ -82,6 +82,25 @@ def test_leak_after_a_closed_skips_second_a_close(tmp_path: Path) -> None:
     assert seq.step_states()['R02_close_B'] == 'PENDING'
 
 
+def test_recovery_close_b_waits_for_b_supply_stop() -> None:
+    seq = DemoSequence(DemoConfig(run_id='t'))
+    seq.start(0.0)
+    for step_id in list(seq.step_states()):
+        seq._done(seq._tracks[step_id], 'preset')
+    seq.on_leak_event(1.0, 'detected', {'tank_id': 'S_3'})
+    for step_id in ('X01_isolation_observed', 'X02_leak_response_done', 'X03_recovery_approved',
+                    'R01_close_A'):
+        seq._done(seq._tracks[step_id], 'preset')
+    seq.on_safety(2.0, 'CLEAR', '', True, True)
+    seq.on_robot(2.0, 'lift', 'STOPPED', (6.5, 3.5))
+    seq.on_robot(2.0, 'master', 'STOPPED', (1.0, 6.0))
+    seq.on_station(2.0, 'A', 'STOPPED', 'CONNECTED', 900.0)
+    cmds = seq.on_station(2.0, 'B', 'FLOWING', 'CONNECTED', 300.0)
+    assert not any(c.step_id == 'R02_close_B' for c in cmds)
+    cmds = seq.on_station(2.5, 'B', 'STOPPED', 'CONNECTED', 300.0)
+    assert any(c.step_id == 'R02_close_B' for c in cmds)
+
+
 def test_preset_needs_start_condition() -> None:
     seq = DemoSequence(DemoConfig(run_id='t'))
     with pytest.raises(ValueError):
