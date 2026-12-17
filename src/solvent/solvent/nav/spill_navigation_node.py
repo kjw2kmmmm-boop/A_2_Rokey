@@ -306,9 +306,16 @@ class SpillNavigationNode(Node):
             # During any motion, stop before entering conservative spill clearance.
             if key!='plan':
                 p=self.pose()
-                problem = self.clearance_problem(p,p)
+                v = self.fresh('odom').twist.twist
+                dt = 0.5
+                predicted = (p[0]+dt*(v.linear.x*math.cos(p[2])-v.linear.y*math.sin(p[2])),
+                             p[1]+dt*(v.linear.x*math.sin(p[2])+v.linear.y*math.cos(p[2])),
+                             p[2]+dt*v.angular.z)
+                if not all(map(math.isfinite, predicted)):
+                    raise RuntimeError('Invalid odometry velocity')
+                problem = self.clearance_problem(p,predicted)
                 if problem:
-                    raise RuntimeError('Current footprint clearance violated: ' + problem)
+                    raise RuntimeError('Predicted footprint clearance violated: ' + problem)
             rclpy.spin_once(self, timeout_sec=.03)
         result=future.result()
         if result.status not in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED,
