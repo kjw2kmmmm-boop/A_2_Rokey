@@ -94,3 +94,68 @@ def test_configure_jet_spill_model_ellipse_angle_and_clean():
     ctrl.end_cleaning()
     after = np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M)
     assert after < before
+
+
+def test_frozen_spill_advances_only_when_cleaning(monkeypatch):
+    """분출도 물 튀김도 없이 청소 헤드가 누출 일부를 닦을 수 있다."""
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    import jet_spill_live as jet
+
+    pxr = ModuleType('pxr')
+    pxr.Gf = pxr.UsdGeom = None
+    monkeypatch.setitem(sys.modules, 'pxr', pxr)
+    controller = jet.JetSpillController.__new__(jet.JetSpillController)
+    controller.model = SimpleNamespace(born=[], splashes=[], tick=0)
+    controller.floor = SimpleNamespace(z=0.0)
+    controller.root = SimpleNamespace(GetAttribute=lambda _: SimpleNamespace(Get=lambda: False))
+    controller.bottom_handle = None
+    controller.accumulator = 0.0
+    controller.draw = lambda: None
+    s.configure_jet_spill_model(controller, (4.8, 2.7), 1.0, jet)
+    model = controller.model
+    model.frozen = True
+    model.h[model.wettable] = s.INSTANT_DEPTH_M
+
+    before = s.wet_size(model, s.SPILL_THRESHOLD_M, s.SPILL_CELL_M)[1]
+    controller.advance(jet.STEP)
+    assert model.tick == 0
+    controller.begin_head_cleaning(4.8, 2.7, 0.25, 0.15, 0.0, s.CLEAN_DEPTH_RATE_MPS)
+    controller.advance(jet.STEP)
+    after = s.wet_size(model, s.SPILL_THRESHOLD_M, s.SPILL_CELL_M)[1]
+    assert 0.0 < after < before
+
+
+def test_gradual_spill_keeps_emitting_at_size_limit_until_valve_closes():
+    """격자에서 0.990 m로 측정되는 S_2의 분출은 밸브에서 차단한다."""
+    import math
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    scenario = s.LeakScenario.__new__(s.LeakScenario)
+    scenario.growing = True
+    scenario.valve_opened = False
+    scenario.valve_open_elapsed = 0.0
+    scenario.valve_open_deadline = math.inf
+    scenario.valve_id = 'IBC_South_2_Outlet'
+    scenario.target_diameter = 1.0
+    scenario.grow_speed = 1.0
+    scenario.controller = Mock()
+    scenario.controller.model = SimpleNamespace(target_reached=False, born=[])
+    scenario._size = lambda: (0.99, 0.31185)
+    valve = SimpleNamespace(angle_rad=lambda _: math.radians(valve.degrees), degrees=10.0)
+    scenario._valve = lambda: (SimpleNamespace(_body_world=None), valve)
+
+    scenario._advance_leak(0.02)
+    scenario.controller.advance.assert_not_called()
+    valve.degrees = 90.0
+    scenario._advance_leak(0.02)
+    assert scenario.valve_opened and scenario.growing and scenario.controller.model.target_reached
+    scenario.controller.resolve.assert_not_called()
+    scenario._advance_leak(0.02)
+    assert scenario.controller.advance.call_count == 2
+    valve.degrees = 5.0
+    scenario._advance_leak(0.02)
+    assert not scenario.growing and scenario.stop_reason == 'valve_closed'
+    scenario.controller.resolve.assert_called_once()

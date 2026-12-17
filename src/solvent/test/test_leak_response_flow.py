@@ -568,3 +568,22 @@ def test_clean_passes_must_be_one_or_two():
     """화면에서 이상한 값이 와도 받지 않는다."""
     with pytest.raises(ValueError):
         FlowConfig(clean_passes=3)
+
+
+@pytest.mark.parametrize('arrived', [True, False])
+def test_response_requires_home_arrival_and_stop_when_enabled(arrived):
+    run = Runner(home_return_enabled=True)
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=Observation(Verdict.CLEAN, stamp='after'))
+    assert run.expect(Op.REPORT).report == Report.CLEAN_RESULT
+    run.expect(Op.FOLD)
+    assert run.flow.ui_stage == 'returning'
+    run.expect(Op.GO_HOME, success=arrived)
+    if not arrived:
+        assert run.flow.state == State.FAILED
+        return
+    run.expect(Op.CONFIRM_HOME)
+    assert run.expect(Op.REPORT).report == Report.MASTER_RETURNED
+    assert run.flow.state == State.DONE
+    assert run.flow.ui_stage == 'done'

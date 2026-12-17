@@ -54,6 +54,7 @@ export const LEAK_STAGES = [
   { id: 'adjusting', label: '거리 조정' },
   { id: 'cleaning', label: '청소' },
   { id: 'rechecking', label: '재확인' },
+  { id: 'returning', label: '복귀 중' },
   { id: 'done', label: '완료' },
 ];
 
@@ -102,7 +103,14 @@ export function toLeakScenario(msg) {
     connected: !!d.connected,
     tanks: d.tanks.map((t) => ({ id: String(t.id), name: String(t.name ?? t.id) })),
     diameter: d.diameter,
-    active: a ? { tankId: String(a.tank_id ?? '-'), leaking: !!a.leaking, diameterM: Number.isFinite(a.diameter_m) ? a.diameter_m : null } : null,
+    active: a ? {
+      tankId: String(a.tank_id ?? '-'),
+      leaking: !!a.leaking,
+      waitingForValve: !!a.waiting_for_valve,
+      targetReached: !!a.target_reached,
+      stopReason: String(a.stop_reason ?? ''),
+      diameterM: Number.isFinite(a.diameter_m) ? a.diameter_m : null,
+    } : null,
   };
 }
 

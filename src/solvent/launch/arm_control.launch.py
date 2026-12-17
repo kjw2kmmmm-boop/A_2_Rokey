@@ -45,6 +45,8 @@ def _arm_control(context) -> list:
                     {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'),
                                                     value_type=bool),
                      'clean_backend': LaunchConfiguration('clean'),
+                     'guard_valve_path': ParameterValue(LaunchConfiguration('guard_valve_path'),
+                                                        value_type=bool),
                      'valve_approach': LaunchConfiguration('valve_approach')}])]
 
 
@@ -54,6 +56,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('valve_approach', default_value='side', choices=['side', 'front'],
                               description='아래 밸브를 잠그는 자리: side 오른쪽 옆, front 정면'),
+        DeclareLaunchArgument('guard_valve_path', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('clean', default_value='sweep', choices=['sweep', 'physical'],
                               description='청소 방식'),
         DeclareLaunchArgument('slow_sim', default_value='1.0',

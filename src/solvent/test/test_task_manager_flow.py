@@ -33,12 +33,14 @@ MAX_STEPS = 20000
 SPILL = Box(10.6, 5.0, 11.0, 5.3)   # A 작업장(North_4, x=10.4) 앞 바닥
 
 
-def make_core(valve_close_by: Optional[str] = None) -> tuple[TaskManagerCore, MockWorld]:
+def make_core(valve_close_by: Optional[str] = None, *,
+              require_master_return: bool = False) -> tuple[TaskManagerCore, MockWorld]:
     config = load_task_config(CONFIG_DIR / TASK_CONFIG_FILE)
     if valve_close_by is not None:
         config = replace(config, valve_close_by=valve_close_by)
     slots = load_facility_slots(CONFIG_DIR / FACILITY_SLOTS_FILE)
-    return TaskManagerCore('flow-run', config, slots, 0.0), MockWorld()
+    return TaskManagerCore('flow-run', config, slots, 0.0,
+                           require_master_return=require_master_return), MockWorld()
 
 
 def observe(core: TaskManagerCore, world: MockWorld) -> None:
@@ -97,12 +99,13 @@ def test_core_runs_six_tanks_to_completion() -> None:
 
 
 @pytest.mark.parametrize('valve_close_by', ['robot_report', 'action'])
-def test_core_leak_close_valve_clean_and_resume(valve_close_by: str) -> None:
+@pytest.mark.parametrize('require_master_return', [False, True])
+def test_core_leak_close_valve_clean_and_resume(valve_close_by: str, require_master_return: bool) -> None:
     """A 주입 중 유출 → 차단·롤백 → 밸브 잠금 → 청소 REMAIN·CLEAN → 승인 → 잔량 재주입 → 완료."""
-    core, world = make_core(valve_close_by)
+    core, world = make_core(valve_close_by, require_master_return=require_master_return)
     start(core, world)
     sent: list = []
-    leaked = recovered = False
+    leaked = recovered = returned = False
     reported: set[LeakPhase] = set()
     for _ in range(MAX_STEPS):
         cycle(core, world, sent)
@@ -122,6 +125,13 @@ def test_core_leak_close_valve_clean_and_resume(valve_close_by: str) -> None:
             if core.report_leak_step(world.now, LeakReportKind.TOOL_READY, incident)[0]:
                 reported.add(phase)
         if core.supervisor.mode == SafetyMode.RECOVERING and not recovered:
+            if require_master_return and not returned:
+                assert core.status(world.now).recovery_blocker == '마스터 로봇 복귀 미확인'
+                assert not core.approve_recovery(world.now)[0]
+                assert not core.report_leak_step(
+                    world.now, LeakReportKind.MASTER_RETURNED, 'unrelated-incident')[0]
+                assert core.report_leak_step(world.now, LeakReportKind.MASTER_RETURNED, incident)[0]
+                returned = True
             ok, message = core.approve_recovery(world.now)
             if ok:
                 recovered = True

@@ -3,6 +3,7 @@ uint8 KIND_SOURCE_RESOLVED=1    # 누출원 해결 확인
 uint8 KIND_SOURCE_ONGOING=2     # 누출 지속 (HOLD)
 uint8 KIND_TOOL_READY=3         # 청소 도구 장착 완료
 uint8 KIND_CLEAN_RESULT=4       # 청소 후 재확인 결과
+uint8 KIND_MASTER_RETURNED=5    # 같은 사건의 복귀 목표 도착 및 정지 확인
 uint8 kind
 string incident_id
 uint8 attempt                   # CLEAN_RESULT일 때 청소 시도 번호 (1부터)

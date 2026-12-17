@@ -151,9 +151,6 @@ class Run:
         speed = (self.clock - sim) / (time.monotonic() - wall)
         if speed <= 0.0:
             raise RuntimeError('시뮬레이션 시간이 흐르지 않습니다 (Isaac 이 재생 중인지 확인)')
-        if WINDOW:                        # Isaac 하나만 쓰는 평소 실행은 원래 시간 제한 그대로
-            say(f'시뮬레이션 속도 {speed * 100:.0f}%, 시간 제한은 원래 값')
-            return 1.0
         slow = min(SLOW_MAX, max(1.0, SLOW_MARGIN / speed))
         say(f'시뮬레이션 속도 {speed * 100:.0f}%, 실제 시간 제한을 {slow:.1f}배로')
         return slow
@@ -225,7 +222,7 @@ class Run:
         """시험하고 결과 문장을 돌려준다."""
         self.prepare()
         reply = self.call(InjectLeak, '/leak_scenario/inject', InjectLeak.Request(
-            tank_id=self.tank_id, diameter_m=self.diameter_m))
+            tank_id=self.tank_id, diameter_m=self.diameter_m, severity='Medium'))
         if not reply.success:
             raise RuntimeError(f'누출을 만들지 못함: {reply.message}')
         say(f'누출 만듦: {self.tank_id}, 지름 {self.diameter_m:.2f} m')
@@ -234,7 +231,9 @@ class Run:
                                                          SafetyStatus.MODE_ESTOP)),
                   RESPONSE_LIMIT_SEC, '시간 안에 끝나지 않음')
         self.pause(3.0)
-        return f'{"성공" if "done" in self.stages else "실패"}, 단계 {" → ".join(self.stages)}'
+        returned = 'returning' in self.stages and 'done' in self.stages
+        held = self.status and self.status[1] in (SafetyStatus.MODE_HOLD, SafetyStatus.MODE_ESTOP)
+        return f'{"성공" if returned and not held else "실패"}, 단계 {" → ".join(self.stages)}'
 
     def _cameras_ready(self) -> bool:
         """leak_detector 요약('누출=0 | nw=0 ne=0 ...')의 최근 줄에 학습 중(-)인 카메라가 없으면 참."""

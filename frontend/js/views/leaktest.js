@@ -80,11 +80,11 @@ export function createLeakTestView(root, config, { run, publish }) {
   diameter.addEventListener('input', showDiameter);
   /** severity: 번지는 속도. 'Instant' 면 고른 지름으로 바로 깔린다 */
   const injectWith = (severity, diameterCm = Number(diameter.value)) => {
-    publish?.(config.topics.leakSeverity, { data: severity });
     publish?.(config.topics.cleanPasses, { data: Number(passesSelect.value) });
     request(`누출 발생 (${tankName(tankSelect.value)})`, S.injectLeak, {
       tank_id: tankSelect.value,
       diameter_m: diameterCm / CM_PER_M,
+      severity,
     });
   };
   inject.addEventListener('click', () => injectWith(severitySelect.value));
@@ -107,7 +107,14 @@ export function createLeakTestView(root, config, { run, publish }) {
     else if (!scenario.active) now.textContent = '지금은 누출이 없습니다.';
     else {
       const a = scenario.active;
-      now.textContent = `${tankName(a.tankId)} 앞 누출${a.diameterM === null ? '' : ` · 지름 ${Math.round(a.diameterM * CM_PER_M)} cm`}${a.leaking ? ' · 번지는 중' : ''}`;
+      const detail = a.waitingForValve ? '밸브 개방 대기'
+        : a.stopReason === 'valve_open_timeout' ? '밸브 개방 시간 초과'
+        : a.stopReason === 'valve_unavailable' ? '밸브 상태를 읽을 수 없음'
+        : a.stopReason === 'valve_closed' ? '밸브 폐쇄로 분출 중단'
+        : a.targetReached && a.leaking ? '오염 범위 상한 도달 · 분출 중'
+        : a.leaking ? '분출 및 확산 중' : '';
+      const size = a.diameterM === null ? '' : ` · 젖은 길이 ${Math.round(a.diameterM * CM_PER_M)} cm`;
+      now.textContent = `${tankName(a.tankId)} 앞 누출${size}${detail ? ` · ${detail}` : ''}`;
     }
   }
 

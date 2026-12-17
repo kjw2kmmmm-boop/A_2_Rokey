@@ -39,7 +39,7 @@ PHYSICAL_PHASE_TIMEOUT = {'cleaning_timeout_sec': 1700.0}
 MOCK_WORLD = {'auto_respond': False, 'goal_timeout_sec': 1800.0}
 # 실제 시간으로 재는 제한. slow_sim:=N 이면 N 배로 늘린다
 SLOW_RESPONSE = ('arm_timeout_sec', 'nav_timeout_sec', 'clean_timeout_sec', 'verify_timeout_sec',
-                 'valve_timeout_sec')
+                 'valve_timeout_sec', 'home_confirm_timeout_sec')
 SLOW_NAVIGATION = ('motion_timeout_sec', 'freshness_sec', 'grid_freshness_sec', 'stop_timeout_sec',
                    'readiness_timeout_sec', 'clock_stall_sec')
 SLOW_STATUS = ('sensor_timeout_sec', 'joint_window_sec')
@@ -67,6 +67,9 @@ def _nodes(context) -> list:
         raise RuntimeError(f'robot 은 mock|real, facility 는 mock|none: {robot}, {facility}')
     clean = LaunchConfiguration('clean').perform(context)
     physical = clean == 'physical'
+    home_return = robot == 'real' and LaunchConfiguration('home_return').perform(context) == 'true'
+    home = {name: float(LaunchConfiguration(name).perform(context))
+            for name in ('home_x_m', 'home_y_m', 'home_yaw_rad')}
     if physical and robot != 'real':
         raise RuntimeError('clean:=physical 은 robot:=real 에서만 됩니다')
     sim_time = {'use_sim_time': robot == 'real'}
@@ -82,6 +85,7 @@ def _nodes(context) -> list:
     phases = {**PHASE_TIMEOUTS, **(PHYSICAL_PHASE_TIMEOUT if physical else {})}
     manager = {'default_leak_cause': LaunchConfiguration('leak_cause').perform(context),
                'allow_empty_valve_target': True,
+               'require_master_return': home_return,
                'valve_target_max_distance_m': VALVE_TARGET_DISTANCE_M,
                **{name: seconds * slow for name, seconds in phases.items()}}
     limits = scaled('leak_response.yaml', SLOW_RESPONSE)
@@ -92,7 +96,7 @@ def _nodes(context) -> list:
     for name, value in scaled('master_status.yaml', ('publish_period_sec',)).items():
         status[name] = value / slow ** 2
     response = [_config('leak_response.yaml'), *([limits] if limits else []),
-                {'grid_clean_enabled': physical}]
+                {'grid_clean_enabled': physical, 'home_return_enabled': home_return, **home}]
     nodes = [
         node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager]),
         node('leak_response', 'leak_response', response),
@@ -112,7 +116,8 @@ def _nodes(context) -> list:
         Node(package='solvent', executable='spill_approach', output='screen',
              parameters=[_config('spill_navigation.yaml'), _config('spill_approach.yaml'),
                          sim_time, *([approach] if approach else [])]),
-        _include('arm_control.launch.py', clean=clean, slow_sim=str(slow)),
+        _include('arm_control.launch.py', clean=clean, slow_sim=str(slow),
+                 guard_valve_path=LaunchConfiguration('guard_valve_path').perform(context)),
         _include('vision.launch.py', slow_sim=str(slow)),
     ]
 
@@ -121,6 +126,11 @@ def generate_launch_description() -> LaunchDescription:
     """인자를 읽어 필요한 노드를 띄운다."""
     return LaunchDescription([
         DeclareLaunchArgument('robot', default_value='mock', description='mock | real'),
+        DeclareLaunchArgument('home_return', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('home_x_m', default_value='1.0'),
+        DeclareLaunchArgument('home_y_m', default_value='6.0'),
+        DeclareLaunchArgument('home_yaw_rad', default_value='0.0'),
+        DeclareLaunchArgument('guard_valve_path', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
         DeclareLaunchArgument('clean', default_value='sweep', choices=['sweep', 'physical'],
                               description='청소 방식'),

@@ -21,7 +21,7 @@ from solvent.common.geometry import rotate_2d
 from solvent.nav.spill_boundary import bounds_from_regions, circle_for_regions, edge_reference
 from solvent.common.payloads import (
     LEAK_STAGE_ADJUSTING, LEAK_STAGE_APPROACHING, LEAK_STAGE_CHECKING, LEAK_STAGE_CLEANING,
-    LEAK_STAGE_DONE, LEAK_STAGE_FAILED, LEAK_STAGE_RECHECKING, LEAK_STAGE_REWORK,
+    LEAK_STAGE_DONE, LEAK_STAGE_FAILED, LEAK_STAGE_RECHECKING, LEAK_STAGE_RETURNING, LEAK_STAGE_REWORK,
     LEAK_STAGE_VALVE_CLOSED,
 )
 from solvent.common.state_machine import RetryCounter, StateMachine
@@ -62,6 +62,9 @@ class State(Enum):
     RECHECK = auto()
     REPORT_CLEAN = auto()
     FOLD_DONE = auto()
+    RETURN_HOME = auto()
+    CONFIRM_HOME = auto()
+    REPORT_HOME = auto()
     DONE = auto()
     FAILED = auto()
 
@@ -89,7 +92,10 @@ _STEPS = {
     State.CLEAN: {State.RECHECK},
     State.RECHECK: {State.REPORT_CLEAN},
     State.REPORT_CLEAN: {State.WAIT_CLEANING, State.FOLD_DONE},
-    State.FOLD_DONE: {State.DONE},
+    State.FOLD_DONE: {State.RETURN_HOME, State.DONE},
+    State.RETURN_HOME: {State.CONFIRM_HOME},
+    State.CONFIRM_HOME: {State.REPORT_HOME},
+    State.REPORT_HOME: {State.DONE},
     State.DONE: {State.WAIT_INSPECT},
     State.FAILED: {State.WAIT_INSPECT},
 }
@@ -97,7 +103,7 @@ _STEPS = {
 _TRANSITIONS = {state: targets | {State.IDLE} for state, targets in _STEPS.items()}
 # 로봇이 움직이지 않는 상태: 정지 지시가 와도 취소할 일이 없다
 _RESTING = (State.IDLE, State.WAIT_INSPECT, State.WAIT_VALVE_ORDER, State.DONE, State.FAILED)
-_REPORTING = (State.REPORT_SOURCE, State.REPORT_TOOL, State.REPORT_CLEAN)
+_REPORTING = (State.REPORT_SOURCE, State.REPORT_TOOL, State.REPORT_CLEAN, State.REPORT_HOME)
 
 
 class Op(Enum):
@@ -108,6 +114,8 @@ class Op(Enum):
     APPROACH = auto()        # regions
     ADJUST = auto()          # regions, distance_m
     BACK_OFF = auto()        # distance_m (지금 자리에서 뒤로)
+    GO_HOME = auto()
+    CONFIRM_HOME = auto()
     LOOK = auto()            # regions
     VERIFY = auto()          # regions, attempt
     CLEAN = auto()           # regions, attempt
@@ -122,6 +130,7 @@ class Report(Enum):
     SOURCE_ONGOING = 2
     TOOL_READY = 3
     CLEAN_RESULT = 4
+    MASTER_RETURNED = 5
 
 
 class Verdict(Enum):
@@ -177,6 +186,7 @@ class FlowConfig:
     """판단 기준 (config/leak_response.yaml 과 같은 이름)."""
 
     grid_clean_enabled: bool = False
+    home_return_enabled: bool = False
     clean_distance_m: float = 0.80          # 로봇 중심 ↔ 누출 중심
     distance_tolerance_m: float = 0.07
     lateral_tolerance_m: float = 0.10       # 누출이 로봇 정면에서 옆으로 벗어난 거리
@@ -504,8 +514,18 @@ class LeakResponseFlow:
             self._stage(LEAK_STAGE_RECHECKING, f'{item.clean_attempt}회차 청소 결과 확인 중')
             self._begin_check(State.RECHECK)
         elif state == State.FOLD_DONE:
-            self._stage(LEAK_STAGE_DONE, '청소 완료, 운영자 복구 승인 대기')
-            self._go(State.DONE, '대응 끝')
+            if self.config.home_return_enabled:
+                self._go(State.RETURN_HOME, '청소 완료, 복귀 시작')
+                self._stage(LEAK_STAGE_RETURNING, '청소 완료, 시작 위치로 복귀 중')
+                self._issue(Op.GO_HOME)
+            else:
+                self._stage(LEAK_STAGE_DONE, '청소 완료, 운영자 복구 승인 대기')
+                self._go(State.DONE, '대응 끝')
+        elif state == State.RETURN_HOME:
+            self._go(State.CONFIRM_HOME, '복귀 목표 도착, 위치와 정지 확인')
+            self._issue(Op.CONFIRM_HOME)
+        elif state == State.CONFIRM_HOME:
+            self._begin_report(State.REPORT_HOME, '시작 위치 복귀 및 정지 확인')
 
     def _after_wait(self) -> None:
         item = self._incident
@@ -701,7 +721,9 @@ class LeakResponseFlow:
 
     def _send_report(self) -> None:
         item = self._incident
-        if self.state == State.REPORT_CLEAN:
+        if self.state == State.REPORT_HOME:
+            self._issue(Op.REPORT, report=Report.MASTER_RETURNED)
+        elif self.state == State.REPORT_CLEAN:
             seen = item.observation
             self._issue(Op.REPORT, report=Report.CLEAN_RESULT, attempt=item.clean_attempt,
                         verdict=seen.verdict, stamp=seen.stamp,
@@ -717,6 +739,9 @@ class LeakResponseFlow:
                 self._issue(Op.WAIT, duration_sec=self.config.recheck_wait_sec)
             else:
                 self.fail(f'{command.report.name} 보고를 받아 주지 않음: {message}')
+        elif command.report == Report.MASTER_RETURNED:
+            self._stage(LEAK_STAGE_DONE, '청소 및 시작 위치 복귀 완료, 운영자 복구 승인 대기')
+            self._go(State.DONE, '복귀 보고 완료')
         elif command.report == Report.SOURCE_ONGOING:
             self.fail('웅덩이가 계속 커짐: 누출원이 막히지 않음')
         elif command.report == Report.SOURCE_RESOLVED:

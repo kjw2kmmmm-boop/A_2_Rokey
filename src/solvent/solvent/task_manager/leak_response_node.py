@@ -32,17 +32,20 @@ from typing import Optional
 
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from solvent.common.async_call import PendingCall
 from solvent.common.constants import (
     LEAK_CLEAN_PASSES_TOPIC,
     BASE_FRAME, CLEAN_AREA_ACTION, CLOSE_VALVE_ACTION, LEAK_EVENT_TOPIC, MAP_FRAME,
     MOVE_ARM_ACTION, NAVIGATE_TO_SPILL_ACTION, ROBOT_IDS, SPILL_DETECTION_TOPIC,
-    TASK_STOP_SERVICE, VERIFY_AREA_SERVICE,
+    SIM_CLEAN_STATE_TOPIC, TASK_STOP_SERVICE, VERIFY_AREA_SERVICE,
 )
-from solvent.common.geometry import quaternion_to_yaw
+from solvent.common.geometry import angle_difference, quaternion_to_yaw
+from solvent.nav.spill_names import ODOM
 from solvent.common.node_runner import run_node
 from solvent.common.payloads import leak_event, LEAK_STAGE_DETECTED
 from solvent.common.ros_msgs import (
@@ -71,6 +74,10 @@ STOP_KINDS = (SafetyAction.KIND_SAFE_STOP_ROBOT, SafetyAction.KIND_EMERGENCY_STO
 # 호출별 시간 제한 기본값 (s). 파라미터 이름은 '<이름>_timeout_sec'
 DEFAULT_TIMEOUTS = {'server': 5.0, 'valve': 300.0, 'arm': 120.0, 'nav': 240.0, 'clean': 400.0,
                     'verify': 20.0, 'report': 5.0}
+HOME_CONFIRM_TIMEOUT_SEC = 15.0
+HOME_STOP_SAMPLE_COUNT = 3
+HOME_STOP_LINEAR_MPS = 0.02
+HOME_STOP_ANGULAR_RAD_S = 0.03
 MAX_POSE_AGE_SEC = 1.0      # 이보다 오래된 로봇 위치로는 거리를 재지 않는다
 
 
@@ -176,6 +183,38 @@ class WaitCall:
         """할 일이 없다."""
 
 
+class HomeStopCall:
+    """도착 이후 새 odom으로 복귀 위치·방향과 정지를 확인한다."""
+
+    def __init__(self, node: 'LeakResponseNode') -> None:
+        self.node = node
+        self.deadline = time.monotonic() + node.home_confirm_timeout_sec
+        self.last_odom_stamp = node.now_sec()
+        self.stopped_samples = 0
+
+    def poll(self) -> Optional[tuple]:
+        if time.monotonic() >= self.deadline:
+            return False, '복귀 위치 또는 정지 확인 시간 초과', None
+        sample = self.node.home_odom
+        if sample is None or sample[0] <= self.last_odom_stamp:
+            return None
+        stamp, stationary = sample
+        self.last_odom_stamp = stamp
+        pose = self.node._robot_pose()
+        home = self.node.home_pose
+        at_home = (pose is not None
+                   and math.dist(pose[:2], home[:2]) <= self.node.home_xy_tolerance_m
+                   and abs(angle_difference(pose[2], home[2])) <= self.node.home_yaw_tolerance_rad)
+        self.stopped_samples = self.stopped_samples + 1 if stationary and at_home else 0
+        if self.stopped_samples >= HOME_STOP_SAMPLE_COUNT:
+            return True, (f'복귀 좌표 ({pose[0]:.3f}, {pose[1]:.3f}) m, '
+                          f'방향 {pose[2]:.3f} rad, 정지 확인'), None
+        return None
+
+    def cancel(self) -> None:
+        """확인 대기에는 이동 명령이 없다."""
+
+
 class LeakResponseNode(Node):
     """LeakResponseFlow 를 ROS 로 실행한다. 콜백과 타이머가 한 스레드에서 돈다."""
 
@@ -187,6 +226,19 @@ class LeakResponseNode(Node):
         self.flow = LeakResponseFlow(FlowConfig(**values), self.now_sec, self._log_state)
         self.timeouts = {name: self._positive(f'{name}_timeout_sec', default)
                          for name, default in DEFAULT_TIMEOUTS.items()}
+        self.home_pose = tuple(self.declare_parameter(f'home_{axis}', value).value
+                               for axis, value in (('x_m', 1.0), ('y_m', 6.0), ('yaw_rad', 0.0)))
+        if not all(map(math.isfinite, self.home_pose)):
+            raise ValueError('복귀 좌표는 유한값이어야 합니다')
+        self.home_xy_tolerance_m = self._positive('home_xy_tolerance_m', 0.05)
+        self.home_yaw_tolerance_rad = self._positive('home_yaw_tolerance_rad', 0.10)
+        self.home_confirm_timeout_sec = self._positive('home_confirm_timeout_sec', HOME_CONFIRM_TIMEOUT_SEC)
+        self.home_odom = None
+        self.clean_safe = None
+        if self.flow.config.home_return_enabled:
+            self.create_subscription(Odometry, ODOM, self._on_home_odom, qos_profile_sensor_data)
+            if self.flow.config.grid_clean_enabled:
+                self.create_subscription(String, SIM_CLEAN_STATE_TOPIC, self._on_clean_state, 10)
         self.default_half_m = self._positive('default_spill_half_m', 0.25)
         self.status_watch = FreshnessWatch(self._positive('status_timeout_sec', 2.0))
         self.latest_event: Optional[LeakEventInput] = None   # CCTV 가 마지막으로 알린 누출
@@ -233,6 +285,17 @@ class LeakResponseNode(Node):
             self.get_logger().info(text)
 
     # ── 구독 ─────────────────────────────────────────────
+    def _on_home_odom(self, msg: Odometry) -> None:
+        stamp = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
+        twist = msg.twist.twist
+        stationary = (math.hypot(twist.linear.x, twist.linear.y) <= HOME_STOP_LINEAR_MPS
+                      and abs(twist.angular.z) <= HOME_STOP_ANGULAR_RAD_S)
+        self.home_odom = (stamp, stationary)
+
+    def _on_clean_state(self, msg: String) -> None:
+        state = parse_json_string(msg)
+        self.clean_safe = (time.monotonic(), state is not None and state.get('safe_to_move') is True)
+
     def _on_clean_passes(self, msg: UInt8) -> None:
         """화면에서 고른 청소 횟수 (1 = 첫 반만, 2 = 반씩 두 번). 다음 재확인부터 쓴다."""
         try:
@@ -364,6 +427,8 @@ class LeakResponseNode(Node):
             self.call = self.call_command = None
 
     def _start_call(self, command: Command):
+        if command.op == Op.CONFIRM_HOME:
+            return HomeStopCall(self)
         if command.op == Op.WAIT:
             return WaitCall(self, command.duration_sec)
         incident = self.flow.incident_id
@@ -393,6 +458,14 @@ class LeakResponseNode(Node):
             client, name, limit = self.arm_client, '팔 자세', 'arm'
             pose = MoveArm.Goal.POSE_HOME if command.op == Op.FOLD else MoveArm.Goal.POSE_LOOK_DOWN
             goal = MoveArm.Goal(pose=pose, incident_id=incident, regions=regions)
+        elif command.op == Op.GO_HOME:
+            if self.flow.config.grid_clean_enabled:
+                if (self.clean_safe is None or not self.clean_safe[1]
+                        or time.monotonic() - self.clean_safe[0] > self.status_watch.timeout_sec):
+                    raise RuntimeError('청소 도구 거치·차체 이동 가능 상태 미확인')
+            client, name, limit = self.back_off_client, '시작 위치 복귀', 'nav'
+            goal = NavigateToPose.Goal(pose=make_pose_stamped(
+                *self.home_pose, MAP_FRAME, self.get_clock().now().to_msg()))
         elif command.op == Op.BACK_OFF:
             client, name, limit = self.back_off_client, '뒤로 물러나기', 'nav'
             goal = self._back_off_goal(command.distance_m)
@@ -412,7 +485,7 @@ class LeakResponseNode(Node):
             if command.grid is not None:
                 goal.use_grid = True
                 goal.grid = command.grid
-        if command.op not in (Op.CLOSE_VALVE, Op.BACK_OFF):   # 이 둘은 header 가 없다
+        if command.op not in (Op.CLOSE_VALVE, Op.BACK_OFF, Op.GO_HOME):   # 이 둘은 header 가 없다
             goal.header.frame_id = MAP_FRAME
             goal.header.stamp = self.get_clock().now().to_msg()
         if not client.server_is_ready():

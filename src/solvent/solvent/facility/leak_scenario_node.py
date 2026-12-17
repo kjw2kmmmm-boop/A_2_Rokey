@@ -120,6 +120,8 @@ class LeakScenarioNode(Node):
     def _inject_problem(self, tank: Optional[dict], request: InjectLeak.Request) -> str:
         if tank is None:
             return f'모르는 탱크입니다: {request.tank_id}'
+        if request.severity not in ('', 'Weak', 'Medium', 'Strong', 'Instant'):
+            return f'모르는 누출 시험 속도: {request.severity}'
         low, high = self.limits['min'], self.limits['max']
         if request.diameter_m and not low <= request.diameter_m <= high:
             return f'지름은 {low:.2f}~{high:.2f} m 이어야 합니다: {request.diameter_m:.2f}'
@@ -133,7 +135,8 @@ class LeakScenarioNode(Node):
         if not response.message:
             diameter = request.diameter_m or self.limits['default']
             response.success, text = await self._request('spawn', x=tank['x'], y=tank['y'],
-                                                         diameter_m=diameter)
+                                                         diameter_m=diameter, tank_id=request.tank_id,
+                                                         severity=request.severity)
             response.x_m, response.y_m = tank['x'], tank['y']
             response.message = (f'{tank["name"]} 앞에 지름 {diameter:.2f} m 누출 시작'
                                 if response.success else text)
@@ -153,7 +156,10 @@ class LeakScenarioNode(Node):
         if self.connected and state.get('active'):
             active = {'tank_id': self.tank_id, 'leaking': bool(state.get('leaking')),
                       'x': state.get('x'), 'y': state.get('y'),
-                      'diameter_m': state.get('diameter_m')}
+                      'diameter_m': state.get('diameter_m'), 'valve_id': state.get('valve_id'),
+                      'waiting_for_valve': state.get('waiting_for_valve', False),
+                      'target_reached': state.get('target_reached', False),
+                      'stop_reason': state.get('stop_reason', '')}
         self.state_pub.publish(to_json_string({
             'connected': self.connected, 'tanks': list(self.tanks.values()),
             'diameter': self.limits, 'active': active}))

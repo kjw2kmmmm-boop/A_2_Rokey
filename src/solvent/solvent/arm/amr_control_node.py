@@ -37,7 +37,7 @@ from typing import Optional
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import ComputePathToPose, FollowPath, NavigateToPose
 import numpy as np
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -57,20 +57,26 @@ from solvent.arm.valve_operate_plan import (
 )
 from solvent.common.constants import (
     ARM_JOINT_COMMAND_TOPIC, ARM_JOINT_STATES_TOPIC, CMD_VEL_TOPIC, BASE_FRAME, CLOSE_VALVE_ACTION, MAP_FRAME,
-    OPEN_VALVE_ACTION, VALVE_STATES_TOPIC,
+    OPEN_VALVE_ACTION, SPILL_DETECTION_TOPIC, VALVE_STATES_TOPIC,
 )
-from solvent.common.geometry import quaternion_wxyz_to_matrix
+from solvent.common.geometry import quaternion_to_yaw, quaternion_wxyz_to_matrix
 from solvent.common.node_runner import run_node
-from solvent.common.ros_msgs import make_pose_stamped
+from solvent.common.ros_msgs import make_pose_stamped, pose_to_xy_yaw
+from solvent.nav.spill_names import PLAN
+from solvent.arm.valve_spill_clearance import clear_motion
 from solvent.common.watchdog import FreshnessWatch
 from solvent.task_manager.ros_names import TANK_STATE_TOPIC
 from solvent_interfaces.action import CloseValve
-from solvent_interfaces.msg import TankState
+from solvent_interfaces.msg import SpillDetection, TankState
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
 
 STAGE_MOVING_BASE = 'MOVING_BASE'
 STAGE_PLANNING = 'PLANNING'
+VALVE_SPILL_WATCH_SEC = 15.0
+VALVE_TF_MAX_AGE_SEC = 1.0
+VALVE_PATH_MARGIN_M = 0.02
+VALVE_DRIVE_LOOKAHEAD_SEC = 0.25
 
 
 # 시뮬레이션 시계로 재는 기다림도 실제 시간으로 이 배수를 넘기면 끝낸다 (시계가 멈춘 경우)
@@ -118,6 +124,9 @@ class AmrControlNode(Node):
         self._tank_locations: dict = {}        # tank_id → (자리 이름, 받은 시각 monotonic s)
         self._arm_target: Optional[np.ndarray] = None
         self._gripper_target = list(self.gripper_open_rad)
+        self._spill_regions: dict = {}
+        self._guarded_spill_regions: dict = {}
+        self._guarding_valve = False
         self._valve_retreat: Optional[list] = None   # 경로를 못 찾았을 때 되돌아갈 길
 
         group = ReentrantCallbackGroup()
@@ -133,6 +142,11 @@ class AmrControlNode(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.nav_client = ActionClient(
             self, NavigateToPose, self.nav_action_name, callback_group=group)
+        if self.guard_valve_path:
+            self.create_subscription(SpillDetection, SPILL_DETECTION_TOPIC, self._on_valve_spill,
+                                     20, callback_group=group)
+            self.plan_client = ActionClient(self, ComputePathToPose, PLAN, callback_group=group)
+            self.follow_client = ActionClient(self, FollowPath, 'follow_path', callback_group=group)
         self.valve_servers = [ActionServer(
             self, CloseValve, name,
             execute_callback=lambda handle, opening=opening: self._execute(handle, opening),
@@ -167,6 +181,7 @@ class AmrControlNode(Node):
         self.nav_action_name = declare('nav_action_name', 'navigate_to_pose').value
         self.nav_server_timeout_sec = declare('nav_server_timeout_sec', 5.0).value
         self.nav_timeout_sec = declare('nav_timeout_sec', 120.0).value
+        self.guard_valve_path = declare('guard_valve_path', False).value
         self.valve_approach = str(declare('valve_approach', 'side').value)
         self.fine_park_enabled = bool(declare('fine_park_enabled', True).value)
         self.fine_park_timeout_sec = float(declare('fine_park_timeout_sec', 40.0).value)
@@ -240,6 +255,56 @@ class AmrControlNode(Node):
                 self._joint_positions[name] = float(position)
             self._joint_watch.mark(time.monotonic())
 
+    def _on_valve_spill(self, msg: SpillDetection) -> None:
+        if msg.header.frame_id != MAP_FRAME or not msg.event_id:
+            return
+        regions = tuple((r.x_min_m, r.y_min_m, r.x_max_m, r.y_max_m) for r in msg.regions)
+        if not regions or any(
+                not all(map(math.isfinite, box)) or box[0] >= box[2] or box[1] >= box[3]
+                for box in regions):
+            return
+        now = time.monotonic()
+        with self._lock:
+            self._spill_regions = {key: item for key, item in self._spill_regions.items()
+                                   if now - item[0] <= VALVE_SPILL_WATCH_SEC}
+            self._spill_regions[msg.event_id] = (now, regions)
+            if self._guarding_valve:
+                all_boxes = self._guarded_spill_regions.get(msg.event_id, ()) + regions
+                # 카메라가 로봇에 가려도 이 동작 중 이미 관측한 영역은 지우지 않는다.
+                self._guarded_spill_regions[msg.event_id] = ((
+                    min(b[0] for b in all_boxes), min(b[1] for b in all_boxes),
+                    max(b[2] for b in all_boxes), max(b[3] for b in all_boxes)),)
+
+    def _start_spill_guard(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._guarded_spill_regions = {
+                key: regions for key, (received, regions) in self._spill_regions.items()
+                if now - received <= VALVE_SPILL_WATCH_SEC}
+            self._guarding_valve = True
+        if not self._guarded_spill_regions:
+            raise StepFailed('[UNREACHABLE] 밸브 이동에 필요한 최신 CCTV 오염 범위가 없습니다')
+
+    def _guard_pose(self) -> tuple:
+        try:
+            tf = self.tf_buffer.lookup_transform(MAP_FRAME, BASE_FRAME, Time())
+        except TransformException as error:
+            raise StepFailed(f'[ROBOT_ERROR] 밸브 이동 중 차체 TF 없음: {error}') from error
+        stamp = Time.from_msg(tf.header.stamp).nanoseconds * 1e-9
+        if abs(self._sim_now() - stamp) > VALVE_TF_MAX_AGE_SEC:
+            raise StepFailed('[ROBOT_ERROR] 밸브 이동 중 차체 TF가 오래됐습니다')
+        pos, rot = tf.transform.translation, tf.transform.rotation
+        pose = (pos.x, pos.y, quaternion_to_yaw(rot.x, rot.y, rot.z, rot.w))
+        if not all(map(math.isfinite, pose)):
+            raise StepFailed('[ROBOT_ERROR] 밸브 이동 중 차체 TF 좌표 오류')
+        return pose
+
+    def _guard_motion(self, start: tuple, end: tuple) -> None:
+        with self._lock:
+            regions = tuple(box for boxes in self._guarded_spill_regions.values() for box in boxes)
+        if not clear_motion(start, end, regions, self.body_half_m, VALVE_PATH_MARGIN_M):
+            raise StepFailed('[UNREACHABLE] 밸브 이동 경로의 차체 외곽이 CCTV 오염 범위와 겹칩니다')
+
     def _on_valve_states(self, msg: JointState) -> None:
         now = time.monotonic()
         with self._lock:
@@ -288,10 +353,15 @@ class AmrControlNode(Node):
                 if self.valve_approach == 'side' and not spec.is_top:
                     spec = side_spec(spec)      # 앞 누출을 밟지 않게 오른쪽 옆에서 잠근다
                 if goal_handle.request.navigate:
+                    if self.guard_valve_path and not opening and not spec.is_top:
+                        self._start_spill_guard()
                     self._feedback(goal_handle, STAGE_MOVING_BASE, 0.0)
                     self._navigate(goal_handle, spec.valve_id, self._prestop(spec))
                     moved = True
                     self._fine_park(goal_handle, spec.valve_id, spec.stop)
+                if self._guarding_valve:
+                    pose = self._guard_pose()
+                    self._guard_motion(pose, pose)
                 self._set_gripper(goal_handle, closed=False)
                 spec, start_rad = self._locate_handle(goal_handle, spec, before)
                 self._feedback(goal_handle, STAGE_PLANNING, 0.25)
@@ -326,6 +396,8 @@ class AmrControlNode(Node):
             goal_handle.abort()
         finally:
             with self._lock:
+                self._guarding_valve = False
+                self._guarded_spill_regions.clear()
                 self._busy = False
         return result
 
@@ -517,6 +589,9 @@ class AmrControlNode(Node):
     def _navigate(self, goal_handle, valve_id: str, stop: Optional[tuple]) -> None:
         if stop is None:
             raise StepFailed(f'[UNREACHABLE] {valve_id} 는 닿는 정지점이 없습니다 (valves.yaml stop)')
+        if self._guarding_valve:
+            self._navigate_checked(goal_handle, stop)
+            return
         if not self.nav_client.wait_for_server(timeout_sec=self.nav_server_timeout_sec):
             raise StepFailed(f'[ROBOT_ERROR] Nav2 액션 서버({self.nav_action_name})가 없습니다')
         x_m, y_m, yaw_rad = stop
@@ -534,6 +609,50 @@ class AmrControlNode(Node):
             raise
         if done.status != GoalStatus.STATUS_SUCCEEDED:
             raise StepFailed(f'[ROBOT_ERROR] 정지점 이동 실패 (Nav2 상태 {done.status})')
+
+    def _navigate_checked(self, goal_handle, stop: tuple) -> None:
+        """검사한 Nav2 경로를 그대로 실행하고 실제 차체 위치도 감시한다."""
+        if not (self.plan_client.wait_for_server(timeout_sec=self.nav_server_timeout_sec)
+                and self.follow_client.wait_for_server(timeout_sec=self.nav_server_timeout_sec)):
+            raise StepFailed('[ROBOT_ERROR] 밸브 이동의 Nav2 경로/추종 서버가 없습니다')
+        target = make_pose_stamped(*stop, MAP_FRAME, self.get_clock().now().to_msg())
+        plan_result = self._checked_nav_action(
+            goal_handle, self.plan_client, ComputePathToPose.Goal(goal=target), '밸브 경로 계산')
+        if plan_result.path.header.frame_id != MAP_FRAME or not plan_result.path.poses:
+            raise StepFailed('[UNREACHABLE] 밸브 접근 경로가 비었거나 map 기준이 아닙니다')
+        previous = self._guard_pose()
+        for pose in plan_result.path.poses:
+            current = pose_to_xy_yaw(pose.pose)
+            if not all(map(math.isfinite, current)):
+                raise StepFailed('[ROBOT_ERROR] Nav2 밸브 접근 경로에 잘못된 좌표가 있습니다')
+            self._guard_motion(previous, current)
+            previous = current
+        self._guard_motion(previous, stop)
+        self._checked_nav_action(goal_handle, self.follow_client,
+                                 FollowPath.Goal(path=plan_result.path), '밸브 경로 추종')
+        self._guard_motion(self._guard_pose(), stop)
+
+    def _checked_nav_action(self, goal_handle, client, goal, label: str):
+        send = client.send_goal_async(goal)
+        try:
+            handle = self._wait_future(goal_handle, send, self.nav_server_timeout_sec, label)
+        except (Canceled, StepFailed):
+            def cancel_on_accept(future):
+                if future.exception() is None and future.result().accepted:
+                    future.result().cancel_goal_async()
+            send.add_done_callback(cancel_on_accept)
+            raise
+        if not handle.accepted:
+            raise StepFailed(f'[ROBOT_ERROR] Nav2가 {label} 요청을 거절했습니다')
+        try:
+            reply = self._wait_future(goal_handle, handle.get_result_async(), self.nav_timeout_sec,
+                                      label, sim_time=True, guard_motion=client is self.follow_client)
+        except (Canceled, StepFailed):
+            handle.cancel_goal_async()
+            raise
+        if reply.status != GoalStatus.STATUS_SUCCEEDED:
+            raise StepFailed(f'[UNREACHABLE] {label} 실패 (Nav2 상태 {reply.status})')
+        return reply.result
 
     def _prestop(self, spec) -> Optional[tuple]:
         """
@@ -557,32 +676,46 @@ class AmrControlNode(Node):
         못 맞추면 경고만 남기고 이어 간다: 팔 경로 계산이 지금 자리에서 되는지 다시 판단한다.
         """
         if self.fine_park_enabled:
-            self._drive_to(goal_handle, valve_id, stop, '정밀 주차')
+            parked = self._drive_to(goal_handle, valve_id, stop, '정밀 주차')
+            if self._guarding_valve and not parked:
+                raise StepFailed('[UNREACHABLE] 정밀 주차 오차가 남아 밸브 조작을 중단합니다')
 
-    def _drive_to(self, goal_handle, valve_id: str, stop: tuple, label: str) -> None:
+    def _drive_to(self, goal_handle, valve_id: str, stop: tuple, label: str) -> bool:
         """cmd_vel 로 짧은 거리를 직접 움직여 stop (x m, y m, yaw rad) 에 맞춘다. 못 맞추면 경고만 남긴다."""
         sim_deadline = self._sim_now() + self.fine_park_timeout_sec
         wall_deadline = time.monotonic() + self.fine_park_timeout_sec * WALL_LIMIT_FACTOR
         log = self.get_logger()
         try:
+            if self._guarding_valve:
+                self._guard_motion(self._guard_pose(), stop)
             while True:
                 self._check_cancel(goal_handle)
-                base = self._base_in_map()
-                pose = (base[0, 3], base[1, 3], math.atan2(base[1, 0], base[0, 0]))
+                if self._guarding_valve:
+                    pose = self._guard_pose()
+                else:
+                    base = self._base_in_map()
+                    pose = (base[0, 3], base[1, 3], math.atan2(base[1, 0], base[0, 0]))
                 try:
                     vx, vy, wz, done = park_command(pose, stop, self.park_options)
                 except ValueError as error:
                     log.warn(f'[valve={valve_id}] {error}')
-                    return
+                    return False
                 if done:
                     log.info(f'[valve={valve_id}] {label} 끝')
-                    return
+                    return True
                 if self._sim_now() > sim_deadline or time.monotonic() > wall_deadline:
                     error_cm = math.hypot(stop[0] - pose[0], stop[1] - pose[1]) * 100.0
                     error_deg = math.degrees(math.remainder(stop[2] - pose[2], 2 * math.pi))
                     log.warn(f'[valve={valve_id}] {label} {self.fine_park_timeout_sec:.0f} s 안에 못 맞춤 '
-                             f'(남은 오차 {error_cm:.1f} cm, {error_deg:+.1f}°), 지금 자리에서 진행')
-                    return
+                             f'(남은 오차 {error_cm:.1f} cm, {error_deg:+.1f}°)')
+                    return False
+                if self._guarding_valve:
+                    x, y, yaw = pose
+                    duration = VALVE_DRIVE_LOOKAHEAD_SEC
+                    predicted = (x + duration * (vx * math.cos(yaw) - vy * math.sin(yaw)),
+                                 y + duration * (vx * math.sin(yaw) + vy * math.cos(yaw)),
+                                 yaw + duration * wz)
+                    self._guard_motion(pose, predicted)
                 command = Twist()
                 command.linear.x, command.linear.y, command.angular.z = vx, vy, wz
                 self.cmd_vel_pub.publish(command)
@@ -590,7 +723,8 @@ class AmrControlNode(Node):
         finally:
             self.cmd_vel_pub.publish(Twist())     # 멈춤. 끊겨도 ridgeback_drive 가 0.5 s 뒤 스스로 멈춘다
 
-    def _wait_future(self, goal_handle, future, timeout_sec: float, label: str, sim_time: bool = False):
+    def _wait_future(self, goal_handle, future, timeout_sec: float, label: str,
+                     sim_time: bool = False, guard_motion: bool = False):
         """
         Future 가 끝나기를 기다린다. sim_time 이면 시뮬레이션 시계로 잰다 (Nav2 도 그 시계로 움직인다).
 
@@ -601,6 +735,9 @@ class AmrControlNode(Node):
         sim_deadline = self._sim_now() + timeout_sec
         while not future.done():
             self._check_cancel(goal_handle)
+            if guard_motion:
+                pose = self._guard_pose()
+                self._guard_motion(pose, pose)
             if time.monotonic() > wall_deadline or (sim_time and self._sim_now() > sim_deadline):
                 raise StepFailed(f'[TIMEOUT] {label} {timeout_sec:.0f} s 초과')
             time.sleep(0.05)       # 액션 실행 스레드 안 (MultiThreadedExecutor): 다른 콜백은 계속 돈다

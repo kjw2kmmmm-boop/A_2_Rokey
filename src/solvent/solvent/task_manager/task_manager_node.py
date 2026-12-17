@@ -183,6 +183,7 @@ class TaskManagerNode(Node):
         self._n1_delivery_trial = self.declare_parameter('n1_delivery_trial', False).value
         self._allow_empty_valve_target = bool(
             self.declare_parameter('allow_empty_valve_target', False).value)
+        self._require_master_return = self.declare_parameter('require_master_return', False).value
         slots_file = 'facility_slots_team_trial.yaml' if self._n1_delivery_trial else FACILITY_SLOTS_FILE
         self._slots = load_facility_slots(share / slots_file)
         default_frame = self._slots['A'].frame_id if self._n1_delivery_trial else 'map'
@@ -268,7 +269,8 @@ class TaskManagerNode(Node):
             self.core = TaskManagerCore(
                 self.run_id, self._config, self._slots, now,
                 self.frame_id, n1_delivery_trial=self._n1_delivery_trial,
-                allow_empty_valve_target=self._allow_empty_valve_target)
+                allow_empty_valve_target=self._allow_empty_valve_target,
+                require_master_return=self._require_master_return)
         return self.core is not None
 
     def _now(self) -> float:
