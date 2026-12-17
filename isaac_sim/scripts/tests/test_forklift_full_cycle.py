@@ -41,7 +41,7 @@ class _Driver:
 def _drive(robot_xy):
     _, Drive, _, _ = full._parts(REPO)
     driver, robot = _Driver(), _Body(robot_xy)
-    return Drive(SimpleNamespace(driver=driver), {}, lambda: True, None, robot), driver, robot
+    return Drive(SimpleNamespace(driver=driver), {}, lambda stations=('A', 'B'): True, None, robot), driver, robot
 
 
 def test_guard_blocks_route_while_robot_is_near():

@@ -262,7 +262,7 @@ def _parts(repo: Path):
         def step(self):
             self._guard_robot()
             if self._task is not None and not getattr(self, '_told', False):
-                clear = self.clear()
+                clear = self.clear(self._guarded_stations(self._task_site))
                 load = self._load() if self._sequence.carrying() else self._sequence.tank_id
                 if not clear or load != self._sequence.tank_id:
                     # 팀 step 이 이 프레임에 취소한다. 원인이 남지 않아 여기서 남긴다
@@ -301,12 +301,17 @@ def _parts(repo: Path):
         """
         엔드포인트가 읽는 시설 경계.
 
-        folded() 는 팀 것 그대로 USD PipePose 를 본다 (지게차 clear() 용). 배관 연결·주입 관측은 가짜 시설에서 읽는다.
+        folded() 는 USD PipePose 와 가짜 시설 상태가 둘 다 접힘이어야 True (지게차 clear() 용).
+        가짜 시설은 USD 배관을 움직이지 않으므로 USD 만 보면 연결 중에도 접힘으로 보인다.
+        배관 연결·주입 관측은 가짜 시설에서 읽는다.
         """
 
         def __init__(self, stage, slots, facility, tank_paths) -> None:
             super().__init__(stage, slots)
             self.facility, self._paths = facility, tank_paths
+
+        def folded(self, site):
+            return super().folded(site) and self.facility.folded(site)
 
         def connected_tank_path(self, site):
             tank_id = self.facility.connected_tank(site)
@@ -491,9 +496,10 @@ def attach(repo, node):
     facility = FakeFillFacility(lambda: world.current_time, tuple(tank_paths))
     scene = Scene(stage, slots, facility, tank_paths)
 
-    def clear():
+    def clear(stations=('A', 'B')):
+        # 목적지 기준: 지게차가 들어가는 작업장 배관만 접혀 있으면 된다 (_TeamDrive._guarded_stations)
         return (context.get_stage() == stage and timeline.is_playing()
-                and all(scene.folded(site) for site in ('A', 'B')))
+                and all(scene.folded(site) for site in stations))
 
     if not clear():
         raise ValueError('A/B 배관(PipePose)이 Folded 가 아님')

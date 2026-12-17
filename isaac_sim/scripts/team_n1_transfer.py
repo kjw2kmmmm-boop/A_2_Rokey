@@ -40,7 +40,9 @@ class _TeamDrive(ForkliftTaskDriver):
         super().__init__(cycle.driver, lambda _: (), read_loaded_tank=self._load,
                          fork_lowered_m=-.08, fork_tolerance_m=.025,
                          stop_linear_mps=.03, stop_angular_radps=.04)
+        # clear(stations): 씬·재생 상태와 주어진 작업장 배관 접힘을 본다 (목적지 기준 인터락)
         self.cycle, self.slots, self.clear = cycle, slots, clear
+        self._task_site = None
         self._initial_pose = initial_pose or InitialPose()
         self._initial_task = False
         # cycle._snapshot()이 어느 IBC를 재는지 바꾼다(이송마다 다른 IBC).
@@ -75,6 +77,16 @@ class _TeamDrive(ForkliftTaskDriver):
                 return None
         return None
 
+    def _guarded_stations(self, site=None) -> tuple:
+        """
+        이번 단계에서 접혀 있어야 하는 작업장 배관.
+
+        지게차가 들어가는 작업장(명령 칸 또는 이송 목적지)만 본다. 다른 작업장이 연결 중이어도
+        (예: A 주입 중 N_2→B 이송) 막지 않는다. 출발 칸 인양과 초기점 주행은 작업장을 보지 않는다.
+        """
+        sites = {site, self._sequence.target}
+        return tuple(sorted(name for name in sites if name in STATION_SITES))
+
     def execute(self, command, done):
         """진행 중인 이송의 다음 단계(또는 새 이송의 첫 단계)만 받아 원자 동작을 호출한다."""
         key = command['action'], command['target']
@@ -86,15 +98,17 @@ class _TeamDrive(ForkliftTaskDriver):
         slot = self.slots.get(key[1])
         if (slot is None or not all(isfinite(command[field]) for field in ('x_m', 'y_m'))
                 or hypot(slot.x_m - command['x_m'], slot.y_m - command['y_m']) > .001
-                or command['frame_id'] != slot.frame_id or not self.clear()):
+                or command['frame_id'] != slot.frame_id
+                or not self.clear(self._guarded_stations(key[1]))):
             raise ValueError('팀 씬의 목표 좌표와 정지된 시설 관측이 필요합니다.')
         self._sequence.check(*key, command['command']['task_id'])
+        self._task_site = key[1]
         self._task = asyncio.ensure_future(self._perform(*key))
         self._task.add_done_callback(lambda task: self._done(task, done))
 
     def _execute_initial(self, command, done):
         """짐 없는 lift_initial 주행만 받는다 (이송 순서를 시작하지 않는다)."""
-        if not self.clear() or not all(isfinite(command[field]) for field in ('x_m', 'y_m')):
+        if not self.clear(()) or not all(isfinite(command[field]) for field in ('x_m', 'y_m')):
             raise ValueError('팀 씬의 목표 좌표와 정지된 시설 관측이 필요합니다.')
         sequence = self._sequence
         validate_initial_drive(
@@ -103,6 +117,7 @@ class _TeamDrive(ForkliftTaskDriver):
             loaded_tank=self._load(),
             active_tank=sequence.tank_id if sequence.active else None)
         self._initial_task = True
+        self._task_site = None
         self._task = asyncio.ensure_future(self._perform_initial())
         self._task.add_done_callback(lambda task: self._done(task, done))
 
@@ -176,7 +191,7 @@ class _TeamDrive(ForkliftTaskDriver):
         """후진·이송 중 배관 상태 또는 실제 적재 관측을 잃으면 즉시 취소한다."""
         if self._task is None:
             return
-        if not self.clear() or (self._sequence.carrying()
+        if not self.clear(self._guarded_stations(self._task_site)) or (self._sequence.carrying()
                                 and self._load() != self._sequence.tank_id):
             self._driver.stop()
             self._task.cancel()
@@ -283,9 +298,9 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
         body.initialize()
     scene = _TeamScene(stage, slots)
 
-    def clear():
+    def clear(stations=STATION_SITES):
         return (context.get_stage() == stage and timeline.is_playing()
-                and all(scene.folded(site) for site in ('A', 'B')))
+                and all(scene.folded(site) for site in stations))
 
     if not clear():
         raise ValueError('팀 씬 A/B의 PipePose가 Folded여야 합니다.')
