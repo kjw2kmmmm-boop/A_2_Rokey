@@ -168,13 +168,13 @@ controller_server:
       plugin: dwb_core::DWBLocalPlanner
       debug_trajectory_details: false
       # 2026-12-17 0.2 → 0.35 m/s, 0.4 → 0.6 rad/s: 옆 정지점까지 120 s 안에 못 갔다
-      min_vel_x: -0.35
-      min_vel_y: -0.35
-      max_vel_x: 0.35
-      max_vel_y: 0.35
-      max_vel_theta: 0.6
+      min_vel_x: -0.45
+      min_vel_y: -0.45
+      max_vel_x: 0.45
+      max_vel_y: 0.45
+      max_vel_theta: 0.65
       min_speed_xy: 0.0
-      max_speed_xy: 0.35
+      max_speed_xy: 0.45
       min_speed_theta: 0.0
       acc_lim_x: 0.5
       acc_lim_y: 0.5
