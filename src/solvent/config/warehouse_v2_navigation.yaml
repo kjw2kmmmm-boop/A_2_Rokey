@@ -1,0 +1,7 @@
+# Warehouse v2 only. World coordinates; do not use as map poses before alignment.
+scene: isaac_sim/scenes/ridgeback_m0609_navigation_v2.usda
+map_file: maps/solvent_facility/warehouse_v2_lidar.yaml
+warehouse_size_m: [14.0, 9.0]
+map_resolution_m: 0.05
+start_pose_world: [13.25, 8.0, 0.0]  # x, y, yaw (m, m, rad); MasterWait_A
+patrol_file: patrol_points_warehouse_v2.yaml
