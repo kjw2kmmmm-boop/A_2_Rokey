@@ -396,6 +396,11 @@ class LeakResponseNode(Node):
         elif command.op == Op.BACK_OFF:
             client, name, limit = self.back_off_client, '뒤로 물러나기', 'nav'
             goal = self._back_off_goal(command.distance_m)
+        elif command.op == Op.GO_HOME:
+            config = self.flow.config
+            client, name, limit = self.back_off_client, '시작 자리로 복귀', 'nav'
+            goal = NavigateToPose.Goal(pose=make_pose_stamped(
+                config.home_x_m, config.home_y_m, config.home_yaw_rad, MAP_FRAME, self.get_clock().now().to_msg()))
         elif command.op in (Op.APPROACH, Op.ADJUST):
             client, name, limit = self.nav_client, '누출 앞 이동', 'nav'
             mode = (NavigateToSpill.Goal.MODE_APPROACH if command.op == Op.APPROACH
@@ -412,7 +417,7 @@ class LeakResponseNode(Node):
             if command.grid is not None:
                 goal.use_grid = True
                 goal.grid = command.grid
-        if command.op not in (Op.CLOSE_VALVE, Op.BACK_OFF):   # 이 둘은 header 가 없다
+        if command.op not in (Op.CLOSE_VALVE, Op.BACK_OFF, Op.GO_HOME):   # 이 셋은 header 가 없다
             goal.header.frame_id = MAP_FRAME
             goal.header.stamp = self.get_clock().now().to_msg()
         if not client.server_is_ready():

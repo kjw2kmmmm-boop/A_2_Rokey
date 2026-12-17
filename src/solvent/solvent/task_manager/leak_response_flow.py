@@ -62,6 +62,7 @@ class State(Enum):
     RECHECK = auto()
     REPORT_CLEAN = auto()
     FOLD_DONE = auto()
+    RETURN_HOME = auto()         # 지게차 통로를 비우려고 시작 자리로 돌아감 (home_return_enabled)
     DONE = auto()
     FAILED = auto()
 
@@ -89,7 +90,8 @@ _STEPS = {
     State.CLEAN: {State.RECHECK},
     State.RECHECK: {State.REPORT_CLEAN},
     State.REPORT_CLEAN: {State.WAIT_CLEANING, State.FOLD_DONE},
-    State.FOLD_DONE: {State.DONE},
+    State.FOLD_DONE: {State.RETURN_HOME, State.DONE},
+    State.RETURN_HOME: {State.DONE},
     State.DONE: {State.WAIT_INSPECT},
     State.FAILED: {State.WAIT_INSPECT},
 }
@@ -113,6 +115,7 @@ class Op(Enum):
     CLEAN = auto()           # regions, attempt
     REPORT = auto()          # report, attempt, verdict, regions(남은 영역), stamp
     WAIT = auto()            # duration_sec
+    GO_HOME = auto()         # 시작 자리 (FlowConfig.home_*)
 
 
 class Report(Enum):
@@ -200,6 +203,11 @@ class FlowConfig:
     max_reports: int = 10
     # 1: 첫 띠(로봇 쪽 반)만 닦고 그 띠만 재확인해 끝낸다 (시험용). 2: 재확인 때 누출 전체를 봐서 남은 반을 또 닦는다
     clean_passes: int = 2
+    # 대응이 끝나면 이 자리(map)로 돌아간다. 지게차가 다시 달릴 통로에 로봇이 서 있지 않게 한다 (지게차 통합 실행)
+    home_return_enabled: bool = False
+    home_x_m: float = 1.0
+    home_y_m: float = 6.0
+    home_yaw_rad: float = 0.0
 
     def __post_init__(self) -> None:
         """잘못된 값이면 ValueError (노드를 시작하지 않는다)."""
@@ -217,6 +225,8 @@ class FlowConfig:
             raise ValueError('min_clean_coverage 는 0 초과 1 이하, motion_retries 는 0 이상이어야 합니다')
         if self.max_back_offs < 0:
             raise ValueError('max_back_offs 는 0 이상이어야 합니다')
+        if not all(math.isfinite(v) for v in (self.home_x_m, self.home_y_m, self.home_yaw_rad)):
+            raise ValueError('home_x_m, home_y_m, home_yaw_rad 는 유한한 값이어야 합니다')
         if self.clean_passes not in (1, 2):
             raise ValueError(f'clean_passes 는 1 또는 2 여야 합니다: {self.clean_passes}')
         if min(self.max_adjustments, self.max_checks, self.max_reports) < 1:
@@ -449,6 +459,11 @@ class LeakResponseFlow:
             self._after_verify(success, message, observation)
         elif command.op == Op.REPORT:
             self._after_report(command, success, message)
+        elif command.op == Op.GO_HOME:
+            # 청소는 이미 끝났다. 못 돌아가도 사건은 끝내고 알린다 (지게차는 로봇이 가까우면 스스로 멈춘다)
+            note = '시작 자리로 돌아감' if success else f'시작 자리로 못 돌아감: {message}'
+            self._stage(LEAK_STAGE_DONE, f'청소 완료, {note}. 운영자 복구 승인 대기')
+            self._go(State.DONE, note)
         elif success:
             self._incident.motion_failures = 0
             self._after_motion()
@@ -503,6 +518,10 @@ class LeakResponseFlow:
         elif state == State.CLEAN:
             self._stage(LEAK_STAGE_RECHECKING, f'{item.clean_attempt}회차 청소 결과 확인 중')
             self._begin_check(State.RECHECK)
+        elif state == State.FOLD_DONE and self.config.home_return_enabled:
+            self._stage(LEAK_STAGE_DONE, '청소 완료, 시작 자리로 돌아가는 중')
+            self._go(State.RETURN_HOME, '대응 끝, 통로 비우기')
+            self._issue(Op.GO_HOME)
         elif state == State.FOLD_DONE:
             self._stage(LEAK_STAGE_DONE, '청소 완료, 운영자 복구 승인 대기')
             self._go(State.DONE, '대응 끝')

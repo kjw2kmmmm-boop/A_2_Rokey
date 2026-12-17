@@ -568,3 +568,30 @@ def test_clean_passes_must_be_one_or_two():
     """화면에서 이상한 값이 와도 받지 않는다."""
     with pytest.raises(ValueError):
         FlowConfig(clean_passes=3)
+
+
+def _finish_clean(run):
+    """1회차 청소부터 '깨끗함' 보고 뒤 팔 접기까지."""
+    run.to_cleaning()
+    run.expect(Op.CLEAN)
+    run.expect(Op.VERIFY, observation=Observation(Verdict.CLEAN, stamp='after'))
+    run.expect(Op.REPORT)
+    run.expect(Op.FOLD)
+
+
+@pytest.mark.parametrize('success', [True, False])
+def test_returns_home_after_cleaning_when_enabled(success):
+    """지게차 통합 실행: 팔을 접은 뒤 시작 자리로 돌아간다. 못 돌아가도 청소는 끝났으니 사건은 끝낸다."""
+    run = Runner(home_return_enabled=True, home_x_m=1.0, home_y_m=6.0)
+    _finish_clean(run)
+    assert run.flow.state == State.RETURN_HOME
+    run.expect(Op.GO_HOME, success=success, message='Nav2 실패')
+    assert run.flow.state == State.DONE and run.flow.ui_stage == 'done'
+    assert ('못 돌아감' in run.flow.detail) is not success
+
+
+def test_does_not_return_home_by_default():
+    """기본값은 예전처럼 그 자리에서 끝낸다."""
+    run = Runner()
+    _finish_clean(run)
+    assert run.flow.state == State.DONE and run.flow.command is None
