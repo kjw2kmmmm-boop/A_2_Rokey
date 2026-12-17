@@ -1,0 +1,6 @@
+# 지게차 초기 지정 좌표 (demo_sequence의 lift_initial 주행 목표).
+# 기본값은 solvent/config/demo_sequence.yaml의 lift_initial_xy_m / lift_initial_yaw_rad와 같다.
+# Isaac 지게차(_TeamDrive)가 읽고, 명령 좌표가 이 설정과 다르면 거부한다.
+lift_initial_x_m: 6.5          # m (map/Isaac world 기준)
+lift_initial_y_m: 3.5          # m (주 통로 중심선 위)
+lift_initial_yaw_rad: 3.14159  # rad (서쪽)

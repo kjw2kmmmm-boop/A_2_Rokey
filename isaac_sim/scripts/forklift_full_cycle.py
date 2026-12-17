@@ -148,8 +148,9 @@ def _parts(repo: Path):
     class Drive(team._TeamDrive):
         """누출 뒤 재개 + 로봇이 가까우면 정지."""
 
-        def __init__(self, cycle, slots, clear, select_tank, robot_body, on_first_command=None) -> None:
-            super().__init__(cycle, slots, clear, select_tank)
+        def __init__(self, cycle, slots, clear, select_tank, robot_body, on_first_command=None,
+                     initial_pose=None) -> None:
+            super().__init__(cycle, slots, clear, select_tank, initial_pose=initial_pose)
             self._robot_body, self._robot_stopped = robot_body, False
             self._on_first_command = on_first_command
 
@@ -399,7 +400,9 @@ def attach(repo, node):
         if facility.release_prefilled():
             print(f'[시설] 실행 시작 확인: {", ".join(facility.prefilled)} 는 이미 채운 것으로 봄')
 
-    forklift = Drive(cycle, slots, clear, select_tank, robot_body, release_prefilled)
+    from isaac_sim.scripts.forklift_initial_plan import pose_for_repo
+    forklift = Drive(cycle, slots, clear, select_tank, robot_body, release_prefilled,
+                     initial_pose=pose_for_repo(repo))
 
     def locate(key):
         """팀 read_tanks 와 같은 자리 판정: 칸 가운데 16 cm, 바닥 높이 3.5 cm 안."""

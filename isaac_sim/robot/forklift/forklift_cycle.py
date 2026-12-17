@@ -418,6 +418,24 @@ class Cycle:
                 abort_heading_deg=AISLE_ABORT_HEADING_DEG)
         await self._pivot(90 if forward[1] > 0 else -90)
 
+    async def _go_to_initial(self, xy, target_deg):
+        """초기 지정 좌표(통로 중심선 위)까지 가서 지정 방향으로 선다.
+
+        _go_to_slot과 같은 차로 주행이다. 마지막에 칸 방향(±90°) 대신
+        target_deg로 회전하는 것만 다르다.
+        """
+        axle, _, _ = self._snapshot()
+        dx = xy[0] - axle[0]
+        if abs(dx) > 0.07:
+            await self._pivot(0 if dx > 0 else 180)
+            aisle_dir = np.array([1.0 if dx > 0 else -1.0, 0.0])
+            await self._follow_lane(
+                np.array([xy[0], DOCK_AISLE_CENTER_Y_M]), aisle_dir, 0.0,
+                max_speed=AISLE_MAX_SPEED, approach_deg=AISLE_APPROACH_DEG,
+                abort_lateral_m=AISLE_ABORT_LATERAL_M,
+                abort_heading_deg=AISLE_ABORT_HEADING_DEG)
+        await self._pivot(target_deg)
+
     def _slot_position(self, name):
         return np.array(UsdGeom.XformCache().GetLocalToWorldTransform(
             self.slots[name]).ExtractTranslation())

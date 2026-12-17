@@ -17,6 +17,8 @@ from solvent.task_manager.forklift_adapter import load_facility_slots
 from solvent.task_manager.safety_supervisor import StationObservation
 
 from .fill_supply_controller import SupplyObservation, SupplyState
+from .forklift_initial_plan import (INITIAL_TARGET, InitialPose, plan_initial_drive, pose_for_repo,
+                                    validate_initial_drive)
 from .forklift_task_driver import ForkliftTaskDriver
 from .forklift_transfer_plan import (AISLE_CENTER_Y_M, lane_direction_y, needs_retreat,
                                      TransferSequence)
@@ -34,11 +36,13 @@ PICKUP_SLOT_TOLERANCE_M = .10   # 인양 전 IBC가 출발 칸 중심에서 벗�
 class _TeamDrive(ForkliftTaskDriver):
     """팀의 주행·회전·포크 함수와 플레이 중 실측을 ROS 명령에 연결한다."""
 
-    def __init__(self, cycle, slots, clear, select_tank=None) -> None:
+    def __init__(self, cycle, slots, clear, select_tank=None, initial_pose=None) -> None:
         super().__init__(cycle.driver, lambda _: (), read_loaded_tank=self._load,
                          fork_lowered_m=-.08, fork_tolerance_m=.025,
                          stop_linear_mps=.03, stop_angular_radps=.04)
         self.cycle, self.slots, self.clear = cycle, slots, clear
+        self._initial_pose = initial_pose or InitialPose()
+        self._initial_task = False
         # cycle._snapshot()이 어느 IBC를 재는지 바꾼다(이송마다 다른 IBC).
         self._select_tank = select_tank or (lambda _tank_id: None)
         self._sequence = TransferSequence()
@@ -76,6 +80,9 @@ class _TeamDrive(ForkliftTaskDriver):
         key = command['action'], command['target']
         if self._halted or self._task is not None:
             raise ValueError('정지했거나 이전 단계가 아직 끝나지 않았습니다.')
+        if key == ('drive', INITIAL_TARGET):
+            self._execute_initial(command, done)
+            return
         slot = self.slots.get(key[1])
         if (slot is None or not all(isfinite(command[field]) for field in ('x_m', 'y_m'))
                 or hypot(slot.x_m - command['x_m'], slot.y_m - command['y_m']) > .001
@@ -84,6 +91,31 @@ class _TeamDrive(ForkliftTaskDriver):
         self._sequence.check(*key, command['command']['task_id'])
         self._task = asyncio.ensure_future(self._perform(*key))
         self._task.add_done_callback(lambda task: self._done(task, done))
+
+    def _execute_initial(self, command, done):
+        """짐 없는 lift_initial 주행만 받는다 (이송 순서를 시작하지 않는다)."""
+        if not self.clear() or not all(isfinite(command[field]) for field in ('x_m', 'y_m')):
+            raise ValueError('팀 씬의 목표 좌표와 정지된 시설 관측이 필요합니다.')
+        sequence = self._sequence
+        validate_initial_drive(
+            pose=self._initial_pose, x_m=command['x_m'], y_m=command['y_m'],
+            carrying_tank=sequence.tank_id if sequence.carrying() else None,
+            loaded_tank=self._load(),
+            active_tank=sequence.tank_id if sequence.active else None)
+        self._initial_task = True
+        self._task = asyncio.ensure_future(self._perform_initial())
+        self._task.add_done_callback(lambda task: self._done(task, done))
+
+    async def _perform_initial(self):
+        """계획대로 후진(필요시)·통로 주행·지정 방향 회전 뒤 정지 확인까지 한다."""
+        cycle = self.cycle
+        axle, heading, _ = cycle._snapshot()
+        for step in plan_initial_drive(axle, heading, self._initial_pose):
+            if step[0] == 'retreat':
+                await cycle._retreat(axle, heading)
+            else:
+                await cycle._go_to_initial(np.array(step[1]), step[2])
+        await cycle._wait_until_still(INITIAL_TARGET)
 
     async def _perform(self, action, site):
         cycle = self.cycle
@@ -128,6 +160,7 @@ class _TeamDrive(ForkliftTaskDriver):
         if self._task is not task:
             return
         self._task = None
+        was_initial, self._initial_task = self._initial_task, False
         try:
             task.result()
         except (asyncio.CancelledError, AttributeError, RuntimeError,
@@ -135,7 +168,8 @@ class _TeamDrive(ForkliftTaskDriver):
             self.stop()
             callback(False, str(error))
         else:
-            self._sequence.advance()
+            if not was_initial:
+                self._sequence.advance()
             callback(True, '팀 씬 동작 및 정지 확인')
 
     def step(self):
@@ -194,6 +228,13 @@ class _TeamEndpoint(IsaacTaskEndpoint):
                     StationObservation(site, False, False if self._scene.folded(site) else None,
                                        None, None))
         super().step()
+
+    def _start_lift(self, command):
+        # demo_sequence는 lift_initial 목표를 map 프레임으로 보내므로 씬 프레임으로 맞춘다.
+        # 좌표가 설정 초기 좌표와 맞는지는 _TeamDrive가 검사한다.
+        if command.get('target') == INITIAL_TARGET and command.get('frame_id') == 'map':
+            command = dict(command, frame_id=self._frame_id)
+        super()._start_lift(command)
 
     def _start_facility(self, command):
         raise ValueError('이송 전용 시험에서 시설 동작은 비활성입니다.')
@@ -266,7 +307,8 @@ def attach_team_n1_trial(node, team_checkout, *, run_id: str):
             raise RuntimeError(f'{tank_id} IBC 프림을 찾지 못했습니다.')
         cycle.tank = prim
 
-    forklift = _TeamDrive(cycle, slots, clear, select_tank)
+    forklift = _TeamDrive(cycle, slots, clear, select_tank,
+                          initial_pose=pose_for_repo(checkout))
 
     def read_tanks():
         loaded = forklift._load()
