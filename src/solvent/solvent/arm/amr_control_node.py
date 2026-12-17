@@ -81,6 +81,10 @@ class StepFailed(RuntimeError):
     """단계 실패. 메시지 앞에 실패 코드 ([TIMEOUT] 등, db.md 분류)를 붙인다."""
 
 
+class ArmNotArrived(StepFailed):
+    """경로를 다 보냈는데 팔이 목표 자세에 오지 못했다 (무언가에 걸림)."""
+
+
 class Canceled(RuntimeError):
     """작업 관리자(task_manager)가 취소했다."""
 
@@ -159,7 +163,7 @@ class AmrControlNode(Node):
         self.settle_timeout_sec = declare('settle_timeout_sec', 3.0).value
         self.motion_timeout_factor = declare('motion_timeout_factor', 3.0).value
         self.joint_states_timeout_sec = declare('joint_states_timeout_sec', 0.5).value
-        self.joint_states_wait_sec = float(declare('joint_states_wait_sec', 3.0).value)
+        self.joint_states_wait_sec = float(declare('joint_states_wait_sec', 10.0).value)
         self.nav_action_name = declare('nav_action_name', 'navigate_to_pose').value
         self.nav_server_timeout_sec = declare('nav_server_timeout_sec', 5.0).value
         self.nav_timeout_sec = declare('nav_timeout_sec', 120.0).value
@@ -175,6 +179,8 @@ class AmrControlNode(Node):
             max_error_m=float(declare('fine_park_max_error_m', 0.70).value))
         self.valve_retreat_m = max(0.0, float(declare('valve_retreat_m', 1.05).value))
         self.valve_fold_shift_m = max(0.0, float(declare('valve_fold_shift_m', 0.20).value))
+        self.valve_fold_retries = max(0, int(declare('valve_fold_retries', 2).value))
+        self.valve_fold_retry_shift_m = max(0.0, float(declare('valve_fold_retry_shift_m', 0.20).value))
         self.tf_timeout_sec = declare('tf_timeout_sec', 3.0).value
         self.valve_feedback_timeout_sec = declare('valve_feedback_timeout_sec', 1.0).value
         self.tank_location_timeout_sec = declare('tank_location_timeout_sec', 3.0).value
@@ -296,7 +302,8 @@ class AmrControlNode(Node):
                         self._follow(goal_handle, self._valve_retreat)
                     raise
                 fold = (lambda: self._shift_before_fold(goal_handle, spec)) if moved else None
-                self._run_plan(goal_handle, plan, fold)
+                refold = (lambda: self._shift_and_refold(goal_handle, spec)) if moved else None
+                self._run_plan(goal_handle, plan, fold, refold)
                 # 놓고 물러난 뒤 새로 받은 각도로만 판정한다 (통합 환경 규약 ENV-03)
                 result.valve_angle_rad = self._fresh_valve_angle(goal_handle, valve_id)
             result.success, result.message = self._verify(opening, goal_rad, result.valve_angle_rad)
@@ -346,16 +353,22 @@ class AmrControlNode(Node):
         self.get_logger().info(f'[valve={spec.valve_id}] 탱크 자리 {place}')
         return moved
 
-    def _run_plan(self, goal_handle, plan, before_fold=None) -> None:
+    def _run_plan(self, goal_handle, plan, before_fold=None, refold=None) -> None:
         """
         계획대로 팔을 움직인다. before_fold: 마지막 단계(접기) 전에 부르는 함수. 새 접기 경로를 주면 그것을 따른다.
+
+        refold: 접다가 팔이 걸렸을 때(ArmNotArrived) 새 접기 경로를 주는 함수. valve_fold_retries 번까지 다시 접는다.
         """
         count = len(plan.stages)
         for index, (stage, path, gripper_after) in enumerate(plan.stages):
             self._feedback(goal_handle, stage, 0.3 + 0.6 * index / count)
-            if index == count - 1 and before_fold is not None:
+            last = index == count - 1
+            if last and before_fold is not None:
                 path = before_fold() or path
-            self._follow(goal_handle, path)
+            if last and refold is not None:
+                self._fold_with_retries(goal_handle, path, refold)
+            else:
+                self._follow(goal_handle, path)
             if gripper_after is None:
                 continue
             closing = gripper_after == 'close'
@@ -364,6 +377,52 @@ class AmrControlNode(Node):
             self._set_gripper(goal_handle, closed=closing)
             if closing:
                 self._check_grasp(goal_handle.request.valve_id)
+
+    def _fold_with_retries(self, goal_handle, path: list, refold) -> None:
+        """
+        접는다. 팔이 걸려 목표 자세에 못 오면 그 자리에 세우고 refold 가 준 새 경로로 다시 접는다.
+
+        2026-12-17 Isaac: 차체를 0.20 m 빼고 접는데 1번 관절이 74° 에서 더 돌지 못했다 (탱크 철창에 걸린 것으로 보임).
+        """
+        log = self.get_logger()
+        valve_id = goal_handle.request.valve_id
+        for attempt in range(1, self.valve_fold_retries + 2):
+            try:
+                self._follow(goal_handle, path)
+                return
+            except ArmNotArrived as error:
+                if attempt > self.valve_fold_retries:
+                    raise
+                self._hold()
+                log.warn(f'[valve={valve_id}] 접다가 팔이 걸림 ({error}), '
+                         f'다시 접기 {attempt}/{self.valve_fold_retries}')
+                path = refold()
+
+    def _shift_and_refold(self, goal_handle, spec) -> list:
+        """
+        팔을 지금 자세로 둔 채 차체를 탱크 반대쪽으로 valve_fold_retry_shift_m 더 빼고, 지금 자세에서 접는 경로.
+
+        빼면 부딪히면 그 자리에서 다시 접는다. 접는 길이 없으면 StepFailed.
+        """
+        log = self.get_logger()
+        self._wait_joints(goal_handle)
+        current = self._measured(self.arm_joint_names)
+        if current is None:
+            raise StepFailed(f'[ROBOT_ERROR] 팔 관절 상태가 없거나 끊김 ({ARM_JOINT_STATES_TOPIC})')
+        if self.valve_fold_retry_shift_m > 0.0:
+            try:
+                moved, _ = plan_shift_then_home(self.model, spec, self._base_in_map(), current, self.home_joints_rad,
+                                                self.valve_fold_retry_shift_m, self.valve_options,
+                                                self._valve_checkpoint(goal_handle))
+                target = (moved[0, 3], moved[1, 3], math.atan2(moved[1, 0], moved[0, 0]))
+                self._drive_to(goal_handle, spec.valve_id, target, '다시 접기 전 차체 빼기')
+            except ValueError as error:
+                log.warn(f'[valve={spec.valve_id}] 차체를 더 빼지 못해 그 자리에서 다시 접음: {error}')
+        try:
+            return plan_home(self.model, spec, self._base_in_map(), current, self.home_joints_rad,
+                             self.valve_options, self._valve_checkpoint(goal_handle))
+        except ValueError as error:
+            raise StepFailed(f'[UNREACHABLE] 다시 접는 경로가 없음: {error}') from error
 
     def _shift_before_fold(self, goal_handle, spec) -> Optional[list]:
         """
@@ -611,26 +670,52 @@ class AmrControlNode(Node):
         wall_limit = (time.monotonic() + stage.duration_sec * self.motion_timeout_factor
                       + self.settle_timeout_sec)
         self._wait_joints(goal_handle)
+        # 관절 상태가 끊기면 지금 목표를 그대로 보내며(팔은 그 자리에 선다) 경로 시계를 멈추고, 다시 오면 이어 간다.
+        # joint_states_wait_sec 넘게 안 오면 실패. Isaac 이 느릴 때 잠깐 끊기는 것을 실패로 보지 않기 위해서다.
+        elapsed, last_sim, lost_since = 0.0, start_sim, None
         while True:
             self._check_cancel(goal_handle)
+            now_sim = self._sim_now()
             if self._measured(self.arm_joint_names) is None:
-                raise StepFailed(f'[ROBOT_ERROR] 움직이는 중 관절 상태가 끊김 ({ARM_JOINT_STATES_TOPIC})')
-            elapsed = self._sim_now() - start_sim
-            self._send(stage.sample(elapsed))
+                if lost_since is None:
+                    lost_since = time.monotonic()
+                    self.get_logger().warn(f'관절 상태 끊김 ({ARM_JOINT_STATES_TOPIC}): 그 자리에서 기다림')
+                lost_sec = time.monotonic() - lost_since
+                if lost_sec > self.joint_states_wait_sec:
+                    raise StepFailed(f'[ROBOT_ERROR] 움직이는 중 관절 상태가 {lost_sec:.1f} s 끊김 '
+                                     f'({ARM_JOINT_STATES_TOPIC})')
+            else:
+                if lost_since is not None:
+                    paused = time.monotonic() - lost_since
+                    wall_limit += paused
+                    self.get_logger().info(f'관절 상태 다시 들어옴 ({paused:.1f} s 기다림): 이어서 움직임')
+                    lost_since = None
+                elapsed += max(0.0, now_sim - last_sim)
+            last_sim = now_sim
+            self._send(stage.sample(min(elapsed, stage.duration_sec)))
             if elapsed >= stage.duration_sec:
                 break
-            if time.monotonic() > wall_limit:
+            if lost_since is None and time.monotonic() > wall_limit:
                 raise StepFailed('[TIMEOUT] 시뮬레이션 시간이 흐르지 않음 (/clock 확인)')
             time.sleep(period)
         settle_deadline = time.monotonic() + self.settle_timeout_sec
+        lost_since = None
         while True:
+            self._check_cancel(goal_handle)
             measured = self._measured(self.arm_joint_names)
             worst = None if measured is None else float(np.abs(measured - stage.end).max())
             if worst is not None and worst < self.joint_tolerance_rad:
                 return
-            if time.monotonic() > settle_deadline:
+            if measured is None:          # 끊긴 동안은 도착 시간을 세지 않는다 (위와 같은 이유)
+                lost_since = lost_since or time.monotonic()
+                if time.monotonic() - lost_since > self.joint_states_wait_sec:
+                    raise StepFailed(f'[ROBOT_ERROR] 도착 확인 중 관절 상태가 끊김 ({ARM_JOINT_STATES_TOPIC})')
+            elif lost_since is not None:
+                settle_deadline += time.monotonic() - lost_since
+                lost_since = None
+            if lost_since is None and time.monotonic() > settle_deadline:
                 error = '?' if worst is None else f'{math.degrees(worst):.1f}°'
-                raise StepFailed(f'[TIMEOUT] 팔이 목표 자세에 도착하지 못함 (최대 오차 {error})')
+                raise ArmNotArrived(f'[TIMEOUT] 팔이 목표 자세에 도착하지 못함 (최대 오차 {error})')
             time.sleep(period)
 
     def _wait_joints(self, goal_handle) -> None:

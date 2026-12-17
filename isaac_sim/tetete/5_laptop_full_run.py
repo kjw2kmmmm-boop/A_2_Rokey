@@ -263,11 +263,12 @@ def main() -> None:
     parser.add_argument('--window', action='store_true', help='쓰던 Isaac 창으로 시험')
     parser.add_argument('--tank', default='N_2', help='leak_scenario.yaml 의 탱크 이름')
     parser.add_argument('--diameter', type=float, default=0.30, help='누출 지름 (m)')
+    parser.add_argument('--host', default='10.10.0.7', help='이 PC 주소 (Isaac PC 가 코드를 받으러 온다)')
     args = parser.parse_args()
     OUT.mkdir(exist_ok=True)
     server_module, got_video = load_server(), threading.Event()
     bundle = server_module.make_bundle(Path.home() / 'a2_merge')
-    server = ThreadingHTTPServer(('10.10.0.7', 8765),
+    server = ThreadingHTTPServer((args.host, 8765),
                                  server_module.make_handler(bundle, got_video))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)

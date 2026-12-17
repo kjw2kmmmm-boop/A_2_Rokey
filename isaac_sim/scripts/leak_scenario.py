@@ -69,7 +69,12 @@ SEVERITY_SPEEDS = {'Weak': 1.0, 'Medium': 2.0, 'Strong': 3.0}
 VALVE_OPEN_RAD, VALVE_CLOSED_RAD = math.radians(60.0), math.radians(10.0)
 INSTANT = 'Instant'                           # 이 속도를 고르면 번지지 않고 처음부터 다 퍼져 있다
 INSTANT_DEPTH_M = 0.0005                      # 한 번에 만드는 누출의 두께
-INSTANT_WIDTH_M = 0.46                        # 한 번에 만드는 누출의 좌우(x) 최대 폭 (앞뒤는 지름 그대로)
+# 누출 모양: Ryu 의 South_2 규격 (ryu_packages horizn_spill_north1.py, 2026-12-17). 탱크 폭 방향(x) 0.40 m,
+# 통로 방향(y) 지름 그대로인 타원. 0.40 은 로봇이 탱크 옆에서 밸브를 잠글 때 차체와 떨어지는 폭 0.46 m 보다 여유를 둔 값
+LEAK_WIDTH_M = 0.40
+# 웅덩이 메쉬를 바닥 표시선(바닥 위 0.0045 m) 위로 올린다. Ryu 의 SURFACE_Z_OFFSET 0.0055 m 와 같은 높이가 되게
+# spill_live 가 이미 더하는 0.00015 m 를 뺀다
+MESH_LIFT_M = 0.0055 - 0.00015
 MIN_AREA_M2 = 0.001                           # 남은 넓이가 이보다 작으면 다 닦인 것
 
 # 도구 치수: config/amr_control.yaml tcp_offset_m, config/clean_area.yaml 과 같다
@@ -87,6 +92,42 @@ def head_position(link6_world: np.ndarray) -> tuple:
     """link_6 월드 4x4 → (헤드 밑면 가운데 위치 m, 아래를 보는 정도 0~1)."""
     forward = link6_world[:3, 2]
     return link6_world[:3, 3] + forward * (TCP_OFFSET_M + TOOL_LENGTH_M), -float(forward[2])
+
+
+def leak_half_axes(diameter_m: float) -> tuple:
+    """누출 타원의 (x 반지름, y 반지름) m. 지름이 LEAK_WIDTH_M 보다 작으면 원."""
+    return min(diameter_m, LEAK_WIDTH_M) / 2.0, diameter_m / 2.0
+
+
+def inside_ellipse(x, y, center_xy, half_axes) -> np.ndarray:
+    """격자 좌표 x, y(m) 가 center_xy 를 가운데로 한 타원 안인지."""
+    return ((x - center_xy[0]) / half_axes[0]) ** 2 + ((y - center_xy[1]) / half_axes[1]) ** 2 <= 1.0
+
+
+def shape_as_ellipse(model, center_xy, diameter_m: float) -> None:
+    """
+    spill_live 웅덩이가 타원 밖으로 번지지 않게 한다.
+
+    _grid(격자를 넓힐 때마다 다시 부른다) 뒤에 타원 밖을 젖지 않는 칸으로 바꾼다. 원래는 사방으로 똑같이 번져 원이 된다.
+    mesh 높이는 MESH_LIFT_M 만큼 올린다. 청소·크기 재기는 모델의 h 를 그대로 쓰므로 바뀌지 않는다.
+    """
+    half_axes = leak_half_axes(diameter_m)
+    grid, mesh = model._grid, model.mesh
+
+    def ellipse_grid() -> None:
+        grid()
+        model.wettable &= inside_ellipse(model.x, model.y, center_xy, half_axes)
+
+    def lifted_mesh():
+        points, *rest = mesh()                    # spill_live 는 (점, 인덱스) 를 돌려준다
+        points = np.array(points, dtype=np.float32)
+        if len(points):
+            points[:, 2] += MESH_LIFT_M
+        return (points, *rest)
+
+    model._grid, model.mesh = ellipse_grid, lifted_mesh
+    if hasattr(model, 'x'):
+        model._grid()
 
 
 def wet_size(model, threshold_m: float, cell_m: float) -> tuple:
@@ -194,6 +235,7 @@ class LeakScenario:
         self.controller = self.spill_live.SpillController(self.stage, SPILL_PATH)
         translate.Set(Gf.Vec3d(x, y, self.controller.floor.z + DROP_HEIGHT_M))
         self.controller.start(self.severity)
+        shape_as_ellipse(self.controller.model, (x, y), diameter_m)
         self.center, self.target_diameter, self.growing = (x, y), diameter_m, True
 
     def _fill(self, x: float, y: float, diameter_m: float) -> None:
@@ -202,12 +244,8 @@ class LeakScenario:
         half = int(diameter_m / 2.0 / cell) + 20                 # 둘레에 마른 칸을 남긴다
         model.grid_min = np.rint(np.array([x, y]) / cell).astype(int) - half
         model.h = np.zeros((2 * half + 1, 2 * half + 1))
-        model._grid()
-        # 임시(2026-12-17): 새 누출 에셋 전까지 통로 방향(y)으로 diameter_m, 탱크 폭 방향(x)으로 INSTANT_WIDTH_M 이하인 타원.
-        # 로봇이 탱크 오른쪽 옆에서 밸브를 잠글 때 차체와 5 cm 떨어지는 폭이다 (valves.yaml side_stop_tank)
-        half_x, half_y = min(diameter_m, INSTANT_WIDTH_M) / 2.0, diameter_m / 2.0
-        inside = ((model.x - x) / half_x) ** 2 + ((model.y - y) / half_y) ** 2 <= 1.0
-        model.h[inside & model.wettable] = INSTANT_DEPTH_M
+        model._grid()                                            # _spawn 에서 타원으로 감쌌다
+        model.h[model.wettable] = INSTANT_DEPTH_M
         model.landed = 1
         self.instant = False
         self._freeze()

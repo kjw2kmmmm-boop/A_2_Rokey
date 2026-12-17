@@ -2,6 +2,9 @@
 누출 대응 전체를 한 번에 켠다. PC 2 에 Isaac Sim 만 켜져 있으면 된다.
 
     python3 ~/a2_merge/isaac_sim/tetete/start_all.py              # 두 대: 이 노트북 + PC 2 Isaac
+    python3 ~/a2_merge/isaac_sim/tetete/start_all.py --host <이 PC IP> --no-browser
+        # 세 대: GPU1 Isaac, 이 PC(GPU2) ROS·비전·Nav2, 노트북은 브라우저로 http://<이 PC IP>:8000/#control
+        # (--remote 는 2_run_remotely.py 에 적힌 10.10.0.7 로만 된다)
     python3 ~/A_2_Rokey/isaac_sim/tetete/start_all.py --isaac 127.0.0.1   # 한 대: Isaac 노트북에서
     (한 대일 때는 start_local.py 를 실행해도 같다)
 
@@ -60,9 +63,14 @@ def load(name: str):
     return module
 
 
-def code_server_address(isaac: str) -> tuple:
-    """Isaac 이 같은 PC 에 있으면 코드 서버를 이 PC 안에서만 연다."""
-    return ('127.0.0.1', LAPTOP[1]) if isaac in LOCAL_HOSTS else LAPTOP
+def code_server_address(isaac: str, host: str = LAPTOP[0]) -> tuple:
+    """
+    Isaac 이 코드를 받으러 올 주소. Isaac 이 같은 PC 에 있으면 이 PC 안에서만 연다.
+
+    host: ROS·프론트를 켜는 이 PC 의 주소 (Isaac PC 에서 닿는 주소). 3대 구성(GPU1 Isaac, GPU2 ROS·비전·Nav2,
+    노트북 브라우저)에서 GPU2 주소가 10.10.0.7 이 아니면 --host 로 준다.
+    """
+    return ('127.0.0.1', LAPTOP[1]) if isaac in LOCAL_HOSTS else (host, LAPTOP[1])
 
 
 def code_for_isaac(address: tuple) -> bytes:
@@ -170,6 +178,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('--isaac', default='10.10.0.1',
                         help='Isaac PC 주소 (VS Code extensionIP 와 같다). 같은 PC 면 127.0.0.1')
+    parser.add_argument('--host', default=LAPTOP[0],
+                        help='이 PC(ROS·Nav2·비전·프론트) 주소. Isaac PC 가 이 주소로 코드를 받으러 온다')
     parser.add_argument('--remote', action='store_true',
                         help='자동으로 보내지 않고 Run Remotely 를 직접 누른다')
     parser.add_argument('--no-browser', action='store_true', help='브라우저를 열지 않는다')
@@ -186,7 +196,7 @@ def main() -> None:
     full = load('5_laptop_full_run.py')
     full.WINDOW = True                    # 열려 있는 Isaac 창, 원래 시간 제한
     full.OUT.mkdir(exist_ok=True)
-    address = code_server_address(args.isaac)
+    address = code_server_address(args.isaac, args.host)
     code = code_for_isaac(address)
     serve, setup, unused = full.load_server(), IsaacSetup(), threading.Event()
     server = full.ThreadingHTTPServer(
@@ -207,6 +217,7 @@ def main() -> None:
         run = full.Run('', 0.0)
         run.prepare(args.leak_cause)
         full.say(f'===== 준비 끝. {FRONTEND_URL} 에서 누출을 만드세요 ({MIN_SPEED_TEXT}) =====')
+        full.say(f'다른 PC 브라우저에서는 http://{args.host}:8000/#control (포트 8000·9090·8080 이 열려 있어야 함)')
         if not args.no_browser:
             webbrowser.open(FRONTEND_URL)
         watch(run, full.rclpy)

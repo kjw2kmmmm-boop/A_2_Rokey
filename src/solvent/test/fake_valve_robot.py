@@ -5,8 +5,9 @@ test_valve_node.py 와 isaac_sim/tetete/valve_test.py --fake 가 같이 쓴다.
 """
 import math
 from pathlib import Path
+import time
 
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import TransformStamped, Twist
 import numpy as np
 from rclpy.node import Node
 from sensor_msgs.msg import CameraInfo, Image, JointState
@@ -44,6 +45,10 @@ class FakeRobot(Node):
         self.names = params['arm_joint_names']
         self.q, self.finger, self.held, self.camera_on = np.array(params['home_joints_rad']), 0.0, False, True
         self.place = ''                  # 탱크 자리. 비우면 알리지 않는다
+        self.mute_after, self.mute_sec = 0, 0.0   # 팔 명령을 이만큼 받은 뒤 관절 상태를 mute_sec 동안 안 보낸다
+        self._commands, self._mute_until = 0, 0.0
+        # 손잡이를 놓은 뒤 차체를 처음 움직이면 팔이 걸려 안 움직이다가, 이 횟수째 움직이면 풀린다 (0 이면 안 걸림)
+        self.stuck_until_drives, self._released, self._stuck, self._drives, self._driving = 0, False, False, 0, False
         self.tank_pub = self.create_publisher(TankState, '/facility/tank_state', 10)
         self.arm = ArmModel(make_pose(params['arm_mount_xyz_m']), tcp_offset_m=params['tcp_offset_m'])
         self.camera = ArmModel(make_pose(params['arm_mount_xyz_m']))
@@ -55,6 +60,7 @@ class FakeRobot(Node):
         self.info_pub = self.create_publisher(CameraInfo, '/camera_info', 10)
         self.tf = TransformBroadcaster(self)
         self.create_subscription(JointState, '/m0609/joint_command', self._on_command, 10)
+        self.create_subscription(Twist, '/cmd_vel', self._on_cmd_vel, 10)
         self.create_timer(0.02, self._publish)
         self.create_timer(0.3, self._publish_image)
 
@@ -65,14 +71,27 @@ class FakeRobot(Node):
     def _grip_at(self, angle: float) -> np.ndarray:
         return self.spec.pivot_m + axis_angle_matrix(self.spec.axis, angle) @ (self.spec.grip_m - self.spec.pivot_m)
 
+    def _on_cmd_vel(self, msg: Twist) -> None:
+        moving = any(abs(v) > 1e-9 for v in (msg.linear.x, msg.linear.y, msg.angular.z))
+        if moving and not self._driving and self._released:
+            self._drives += 1
+            self._stuck = self._drives < self.stuck_until_drives
+        self._driving = moving
+
     def _on_command(self, msg: JointState) -> None:
         joints = dict(zip(msg.name, msg.position))
-        self.q = np.array([joints[name] for name in self.names])
+        if not self._stuck:
+            self.q = np.array([joints[name] for name in self.names])
+        self._commands += 1
+        if self.mute_after and self._commands == self.mute_after:
+            self._mute_until = time.monotonic() + self.mute_sec
         if 'finger_joint' in joints:
             closing = joints['finger_joint'] > 0.5
             if closing and not self.held:
                 self.held = np.linalg.norm(self._grip() - self._grip_at(self.angle)) < 0.02
             elif not closing:
+                if self.held and self.stuck_until_drives:
+                    self._released = True
                 self.held = False
             self.finger = (HOLDING_RAD if self.held else CLOSED_RAD) if closing else 0.0
         if self.held:
@@ -81,6 +100,8 @@ class FakeRobot(Node):
             self.angle = min(max(angle, 0.0), self.spec.open_angle_rad)
 
     def _publish(self) -> None:
+        if time.monotonic() < self._mute_until:
+            return                       # Isaac 이 잠깐 멈춘 것처럼
         stamp = self.get_clock().now().to_msg()
         for publisher, names, values in (
                 (self.joint_pub, [*self.names, 'finger_joint'], [*self.q, self.finger]),

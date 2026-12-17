@@ -4,13 +4,13 @@
 바닥 누출 웅덩이는 leak_scenario 의 Viscous_Spill 이 그대로 맡고, 여기서는 밸브가 열려 있는 동안 나오는 줄기만 그린다.
 우리 밸브 손잡이는 valve_sim_setup 이 따로 만든 강체라 IBC 의 BottomHandle 을 읽지 않고, 그 각도를 매 프레임 넣어 준다.
 
-- 손잡이가 JET_MIN_OPEN_DEG 보다 열려 있으면 뿜고, 그 아래로 닫히면 새 줄기만 멈춘다 (팀원 규칙: -33° 부터 분출).
-- 다 열렸을 때(OPEN_DEG) 줄기가 바닥 누출 가운데에 떨어지게 사거리를 맞춘다. 덜 열리면 그만큼 짧아진다.
+- 손잡이가 JET_MIN_OPEN_DEG 보다 열려 있으면 뿜는다 (팀원 규칙: -33° 부터 분출).
+- 뿜는 동안 사거리는 늘 바닥 누출 가운데까지로 둔다. 팀원 에셋은 덜 열리면 사거리가 짧아지는데, 로봇이 밸브를
+  잠그는 동안 줄기가 밸브 쪽으로 당겨져 웅덩이 밖(밸브 근처)에 자국이 남았다 (2026-12-17 Isaac).
+- 그 아래로 닫히면 떠 있던 방울과 바닥 자국을 바로 지운다. 마저 떨어지게 두면 같은 이유로 웅덩이 밖에 떨어진다.
 """
 import math
 from typing import Optional
-
-import numpy as np
 
 JET_MIN_OPEN_DEG = 33.0      # 이보다 덜 열리면 뿜지 않는다 (팀원 Jet_Spill 규칙)
 FULL_OPEN_DEG = 90.0         # 에셋의 레버 최대 개방 (0° ~ -90°)
@@ -60,12 +60,12 @@ class LeakJet:
     def update(self, dt_sec: float, open_deg: float) -> None:
         """open_deg: 지금 손잡이 열림 (°, 0 = 닫힘)."""
         spray = should_spray(open_deg)
-        self.controller.set_lever_angle(-float(np.clip(open_deg, 0.0, FULL_OPEN_DEG)))
+        self.controller.set_lever_angle(-FULL_OPEN_DEG)    # 사거리를 웅덩이 가운데에 고정 (위 설명)
         if spray != self.spraying:
             if spray:
                 self.controller.start()
             else:
-                self.controller.resolve()          # 떠 있던 방울은 마저 떨어진다
+                self.controller.reset()            # 떠 있던 방울·바닥 자국을 지운다
             if self.spraying is not None:
                 print(f'[누출] 밸브 {open_deg:.0f}°: 줄기 {"뿜음" if spray else "멈춤"}')
             self.spraying = spray

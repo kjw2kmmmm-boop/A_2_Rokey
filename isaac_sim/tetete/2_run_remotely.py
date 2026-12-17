@@ -149,6 +149,8 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         say('6) 누출 만들기: 켜짐')
         importlib.import_module('leak_clean_bridge')    # import 하면 바로 시작한다
         say('7) 두 도구 청소 연결: 켜짐')
+        # 로봇 에셋에 같이 저장된 안 쓰는 렌더 통로(라이다·손목 카메라 중복)를 실행 중에만 끈다. 에셋 파일은 그대로
+        say('8) ' + importlib.import_module('render_cleanup').start(stage))
 
     say(f'PC {socket.gethostname()}, ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}')
     try:

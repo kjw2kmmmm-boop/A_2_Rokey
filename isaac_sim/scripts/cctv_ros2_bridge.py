@@ -58,11 +58,13 @@ CCTV_CAMERAS = {
     'cctv/sw': '/World/CCTV/CCTV_SW/Camera',
     'cctv/se': '/World/CCTV/CCTV_SE/Camera',
 }
-# 씬 카메라의 aperture 가 36 x 20.25 (16:9) 라서 같은 비율로 맞춘다. 초기 소형 누출 감지를 위해 1280x720 사용.
-IMAGE_WIDTH_PX = 1280
-IMAGE_HEIGHT_PX = 720
-# N 프레임 건너뛰고 한 번 보낸다 (Isaac 30~60 FPS 기준 14 → 약 2~4 Hz).
-# 감지 노드는 카메라당 2 Hz 로만 분석한다. 4대 x 1280x720 2 Hz 는 약 177 Mbps (유선 1 Gbps 환경 기준).
+# 씬 카메라의 aperture 가 36 x 20.25 (16:9) 라서 같은 비율로 맞춘다. 1280x720 은 카메라 4대 렌더링이 무거워
+# Isaac 이 16~20 FPS 로 떨어져 640x360 으로 되돌렸다 (2026-12-17). 바꾸면 leak_detector.yaml 의 *_px 도 맞춘다
+IMAGE_WIDTH_PX = 640
+IMAGE_HEIGHT_PX = 360
+# N 프레임 건너뛰고 한 번 보낸다. 통합 실행은 한 프레임이 1/60 초(시뮬레이션 시간)라 14 → 카메라당 4 Hz.
+# 보내는 횟수만 줄 뿐 카메라는 매 프레임 렌더링한다. 감지 노드는 그중 카메라당 2 Hz 로 분석한다.
+# 4대 x 640x360 4 Hz 는 약 88 Mbps. Isaac 이 60 FPS 보다 느리면 실제 시간으로는 그만큼 덜 온다 (20 FPS 면 1.3 Hz).
 FRAME_SKIP_COUNT = 14
 
 
