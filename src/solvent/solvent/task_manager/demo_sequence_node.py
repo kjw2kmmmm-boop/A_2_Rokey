@@ -224,13 +224,15 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         self._home_frame = str(params['home_frame_id'])
         share_config = _share_config_path(str(params['facility_slots_file']))
         slots = load_facility_slots(share_config)
-        # Isaac 풀사이클 브리지는 frame_id 가 자기 프레임('map')인 지게차 명령만 받는다.
-        # task_manager 도 forklift:=isaac 에서 frame_id 를 'map' 으로 덮어쓴다 (leak_response.launch.py)
+        # Isaac 브리지는 지게차 명령 frame_id 가 칸 파일 프레임(scene.slots['A'].frame_id,
+        # isaac_usd_world)과 같아야 받는다 (task_ros_bridge._start_lift). 기본은 칸 파일 프레임 그대로.
         goal_frame = str(params['lift_goal_frame_id'])
         self._slots_pose = {name: (goal_frame or s.frame_id, s.x_m, s.y_m, s.yaw_rad) for name,
                             s in slots.items()}
+        # 초기 좌표도 칸과 같은 프레임으로 보낸다 (map 으로 보내면 브리지가 거부)
+        initial_frame = goal_frame or (slots['A'].frame_id if 'A' in slots else self._home_frame)
         self._slots_pose['lift_initial'] = (
-            self._home_frame, self._lift_initial_xy[0], self._lift_initial_xy[1],
+            initial_frame, self._lift_initial_xy[0], self._lift_initial_xy[1],
             float(params['lift_initial_yaw_rad']))
         self._seq = DemoSequence(self._cfg, lift_initial_xy_m=self._lift_initial_xy,
                                  initial_tolerance_m=tolerance)
