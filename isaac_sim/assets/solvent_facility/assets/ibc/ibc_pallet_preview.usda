@@ -7,16 +7,16 @@
                 double radius = 5
             }
             dictionary Perspective = {
-                double3 position = (-2.474459525887203, -1.872495000202273, 1.8687401579916592)
-                double3 target = (4.32475285503063, 3.6772623228495616, -2.781310206072989)
+                double3 position = (2.009509705576957, -2.03658022953263, 1.7223811922644734)
+                double3 target = (-6.3886787046464075, 5.567506890950769, -3.63307689626423)
             }
             dictionary Right = {
                 double3 position = (0, -5, 0)
-                double radius = 5
+                double radius = 4.599689865112305
             }
             dictionary Top = {
                 double3 position = (0, 0, 5)
-                double radius = 5
+                double radius = 3.6925235748291017
             }
             string boundCamera = "/OmniverseKit_Persp"
         }
@@ -50,6 +50,31 @@ def Xform "Items"
         {
             double3 xformOp:translate = (0, 0, 0.15)
             uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            over "Outlet"
+            {
+                over "Cap"
+                {
+                    over "Surface"
+                    {
+                        quatf xformOp:orient = (1, 0, 0, 0)
+                        float3 xformOp:scale = (1, 1.4, 1)
+                        double3 xformOp:translate = (0, 0, 0)
+                        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+                    }
+                }
+            }
+
+            over "Cage"
+            {
+                over "InfoPlate"
+                {
+                    quatf xformOp:orient = (1, 0, 0, 0)
+                    float3 xformOp:scale = (0.34, 0.014, 0.26)
+                    double3 xformOp:translate = (0.40926812980484567, -0.4900000000000002, 0.817962702156282)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]
+                }
+            }
         }
 
         def Xform "ibc_pallet" (
@@ -118,9 +143,12 @@ def Xform "Items"
     {
         float physics:mass = 0.12
         bool physics:rigidBodyEnabled = 1
+        float xformOp:rotateX = 0
+        float xformOp:rotateY = 0
         float xformOp:rotateZ = 0
-        double3 xformOp:translate = (0, -0.449, 0.347)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+        float3 xformOp:scale = (1, 1, 1)
+        double3 xformOp:translate = (0, -0.48970934805149985, 0.5100507869954228)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:rotateX", "xformOp:rotateZ", "xformOp:scale"]
 
         def Cylinder "Stem" (
             prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI"]
@@ -184,7 +212,7 @@ def Xform "Items"
             rel physics:body0 = </Items/Base>
             rel physics:body1 = </Items/BottomHandle>
             bool physics:collisionEnabled = 0
-            point3f physics:localPos0 = (0, -0.449, 0.347)
+            point3f physics:localPos0 = (0, -0.48970935, 0.5100508)
             point3f physics:localPos1 = (0, 0, 0)
             quatf physics:localRot0 = (1, 0, 0, 0)
             quatf physics:localRot1 = (1, 0, 0, 0)
@@ -235,6 +263,7 @@ def "Render" (
                 bool omni:rtx:rt:lightcache:spatialCache:dontResolveConflicts = 1
                 bool omni:rtx:scene:hydra:materialSyncLoads = 1
                 bool omni:rtx:scene:hydra:mdlMaterialWarmup = 1
+                bool omni:rtx:scene:useViewLightingMode
                 uint omni:rtx:viewTile:limit = 4294967295
                 rel orderedVars = </Render/Vars/LdrColor>
                 custom bool overrideClipRange = 0
