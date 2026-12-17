@@ -113,6 +113,9 @@ def motion_str(value: int) -> str:
     return _MOTION.get(int(value), 'UNKNOWN')
 
 
+TM_RUN_STATE_RUNNING = 'RUNNING'  # SafetyStatus.run_state 문자열 (SafetyStatus.msg)
+
+
 def safety_mode_str(value: int) -> str:
     """SafetyStatus.mode 숫자 → mode 문자열. 모르면 'UNKNOWN'."""
     return _SAFETY_MODE.get(int(value), 'UNKNOWN')
@@ -266,6 +269,7 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                                  lambda m: self._on_robot_pose('master', m), 10)
         self.create_subscription(PoseStamped, ROBOT_POSE_TOPIC_FORMAT.format(robot_id='lift'),
                                  lambda m: self._on_robot_pose('lift', m), 10)
+        self._tm_run_state = ''
         self.create_subscription(SafetyStatus, names.SAFETY_STATUS_TOPIC, self._on_safety, 10)
         self.create_subscription(String, LEAK_EVENT_TOPIC, self._on_leak_event, 10)
         self.create_service(Trigger, DEMO_START_SERVICE, self._on_start)
@@ -365,6 +369,13 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         if self._seq.mode != Mode.IDLE:
             response.success = False
             response.message = f'이미 시작됨 (mode={self._seq.mode.name}). 노드를 재시작하세요.'
+            return response
+        if self._tm_run_state == TM_RUN_STATE_RUNNING:
+            # TM 이 자체 배정을 돌리는 중이면 같은 지게차·시설에 명령이 이중으로 간다
+            response.success = False
+            response.message = ('시작 거부: Task Manager 가 RUNNING (자체 배정 중). '
+                                '시연은 /task_manager/start 없이 실행하세요.')
+            self.get_logger().error(f'[run={self._cfg.run_id}] {response.message}')
             return response
         missing = self._missing_servers()
         if missing:
@@ -574,6 +585,7 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         self._handle(commands)
 
     def _on_safety(self, msg: SafetyStatus) -> None:
+        self._tm_run_state = str(msg.run_state)
         commands = self._seq.on_safety(self._now(), safety_mode_str(msg.mode), msg.leak_phase,
                                        bool(msg.dispatch_allowed), bool(msg.safety_confirmed))
         self._handle(commands)
