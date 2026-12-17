@@ -62,6 +62,35 @@ def test_make_trial_record_reached_at_target():
     assert record['trial_index'] == 1
 
 
+def test_build_mass_phases_original_then_fixed():
+    assert probe.build_mass_phases(None) == (('original', None),)
+    assert probe.build_mass_phases(60.0) == (('original', None), ('fixed_60kg', 60.0))
+    assert probe.build_mass_phases(60) == (('original', None), ('fixed_60kg', 60.0))
+
+
+@pytest.mark.parametrize('value', [0, -60.0, float('nan'), float('inf')])
+def test_build_mass_phases_rejects_bad_fixed_mass(value):
+    with pytest.raises(ValueError):
+        probe.build_mass_phases(value)
+
+
+def test_parser_fixed_ibc_mass_default_off():
+    args = probe.build_arg_parser().parse_args([])
+    assert args.fixed_ibc_mass_kg is None
+    args = probe.build_arg_parser().parse_args(['--fixed-ibc-mass-kg', '60'])
+    assert args.fixed_ibc_mass_kg == 60.0
+
+
+def test_make_trial_record_mass_condition_fields():
+    record = probe.make_trial_record(
+        force_n=5000.0, trial_index=0, target_m=0.12, actual_lift_m=0.119,
+        ibc_z_before_m=0.0, ibc_z_after_m=0.2,
+        mass_condition='fixed_60kg', fixed_ibc_mass_kg=60.0)
+    assert record['mass_condition'] == 'fixed_60kg'
+    assert record['fixed_ibc_mass_kg'] == 60.0
+    assert record['reached'] is True
+
+
 def test_validate_config():
     probe.validate_config(repeats=2, settle_sec=2.0, target_m=0.12)
     with pytest.raises(ValueError):

@@ -19,6 +19,17 @@
 
 순수 판정 함수(도달 판정 등)는 Isaac 임포트 없이 이 파일에서 바로 테스트한다
 (isaac_sim/scripts/tests/test_lift_force_probe.py).
+
+IBC 질량 고정 옵션 (--fixed-ibc-mass-kg 60):
+시작 때 대상 IBC(North_1) 질량을 header에 기록한다. 값을 주면 원래 질량으로 한 바퀴 돈 뒤
+/World/IBC 아래 모든 탱크 루트 질량을 그 값으로 고정(isaac_common.physics_utils.apply_fixed_mass_kg)
+하고 전·후 값을 기록한 뒤 같은 힘 목록을 다시 돈다. 프로세스가 끝나면 씬은 저장되지 않으므로 원복된다.
+
+설정 연결 제안 (forklift_full_cycle.py는 연결하지 않음 — 다른 워커가 수정 중):
+키 이름 `fixed_ibc_mass_kg` (null = 끔, 숫자면 그 kg로 고정). 연결 위치는 attach()에서
+칸 prim 검증을 마친 직후(forklift_full_cycle.py의 slots 검증 뒤, 팀 cycle 생성 전)에
+tank_paths의 각 탱크 루트마다 apply_fixed_mass_kg(stage, path, fixed_ibc_mass_kg)를 부르고
+반환값(전·후 질량)을 print로 남기는 것. start(repo)에 인자로 넘겨 _attach_soon이 attach에 전달한다.
 """
 import argparse
 import json
@@ -77,14 +88,31 @@ def is_settled(z_samples_m, tolerance_m=0.002):
     return len(samples) == 3 and max(samples) - min(samples) <= tolerance_m
 
 
+def build_mass_phases(fixed_ibc_mass_kg):
+    """질량 조건 목록 (순수 함수). None이면 원래 질량만, 값을 주면 원래→고정 순서로 돈다.
+
+    반환: (('original', None), ('fixed_60kg', 60.0)) 같은 (조건이름, 고정질량|None) 튜플.
+    """
+    if fixed_ibc_mass_kg is None:
+        return (('original', None),)
+    value = float(fixed_ibc_mass_kg)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError('고정 IBC 질량은 양의 유한한 값이어야 합니다 (null이면 끔).')
+    label = f'fixed_{value:g}kg'
+    return (('original', None), (label, value))
+
+
 def make_trial_record(*, force_n, trial_index, target_m, actual_lift_m,
                       ibc_z_before_m, ibc_z_after_m, tolerance_m=REACHED_TOLERANCE_M,
-                      stiffness_n_per_m=None, gain_method=None, gain_readback=None):
+                      stiffness_n_per_m=None, gain_method=None, gain_readback=None,
+                      mass_condition='original', fixed_ibc_mass_kg=None):
     """결과 한 줄(results.jsonl)을 만든다. 순수 함수라 Isaac 없이 테스트할 수 있다."""
     if trial_index < 0:
         raise ValueError('trial_index는 0 이상이어야 합니다.')
     return {
         'record': 'trial',
+        'mass_condition': mass_condition,
+        'fixed_ibc_mass_kg': (None if fixed_ibc_mass_kg is None else float(fixed_ibc_mass_kg)),
         'force_n': float(force_n),
         'trial_index': int(trial_index),
         'target_m': float(target_m),
@@ -125,6 +153,8 @@ def build_arg_parser():
     parser.add_argument('--settle-sec', type=float, default=2.0, help='인양 뒤 정착 대기 s (기본 2.0)')
     parser.add_argument('--stiffness', type=float, default=None,
                         help='바꿀 stiffness N/m. 생략하면 원래 값 유지 (기본 None)')
+    parser.add_argument('--fixed-ibc-mass-kg', type=float, default=None, dest='fixed_ibc_mass_kg',
+                        help='모든 IBC 질량을 이 kg으로 고정해 한 바퀴 더 돈다 (예: 60). 생략하면 원래 질량만')
     parser.add_argument('--out', type=Path, default=Path('results.jsonl'), help='결과 jsonl 경로')
     parser.add_argument('--scene', type=Path, default=DEFAULT_SCENE, help='지게차 씬 usda 경로')
     return parser
@@ -234,6 +264,8 @@ def run_probe(args):
         from isaacsim.core.prims import SingleArticulation
         from isaacsim.core.utils.types import ArticulationAction
         from pxr import Usd, UsdGeom
+        from isaac_common.physics_utils import (
+            apply_fixed_mass_kg, find_ibc_root_paths, read_rigid_mass_kg)
 
         # 고정 스텝: 프레임마다 STEP_SEC만 나간다 (leak_clean_headless.use_fixed_step과 같음)
         import omni.kit.loop._loop as omni_loop
@@ -302,6 +334,16 @@ def run_probe(args):
         wait(WARMUP_SEC)
 
         forces = parse_force_list(args.forces)
+        mass_phases = build_mass_phases(args.fixed_ibc_mass_kg)
+        # 시작 때 대상 IBC 질량 기록 (고정 전 원래값). 못 읽으면 오류만 남기고 진행한다.
+        target_ibc_mass_before = None
+        for candidate in IBC_PATHS:
+            if stage.GetPrimAtPath(candidate):
+                try:
+                    target_ibc_mass_before = read_rigid_mass_kg(stage, candidate)
+                except Exception as error:
+                    target_ibc_mass_before = {'path': candidate, 'error': str(error)}
+                break
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with out_path.open('w', encoding='utf-8') as stream:
@@ -314,26 +356,43 @@ def run_probe(args):
                 'record': 'header', 'scene': str(args.scene), 'forces_n': list(forces),
                 'repeats': args.repeats, 'target_m': args.target_m,
                 'tolerance_m': args.tolerance_m, 'settle_sec': args.settle_sec,
-                'stiffness_n_per_m': args.stiffness, 'ibc_mass_kg': 60.0,
+                'stiffness_n_per_m': args.stiffness,
+                'ibc_mass_kg': (target_ibc_mass_before or {}).get('rigid_total_kg'),
                 'lowered_m': LOWERED_M, 'dock_axle_xy_m': list(DOCK_AXLE_XY_M),
                 'original_gains': original_gains,
+                'target_ibc_mass_before': target_ibc_mass_before,
+                'fixed_ibc_mass_kg': args.fixed_ibc_mass_kg,
+                'mass_phases': [{'label': label, 'fixed_ibc_mass_kg': value}
+                                for label, value in mass_phases],
             })
-            for force_n in forces:
-                for trial_index in range(args.repeats):
-                    method, readback = _apply_lift_force(
-                        stage, articulation, index, force_n, args.stiffness)
-                    z_before = ibc_z()
-                    ramp_to(articulation, index, args.target_m)
-                    wait(args.settle_sec)
-                    record = make_trial_record(
-                        force_n=force_n, trial_index=trial_index, target_m=args.target_m,
-                        actual_lift_m=lift_now(articulation, index),
-                        ibc_z_before_m=z_before, ibc_z_after_m=ibc_z(),
-                        tolerance_m=args.tolerance_m,
-                        stiffness_n_per_m=args.stiffness,
-                        gain_method=method, gain_readback=readback)
-                    emit(record)
-                    ramp_to(articulation, index, LOWERED_M)  # 다음 회차를 위해 내린다
+            for phase_label, phase_mass in mass_phases:
+                if phase_mass is not None:
+                    # 모든 IBC 탱크 루트에 고정 적용 (전·후 값 기록). 씬은 저장하지 않는다.
+                    roots = find_ibc_root_paths(stage)
+                    if not roots:
+                        emit({'record': 'ibc_mass_fixed', 'mass_condition': phase_label,
+                              'fixed_ibc_mass_kg': phase_mass, 'warning': 'IBC 루트 없음'})
+                    for root_path in roots:
+                        emit({'record': 'ibc_mass_fixed', 'mass_condition': phase_label,
+                              'fixed_ibc_mass_kg': phase_mass,
+                              'before_after': apply_fixed_mass_kg(stage, root_path, phase_mass)})
+                for force_n in forces:
+                    for trial_index in range(args.repeats):
+                        method, readback = _apply_lift_force(
+                            stage, articulation, index, force_n, args.stiffness)
+                        z_before = ibc_z()
+                        ramp_to(articulation, index, args.target_m)
+                        wait(args.settle_sec)
+                        record = make_trial_record(
+                            force_n=force_n, trial_index=trial_index, target_m=args.target_m,
+                            actual_lift_m=lift_now(articulation, index),
+                            ibc_z_before_m=z_before, ibc_z_after_m=ibc_z(),
+                            tolerance_m=args.tolerance_m,
+                            stiffness_n_per_m=args.stiffness,
+                            gain_method=method, gain_readback=readback,
+                            mass_condition=phase_label, fixed_ibc_mass_kg=phase_mass)
+                        emit(record)
+                        ramp_to(articulation, index, LOWERED_M)  # 다음 회차를 위해 내린다
             _restore_lift_gains(stage, articulation, index, original_gains)
         print(f'[리프트 힘 측정] 완료: {out_path}', flush=True)
     finally:
@@ -349,6 +408,7 @@ def main():
     """인자를 검증하고 측정한다. Isaac이 없는 환경에서는 순수 함수만 테스트한다."""
     args = build_arg_parser().parse_args()
     forces = parse_force_list(args.forces)  # ValueError면 그대로 죽는다 (인자 오류)
+    build_mass_phases(args.fixed_ibc_mass_kg)  # 고정 질량 값 검증 (null이면 통과)
     validate_config(args.repeats, args.settle_sec, args.target_m, args.stiffness)
     if args.tolerance_m < 0 or not math.isfinite(args.tolerance_m):
         raise SystemExit('tolerance-m은 0 이상의 유한한 값이어야 합니다.')
