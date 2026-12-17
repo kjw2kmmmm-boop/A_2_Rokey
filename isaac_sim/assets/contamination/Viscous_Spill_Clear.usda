@@ -1,0 +1,68 @@
+#usda 1.0
+(
+    defaultPrim = "Spill"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Spill"
+{
+    custom bool spill:leaking = 0
+    custom token spill:severity = "Medium"
+
+    def Material "LiquidMaterial"
+    {
+        token outputs:mdl:displacement.connect = </Spill/LiquidMaterial/Surface.outputs:out>
+        token outputs:mdl:surface.connect = </Spill/LiquidMaterial/Surface.outputs:out>
+        token outputs:mdl:volume.connect = </Spill/LiquidMaterial/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:mdl:sourceAsset = @OmniGlass.mdl@
+            uniform token info:mdl:sourceAsset:subIdentifier = "OmniGlass"
+            float inputs:depth = 0.001
+            float inputs:frosting_roughness = 0.02
+            color3f inputs:glass_color = (0.90, 0.92, 0.90)
+            float inputs:glass_ior = 1.36
+            bool inputs:thin_walled = 1
+            token outputs:out (
+                renderType = "material"
+            )
+        }
+    }
+
+    def Mesh "Puddle" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform bool doubleSided = 0
+        int[] faceVertexCounts = []
+        int[] faceVertexIndices = []
+        rel material:binding = </Spill/LiquidMaterial>
+        point3f[] points = []
+        bool primvars:doNotCastShadows = 1
+        custom token[] semantics:labels:class = ["chemical_spill"]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def PointInstancer "Droplets"
+    {
+        point3f[] positions = []
+        int[] protoIndices = []
+        rel prototypes = </Spill/Droplets/Prototypes/Drop>
+
+        def "Prototypes"
+        {
+            def Sphere "Drop" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                float3[] extent = [(-0.0035, -0.0035, -0.0035), (0.0035, 0.0035, 0.0035)]
+                rel material:binding = </Spill/LiquidMaterial>
+                bool primvars:doNotCastShadows = 1
+                double radius = 0.0035
+            }
+        }
+    }
+}

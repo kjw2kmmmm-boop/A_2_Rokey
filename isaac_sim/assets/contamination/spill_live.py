@@ -130,8 +130,12 @@ class SpillModel:
                 b += flux
 
         if self.cleaning and self.landed:
-            x, y, radius, rate = self.cleaning
-            self._clean_step(x, y, radius, rate * STEP)
+            if len(self.cleaning) == 6:
+                x, y, length, width, yaw, rate = self.cleaning
+                self._clean_head_step(x, y, length, width, yaw, rate * STEP)
+            else:
+                x, y, radius, rate = self.cleaning
+                self._clean_step(x, y, radius, rate * STEP)
 
     def _clean_step(self, x, y, radius, depth):
         origin_x, origin_y = self.grid_min * CELL
@@ -146,6 +150,14 @@ class SpillModel:
         mask = (self.x[patch]-x)**2 + (self.y[patch]-y)**2 <= radius**2
         selected = self.h[patch]
         selected[mask] = np.maximum(0, selected[mask] - depth)
+
+    def _clean_head_step(self, x, y, length, width, yaw, depth):
+        """Remove depth only under the rotated rectangular head (world m)."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        dx, dy = self.x - x, self.y - y
+        u, v = c*dx + s*dy, -s*dx + c*dy
+        mask = (np.abs(u) <= length/2) & (np.abs(v) <= width/2)
+        self.h[mask] = np.maximum(0, self.h[mask] - depth)
 
     def droplets(self):
         now = self.tick * STEP
@@ -254,6 +266,13 @@ class SpillController:
                 or radius <= 0 or depth_rate <= 0):
             raise ValueError("Use finite coordinates, radius > 0, and depth_rate > 0.")
         self.model.cleaning = (x, y, radius, depth_rate)
+
+    def begin_head_cleaning(self, x, y, length, width, yaw, depth_rate):
+        """Set rectangular nozzle footprint (m), world yaw (rad), depth rate (m/s)."""
+        if (not all(math.isfinite(v) for v in (x, y, length, width, yaw, depth_rate))
+                or min(length, width, depth_rate) <= 0):
+            raise ValueError("Use finite head coordinates, positive dimensions and depth rate.")
+        self.model.cleaning = (x, y, length, width, yaw, depth_rate)
 
     def end_cleaning(self):
         """Stop removing liquid at the nozzle's last location."""

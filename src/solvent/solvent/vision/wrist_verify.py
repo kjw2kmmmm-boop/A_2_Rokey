@@ -46,6 +46,8 @@ class VerifyResult:
     residual_area_m2: float
     coverage: float
     remaining: tuple[Box, ...]
+    circles: tuple = ()
+    grid: tuple = ()
 
 
 def verify_area(rgb: np.ndarray, depth_m: np.ndarray, intrinsics: np.ndarray,
@@ -69,6 +71,7 @@ def verify_area(rgb: np.ndarray, depth_m: np.ndarray, intrinsics: np.ndarray,
     coverage = measure(regions).coverage
     wide = measure(tuple(box.inflated(options.search_margin_m) for box in regions))
     if wide.residual_area_m2 > options.max_residual_m2:
-        return VerifyResult(AreaVerdict.REMAIN, wide.residual_area_m2, coverage, wide.remaining)
+        return VerifyResult(AreaVerdict.REMAIN, wide.residual_area_m2, coverage, wide.remaining,
+                            wide.circles, wide.grid)
     verdict = AreaVerdict.CLEAN if coverage >= options.min_coverage else AreaVerdict.UNKNOWN
-    return VerifyResult(verdict, wide.residual_area_m2, coverage, ())
+    return VerifyResult(verdict, wide.residual_area_m2, coverage, (), (), wide.grid)

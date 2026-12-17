@@ -25,7 +25,7 @@ const LEAK_STEPS = [
   ['rechecking', '1회차 청소 결과 확인 중', 1, 'CLEANING'],
   ['done', '청소 완료, 운영자 복구 승인 대기', 2, 'DONE'],
 ];
-const LEAK_DIAMETER = { min: 0.1, default: 0.3, max: 0.45 }; // m
+const LEAK_DIAMETER = { min: 0.1, default: 0.3, max: 0.8 }; // m
 const MASTER_REST = [1, 6]; // 로봇 대기 구역
 const LIFT_STANDBY_X = 9.0; // 지게차가 주입 중에 비켜서 기다리는 통로 위치
 

@@ -6,6 +6,7 @@
 ~/a2_merge 의 isaac_sim 과 valves.yaml 만 묶는다 (커밋 안 한 파일 포함, .gitignore 파일 제외).
 PC 2 에서 실행한 결과도 이 터미널에 나온다. 끝낼 때는 Ctrl+C.
 4_background_run.py 가 보낸 영상은 ~/leak_clean_videos 에 mp4 로 저장한다 (--until-video: 영상을 받으면 끝낸다).
+6_ibc_defects_remotely.py 가 보낸 학습 사진은 ~/ibc_cctv_received 에 저장한다.
 """
 import argparse
 import hashlib
@@ -17,10 +18,13 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-PATHS = ['isaac_sim', 'src/solvent/config/valves.yaml']
+PATHS = ['isaac_sim', 'src/solvent/config/valves.yaml', 'src/solvent/solvent/__init__.py', 'src/solvent/solvent/arm']
 MAX_REPORT_BYTES = 100_000
 MAX_VIDEO_BYTES = 1_000_000_000
 VIDEO_DIR = Path.home() / 'leak_clean_videos'
+DATASET_DIR = Path.home() / 'ibc_cctv_received'
+DATASET_FILES = ('preview_sheet.jpg', 'ibc_cctv_dataset.zip')
+MAX_DATASET_BYTES = 4_000_000_000
 VIDEO_FPS = 10                    # leak_clean_headless.py FRAME_PERIOD_SEC 와 같게
 
 
@@ -51,7 +55,7 @@ def save_video(data: bytes, folder: Path = VIDEO_DIR) -> Path:
 
 
 def make_handler(bundle: bytes, got_video: threading.Event) -> type:
-    """GET /version, GET /code.tar, POST /report, POST /video 만 받는 처리기."""
+    """GET /version, GET /code.tar, POST /report, POST /video, POST /dataset/<파일> 만 받는 처리기."""
     version = hashlib.sha256(bundle).hexdigest().encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -60,6 +64,21 @@ def make_handler(bundle: bytes, got_video: threading.Event) -> type:
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _save_dataset(self, name: str, size: int) -> None:
+            # 끝까지 받은 뒤에만 이름을 바꿔, 끊긴 파일이 완성본처럼 남지 않게 한다
+            DATASET_DIR.mkdir(exist_ok=True)
+            partial, left = DATASET_DIR / f'{name}.part', size
+            with partial.open('wb') as file:
+                while left:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        raise ConnectionError(f'{name} 이 덜 받아졌습니다')
+                    file.write(chunk)
+                    left -= len(chunk)
+            partial.replace(DATASET_DIR / name)
+            self._reply(200)
+            print(f'\n===== 저장: {DATASET_DIR / name} ({size / 1e6:.1f} MB) =====\n', flush=True)
 
         def do_GET(self) -> None:  # noqa: N802
             body = {'/version': version, '/code.tar': bundle}.get(self.path)
@@ -72,6 +91,10 @@ def make_handler(bundle: bytes, got_video: threading.Event) -> type:
                 self._reply(200)
                 print(f'\n===== 영상 저장: {save_video(data)} =====\n', flush=True)
                 got_video.set()
+                return
+            name = self.path.removeprefix('/dataset/')
+            if name in DATASET_FILES and 0 < size <= MAX_DATASET_BYTES:
+                self._save_dataset(name, size)
                 return
             if self.path != '/report' or not 0 < size <= MAX_REPORT_BYTES:
                 self._reply(400)
