@@ -14,6 +14,11 @@
   clean        sweep | physical. physical 은 Isaac 에서 도구를 실제로 집어 닦는다
                (robot:=real 이고 Isaac 에서 leak_clean_bridge.py 를 켠 상태여야 한다)
   facility     mock | none. 시설(작업장·탱크)·지게차 상태를 mock_world 가 흉내 낸다. Isaac 시설 브리지를 쓰면 none
+  forklift     none | isaac. isaac 이면 task_manager 일반 모드로 N_1~N_3 을 돈다 (S_1~S_3 은 이미 채운 것으로 본다):
+               팀 지게차(forklift_full_cycle.py)가 작업장으로 옮기고 → 마스터 로봇이 위 밸브 열기 → 주입(가짜 20 s)
+               → 위 밸브 잠그기 → 복귀 → 지게차가 제자리로. 누출이 나면 멈췄다가 복구 승인 뒤 이어 간다.
+               facility 는 none 으로 보고 isaac_bridge 와 fill_valve_coordinator 를 켠다 (robot:=real 만)
+  home_x / home_y / home_yaw   forklift:=isaac 일 때 대응을 끝낸 로봇이 돌아갈 자리 (map, m, rad)
 
 시설 없이는 매니저가 시작하지 못해 기본으로 mock_world 를 같이 켠다. mock_world 가 마스터 로봇까지 흉내 내지 않도록
 마스터 관련 이름은 안 쓰는 이름으로 돌린다.
@@ -26,7 +31,9 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Opaq
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from solvent.common.constants import ISAAC_FACILITY_OPERATION_ACTION
 from solvent.common.slow_sim import parse_slow_sim, scaled_parameters
+from solvent.task_manager.ros_names import FACILITY_OPERATION_ACTION
 
 SHARE = Path(get_package_share_directory('solvent'))
 # 로봇이 실제로 이동·확인·청소하므로 task_manager.yaml 의 기본 대기 시간보다 길게 (s)
@@ -45,6 +52,20 @@ SLOW_NAVIGATION = ('motion_timeout_sec', 'freshness_sec', 'grid_freshness_sec', 
 SLOW_STATUS = ('sensor_timeout_sec', 'joint_window_sec')
 # 누출은 그 탱크 중심에서 1.7 m (탱크 앞면 1.2 m), 옆 탱크에서는 2.4 m. 옆 탱크의 밸브를 잘못 잠그지 않게 그 사이 값
 VALVE_TARGET_DISTANCE_M = 2.0   # 누출 중심 ↔ 탱크 가운데. 새 누출은 탱크 앞면 1.2 m(가운데에서 1.7 m), 옆 탱크는 2.4 m
+# forklift:=isaac. Isaac 쪽 forklift_full_cycle.RUN_ID 와 같아야 한다 (명령의 run_id 를 맞춰 본다)
+FULL_CYCLE_RUN_ID = 'full-cycle'
+# isaac_bridge 의 지게차 단계 결과 기한 (실제 s). 느린 시뮬레이션에서 주행 한 구간이 기본 120 s 를 넘는다
+FORKLIFT_GOAL_TIMEOUT_SEC = 600.0
+# Isaac ↔ isaac_bridge 끊김 판정 (실제 s). 기본 1 s 는 느린 시뮬레이션에서 지게차가 출발할 때 끊겨 단계가 취소됐다 (2026-12-17).
+# Isaac 쪽 forklift_full_cycle.LINK_TIMEOUT_SEC 과 같게 둔다. 그만큼 끊긴 뒤 지게차가 늦게 선다
+FULL_CYCLE_LINK_TIMEOUT_SEC = 5.0
+# forklift:=isaac 의 매니저 기한 (시뮬레이션 s). FILL 한 건에 위 밸브 열기·잠그기·복귀가 들어가 기본값(시설 180, 작업 300)보다 길다
+FULL_CYCLE_MANAGER_TIMEOUTS = {'facility_result_timeout_sec': 2400.0, 'command_timeout_sec': 3600.0,
+                               'forklift_result_timeout_sec': 600.0,
+                               # Isaac 이 재생 뒤 지게차를 붙이기 전에 매니저가 켜져 '관측 단절' HOLD 가 났다 (2026-12-17)
+                               'startup_grace_sec': 300.0}
+# fill_valve_coordinator 의 실제 시간 제한. slow_sim 배율을 곱한다
+FILL_VALVE_TIMEOUTS = ('valve_timeout_sec', 'fill_timeout_sec', 'home_timeout_sec', 'lift_clear_timeout_sec')
 UNUSED = '/mock_world/unused'
 MOCK_WORLD_REMAPS = [(name, UNUSED + name) for name in (
     '/master/status', '/amr_control/close_valve', '/task_manager/leak_report', '/leak_event')]
@@ -65,6 +86,11 @@ def _nodes(context) -> list:
     facility = LaunchConfiguration('facility').perform(context)
     if robot not in ('mock', 'real') or facility not in ('mock', 'none'):
         raise RuntimeError(f'robot 은 mock|real, facility 는 mock|none: {robot}, {facility}')
+    forklift = LaunchConfiguration('forklift').perform(context)
+    if forklift not in ('none', 'isaac') or (forklift == 'isaac' and robot != 'real'):
+        raise RuntimeError(f'forklift 는 none|isaac 이고 isaac 은 robot:=real 에서만 됩니다: {forklift}')
+    if forklift == 'isaac':
+        facility = 'none'          # 시설·지게차 상태는 Isaac 이 보낸다
     clean = LaunchConfiguration('clean').perform(context)
     physical = clean == 'physical'
     if physical and robot != 'real':
@@ -93,11 +119,27 @@ def _nodes(context) -> list:
         status[name] = value / slow ** 2
     response = [_config('leak_response.yaml'), *([limits] if limits else []),
                 {'grid_clean_enabled': physical}]
+    if forklift == 'isaac':
+        manager.update({'frame_id': 'map', 'run_id': FULL_CYCLE_RUN_ID,
+                        **{name: seconds * slow for name, seconds in FULL_CYCLE_MANAGER_TIMEOUTS.items()}})
+        home = {f'home_{name}_{unit}': float(LaunchConfiguration(f'home_{name}').perform(context))
+                for name, unit in (('x', 'm'), ('y', 'm'), ('yaw', 'rad'))}
+        response.append({'home_return_enabled': True, **home})
     nodes = [
         node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager]),
         node('leak_response', 'leak_response', response),
         node('leak_scenario', 'leak_scenario', [_config('leak_scenario.yaml')]),
     ]
+    if forklift == 'isaac':
+        nodes += [
+            # task_manager 의 /facility/operation 은 fill_valve_coordinator 가 받고 시설 동작만 isaac_bridge 로 넘긴다
+            node('isaac_bridge', 'isaac_bridge', [{'goal_timeout_sec': FORKLIFT_GOAL_TIMEOUT_SEC * slow,
+                                                   'link_timeout_sec': FULL_CYCLE_LINK_TIMEOUT_SEC}],
+                 remappings=[(FACILITY_OPERATION_ACTION, ISAAC_FACILITY_OPERATION_ACTION)]),
+            node('fill_valve_coordinator', 'fill_valve_coordinator',
+                 [_config('fill_valve_coordinator.yaml'), scaled('fill_valve_coordinator.yaml', FILL_VALVE_TIMEOUTS),
+                  home]),
+        ]
     if facility == 'mock':
         nodes.append(node('mock_world', 'mock_world', [MOCK_WORLD],
                           remappings=MOCK_WORLD_REMAPS))
@@ -113,7 +155,7 @@ def _nodes(context) -> list:
              parameters=[_config('spill_navigation.yaml'), _config('spill_approach.yaml'),
                          sim_time, *([approach] if approach else [])]),
         _include('arm_control.launch.py', clean=clean, slow_sim=str(slow)),
-        _include('vision.launch.py', slow_sim=str(slow)),
+        _include('vision.launch.py', slow_sim=str(slow), mask_lift=str(forklift == 'isaac').lower()),
     ]
 
 
@@ -128,5 +170,9 @@ def generate_launch_description() -> LaunchDescription:
                               description='UNKNOWN | IBC_VALVE | SUPPLY_LINE | TRANSPORT'),
         DeclareLaunchArgument('slow_sim', default_value='1.0',
                               description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
+        DeclareLaunchArgument('forklift', default_value='none', description='none | isaac'),
+        DeclareLaunchArgument('home_x', default_value='1.0', description='복귀 x (map, m)'),
+        DeclareLaunchArgument('home_y', default_value='6.0', description='복귀 y (map, m)'),
+        DeclareLaunchArgument('home_yaw', default_value='0.0', description='복귀 방향 (map, rad)'),
         OpaqueFunction(function=_nodes),
     ])

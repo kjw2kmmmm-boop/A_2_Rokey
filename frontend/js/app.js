@@ -119,6 +119,7 @@ on(CONFIG.topics.safetyStatus, A.toSafetyStatus, (s) => {
   if (safetyMode !== 0 && s.mode === 0) leak.clear(); // 대응 실패로 남은 누출 표시는 정상으로 돌아오면 지운다
   safetyMode = s.mode;
 });
+on(CONFIG.topics.facilityNotice, (msg) => String(msg.data ?? ''), (text) => leakTest.setNotice(text));
 on(CONFIG.topics.leakScenario, A.toLeakScenario, (s) => leakTest.setScenario(s));
 
 showTab(location.hash.slice(1) || 'site');

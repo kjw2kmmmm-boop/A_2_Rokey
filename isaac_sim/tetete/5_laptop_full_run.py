@@ -194,8 +194,12 @@ class Run:
         self.wait(future.done, seconds, f'{name} 이 답하지 않습니다')
         return future.result()
 
-    def prepare(self, leak_cause: str = 'IBC_VALVE') -> None:
-        """Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다."""
+    def prepare(self, leak_cause: str = 'IBC_VALVE', forklift: bool = False) -> None:
+        """
+        Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다.
+
+        forklift: 팀 지게차 모드로 켠다 (leak_response_isaac.launch.py forklift:=isaac). 시작하면 바로 N_1 → A 이송.
+        """
         # 청소 연결은 Run Remotely 가 마지막에 켠다. 이게 오면 나머지도 켜져 있다
         self.wait(lambda: self.sim_ready and self.odom, ISAAC_WAIT_SEC,
                   'Isaac 의 /odom 또는 /sim/clean_state 가 오지 않습니다')
@@ -207,7 +211,8 @@ class Run:
         with self.log.open('wb') as log:
             self.launch = subprocess.Popen(
                 ['ros2', 'launch', 'solvent', 'leak_response_isaac.launch.py', 'rviz:=false',
-                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}'],
+                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}',
+                 *(['forklift:=isaac'] if forklift else [])],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         end = time.monotonic() + START_WAIT_SEC
         while True:
