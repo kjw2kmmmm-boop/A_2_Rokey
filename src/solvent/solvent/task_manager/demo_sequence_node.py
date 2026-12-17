@@ -113,6 +113,8 @@ def motion_str(value: int) -> str:
     return _MOTION.get(int(value), 'UNKNOWN')
 
 
+# 누출 때 취소할 마스터 목표 종류 (CmdKind 이름)
+MASTER_GOAL_KINDS = frozenset({'OPEN_VALVE', 'CLOSE_VALVE', 'MASTER_HOME'})
 TM_RUN_STATE_RUNNING = 'RUNNING'  # SafetyStatus.run_state 문자열 (SafetyStatus.msg)
 
 
@@ -270,6 +272,8 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         self.create_subscription(PoseStamped, ROBOT_POSE_TOPIC_FORMAT.format(robot_id='lift'),
                                  lambda m: self._on_robot_pose('lift', m), 10)
         self._tm_run_state = ''
+        self._master_stopped_for_leak = False
+        self._cancel_on_accept: set = set()
         self.create_subscription(SafetyStatus, names.SAFETY_STATUS_TOPIC, self._on_safety, 10)
         self.create_subscription(String, LEAK_EVENT_TOPIC, self._on_leak_event, 10)
         self.create_service(Trigger, DEMO_START_SERVICE, self._on_start)
@@ -355,6 +359,9 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
 
     def _handle(self, commands: list) -> None:
         self._flush_records()
+        if self._seq.mode == Mode.LEAK and not self._master_stopped_for_leak:
+            self._master_stopped_for_leak = True
+            self._cancel_master_goals()
         for command in commands:
             self._execute(command)
 
@@ -541,6 +548,10 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                 return
             if command_id in self._pending:
                 self._pending[command_id]['handle'] = handle
+            if command_id in self._cancel_on_accept:
+                self._cancel_on_accept.discard(command_id)
+                self.get_logger().error(f'[{command_id}] 누출 전 보낸 마스터 목표, 수락 즉시 취소')
+                handle.cancel_goal_async()
 
             def on_result(result_future) -> None:
                 try:
@@ -619,6 +630,25 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
         stage = str(data.get('stage', ''))
         detail = {k: v for k, v in data.items() if k != 'stage'}
         self._handle(self._seq.on_leak_event(self._now(), stage, detail))
+
+    def _cancel_master_goals(self) -> None:
+        """
+        누출 진입 시 마스터의 진행 중 목표(밸브·귀환)를 취소해 멈춘다.
+
+        TM 감독기는 SAFE_STOP 을 보내지만 Isaac 모드에서는 마스터 쪽 실행기가 없다
+        (isaac_bridge_node 는 지게차만 처리). 취소된 목표의 결과는 늦은 결과로만 기록된다.
+        """
+        for command_id, pending in list(self._pending.items()):
+            if pending.get('kind') not in MASTER_GOAL_KINDS:
+                continue
+            handle = pending.get('handle')
+            if handle is None:
+                # 수락되는 즉시 취소한다 (on_goal)
+                self._cancel_on_accept.add(command_id)
+                self.get_logger().error(f'[{command_id}] 누출: 수락 전 마스터 목표, 수락 즉시 취소 예약')
+                continue
+            self.get_logger().error(f'[{command_id}] 누출: 마스터 {pending["kind"]} 목표 취소(정지)')
+            handle.cancel_goal_async()
 
     # ---- 종료 ----------------------------------------------------------------------------------
     def stop_safely(self) -> None:
