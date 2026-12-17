@@ -83,7 +83,9 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
     def open_scene(folder):
         import omni.timeline
         import omni.usd
-        scene = str(folder / 'isaac_sim/scenes/ridgeback_m0609_navigation.usda')
+        # 지게차 시연은 최종 조립 씬만 연다 (forklift_full_cycle._require_demo_scene)
+        scene = str(folder / ('isaac_sim/scenes/demo_final.usda' if forklift
+                              else 'isaac_sim/scenes/ridgeback_m0609_navigation.usda'))
         context = omni.usd.get_context()
         current = context.get_stage_url() or ''
         mine = current.startswith(str(base))
