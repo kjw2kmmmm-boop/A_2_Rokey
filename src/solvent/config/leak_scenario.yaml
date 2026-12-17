@@ -11,8 +11,8 @@ leak_scenario:
     spill_y_m: [4.30, 4.30, 4.30, 4.30, 4.30, 2.70, 2.70, 2.70, 2.70, 2.70]
     default_diameter_m: 1.00       # 화면의 '누출 발생' 은 최대값(앞뒤 1 m)으로 만든다
     min_diameter_m: 0.10
-    max_diameter_m: 1.00           # 새 누출: 앞뒤 1.0 m (한 번에 발생은 좌우 0.46 m 타원). 큰 누출은 clean_depth_m 씩 나눠 닦는다
-    # leak_response.yaml clean_depth_m 씩 로봇 쪽부터 나눠 닦는다. 손이 안 닿는 자리는 남기고, 재확인 뒤 다시 다가가 닦는다
+    max_diameter_m: 1.00           # 기존 즉시 발생 시험의 최대 길이
+    fixed_puddle_length_m: 0.50   # 밸브 연동 누출의 고정 길이. 폭은 Isaac에서 최대 0.40 m
     reply_timeout_sec: 4.0         # 시뮬레이터 응답을 기다리는 시간. 프론트엔드 제한(5초)보다 짧게
     sim_timeout_sec: 3.0           # 시뮬레이터 상태가 이만큼 안 오면 '연결 안 됨'
     publish_period_sec: 1.0

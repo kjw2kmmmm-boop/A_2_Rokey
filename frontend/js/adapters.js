@@ -103,6 +103,7 @@ export function toLeakScenario(msg) {
     connected: !!d.connected,
     tanks: d.tanks.map((t) => ({ id: String(t.id), name: String(t.name ?? t.id) })),
     diameter: d.diameter,
+    fixedPuddleLengthM: Number.isFinite(d.fixed_puddle_length_m) ? d.fixed_puddle_length_m : null,
     active: a ? {
       tankId: String(a.tank_id ?? '-'),
       leaking: !!a.leaking,

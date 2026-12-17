@@ -26,6 +26,7 @@ const LEAK_STEPS = [
   ['done', '청소 완료, 운영자 복구 승인 대기', 2, 'DONE'],
 ];
 const LEAK_DIAMETER = { min: 0.1, default: 0.3, max: 0.8 }; // m
+const FIXED_PUDDLE_LENGTH_M = 0.50;
 const MASTER_REST = [1, 6]; // 로봇 대기 구역
 const LIFT_STANDBY_X = 9.0; // 지게차가 주입 중에 비켜서 기다리는 통로 위치
 
@@ -237,7 +238,7 @@ export class MockRosClient extends EventTarget {
     this._emit(T.safetyStatus.name, { run_state: 'RUNNING', recovery_blocker: '', ...this.safety });
     this._emit(T.leakScenario.name, {
       data: JSON.stringify({
-        connected: true, diameter: LEAK_DIAMETER,
+        connected: true, diameter: LEAK_DIAMETER, fixed_puddle_length_m: FIXED_PUDDLE_LENGTH_M,
         tanks: FACILITY_LAYOUT.bays.map((bay) => ({ id: bay.id, name: `${bay.id} 칸` })),
         active: this.leak && { tank_id: this.leak.zone, leaking: false, x: this.leak.x, y: this.leak.y, diameter_m: this.leak.diameter },
       }),
@@ -280,7 +281,10 @@ export class MockRosClient extends EventTarget {
           });
         } else if (name === S.injectLeak.name) {
           const ok = !this.leak && !!bayById[request.tank_id];
-          if (ok) this._startLeak(request.tank_id, request.diameter_m);
+          const size = request.severity === 'Instant'
+            ? request.diameter_m || LEAK_DIAMETER.default
+            : FIXED_PUDDLE_LENGTH_M;
+          if (ok) this._startLeak(request.tank_id, size);
           resolve({ success: ok, message: ok ? `${request.tank_id} 칸 앞에 누출 시작` : '이미 누출이 있거나 모르는 탱크입니다' });
         } else {
           if (name === S.clearLeak.name) this.leak = null;

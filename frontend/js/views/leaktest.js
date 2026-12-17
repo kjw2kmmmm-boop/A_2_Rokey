@@ -40,14 +40,11 @@ export function createLeakTestView(root, config, { run, publish }) {
     el('option', { value: 'Strong' }, '강 (빠름)'),
   );
   severitySelect.value = 'Strong';
-  const diameter = el('input');
-  diameter.type = 'range';
-  const diameterText = el('span', 'mono');
+  const puddleSize = el('span', 'mono', '고정 크기');
   const now = el('p', 'muted');
   const inject = el('button', 'btn btn-danger', '서서히 발생');
   inject.type = 'button';
-  // 2026-12-17: 새 IBC 기준 누출 하나만 만든다 (탱크 앞 1.2 m, 앞뒤 1 m × 좌우 0.46 m, 한 번에 깔림)
-  const injectNow = el('button', 'btn btn-danger', '누출 발생');
+  const injectNow = el('button', 'btn btn-outline', '즉시 발생');
   injectNow.type = 'button';
   const clear = el('button', 'btn btn-outline', '치우기');
   clear.type = 'button';
@@ -75,20 +72,16 @@ export function createLeakTestView(root, config, { run, publish }) {
   }
 
   const tankName = (id) => scenario?.tanks.find((t) => t.id === id)?.name ?? id;
-  const showDiameter = () => (diameterText.textContent = `${Math.round(diameter.value)} cm`);
-
-  diameter.addEventListener('input', showDiameter);
-  /** severity: 번지는 속도. 'Instant' 면 고른 지름으로 바로 깔린다 */
-  const injectWith = (severity, diameterCm = Number(diameter.value)) => {
+  const injectWith = (severity) => {
     publish?.(config.topics.cleanPasses, { data: Number(passesSelect.value) });
     request(`누출 발생 (${tankName(tankSelect.value)})`, S.injectLeak, {
       tank_id: tankSelect.value,
-      diameter_m: diameterCm / CM_PER_M,
+      diameter_m: severity === 'Instant' ? scenario.diameter.max : 0,
       severity,
     });
   };
   inject.addEventListener('click', () => injectWith(severitySelect.value));
-  injectNow.addEventListener('click', () => injectWith('Instant', Number(diameter.max)));
+  injectNow.addEventListener('click', () => injectWith('Instant'));
   clear.addEventListener('click', () => request('누출 치우기', S.clearLeak));
 
   /** 신호 끊김 배지와 버튼 잠금을 다시 계산한다 */
@@ -111,8 +104,8 @@ export function createLeakTestView(root, config, { run, publish }) {
         : a.stopReason === 'valve_open_timeout' ? '밸브 개방 시간 초과'
         : a.stopReason === 'valve_unavailable' ? '밸브 상태를 읽을 수 없음'
         : a.stopReason === 'valve_closed' ? '밸브 폐쇄로 분출 중단'
-        : a.targetReached && a.leaking ? '오염 범위 상한 도달 · 분출 중'
-        : a.leaking ? '분출 및 확산 중' : '';
+        : a.targetReached && a.leaking ? '고정 웅덩이 유지 · 분출 중'
+        : a.leaking ? '분출 중 · 웅덩이 확산 중' : '';
       const size = a.diameterM === null ? '' : ` · 젖은 길이 ${Math.round(a.diameterM * CM_PER_M)} cm`;
       now.textContent = `${tankName(a.tankId)} 앞 누출${size}${detail ? ` · ${detail}` : ''}`;
     }
@@ -127,9 +120,10 @@ export function createLeakTestView(root, config, { run, publish }) {
       el('div', 'panel-head', el('h2', null, '누출 시험'), simBadge),
       el('div', 'filters',
         field('어느 탱크 앞에', tankSelect),
-        field('누출 크기', el('span', 'mono', '앞뒤 1 m × 좌우 46 cm (탱크 앞 1.2 m, 한 번에)')),
+        field('서서히 발생 크기', puddleSize),
+        field('분출 속도', severitySelect),
         field('청소', passesSelect)),
-      now, el('div', 'button-row', injectNow, clear)),
+      now, el('div', 'button-row', inject, injectNow, clear)),
   );
   setInterval(refresh, STALE_CHECK_MS);
   refresh();
@@ -151,7 +145,6 @@ export function createLeakTestView(root, config, { run, publish }) {
     },
     /** adapters.toLeakScenario 결과 */
     setScenario(s) {
-      const first = !scenario;
       const ids = (x) => (x?.tanks ?? []).map((t) => `${t.id}:${t.name}`).join();
       if (ids(s) !== ids(scenario)) { // 목록이 바뀔 때만 다시 그린다 (고른 값이 풀리지 않게)
         const keep = tankSelect.value;
@@ -162,12 +155,9 @@ export function createLeakTestView(root, config, { run, publish }) {
         }));
         if (s.tanks.some((t) => t.id === keep)) tankSelect.value = keep;
       }
-      if (first) {
-        diameter.min = Math.round(s.diameter.min * CM_PER_M);
-        diameter.max = Math.round(s.diameter.max * CM_PER_M);
-        diameter.value = Math.round(s.diameter.default * CM_PER_M);
-        showDiameter();
-      }
+      puddleSize.textContent = s.fixedPuddleLengthM === null
+        ? '고정 크기'
+        : `길이 ${Math.round(s.fixedPuddleLengthM * CM_PER_M)} cm`;
       scenario = s;
       scenarioMs = Date.now();
       refresh();

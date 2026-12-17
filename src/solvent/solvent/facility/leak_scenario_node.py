@@ -62,6 +62,9 @@ class LeakScenarioNode(Node):
                        for name, default in (('min', 0.10), ('default', 0.30), ('max', 0.45))}
         if not self.limits['min'] <= self.limits['default'] <= self.limits['max']:
             raise ValueError('min ≤ default ≤ max_diameter_m 이어야 합니다')
+        self.fixed_puddle_length = self._positive('fixed_puddle_length_m', 0.50)
+        if not 0.10 <= self.fixed_puddle_length <= 1.0:
+            raise ValueError('fixed_puddle_length_m 은 0.10~1.00 m 범위여야 합니다')
         self.reply_timeout = self._positive('reply_timeout_sec', 4.0)
         self.sim_watch = FreshnessWatch(self._positive('sim_timeout_sec', 3.0))
         self.sim_state: dict = {}
@@ -134,11 +137,11 @@ class LeakScenarioNode(Node):
         response.message = self._inject_problem(tank, request)
         if not response.message:
             diameter = request.diameter_m or self.limits['default']
-            response.success, text = await self._request('spawn', x=tank['x'], y=tank['y'],
-                                                         diameter_m=diameter, tank_id=request.tank_id,
-                                                         severity=request.severity)
+            response.success, text = await self._request(
+                'spawn', x=tank['x'], y=tank['y'], diameter_m=diameter, tank_id=request.tank_id,
+                severity=request.severity, fixed_puddle_length_m=self.fixed_puddle_length)
             response.x_m, response.y_m = tank['x'], tank['y']
-            response.message = (f'{tank["name"]} 앞에 지름 {diameter:.2f} m 누출 시작'
+            response.message = (f'{tank["name"]} 앞 누출 시험 요청 접수'
                                 if response.success else text)
             if response.success:
                 self.tank_id = request.tank_id
@@ -162,7 +165,8 @@ class LeakScenarioNode(Node):
                       'stop_reason': state.get('stop_reason', '')}
         self.state_pub.publish(to_json_string({
             'connected': self.connected, 'tanks': list(self.tanks.values()),
-            'diameter': self.limits, 'active': active}))
+            'diameter': self.limits, 'fixed_puddle_length_m': self.fixed_puddle_length,
+            'active': active}))
 
 
 def main(args=None) -> int:
