@@ -301,7 +301,7 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                      'empty_tank_max_l',
                      'inventory_max_age_sec'):
             values[name] = d(name, base[name]).value
-        values['lift_initial_xy_m'] = list(d('lift_initial_xy_m', [6.5, 3.5]).value)
+        values['lift_initial_xy_m'] = list(d('lift_initial_xy_m', [2.0, 3.5]).value)
         values['lift_initial_yaw_rad'] = float(d('lift_initial_yaw_rad', math.pi).value)
         values['lift_initial_tolerance_m'] = float(d('lift_initial_tolerance_m', 0.5).value)
         values['master_home_xy_m'] = list(d('master_home_xy_m', [1.0, 6.0]).value)

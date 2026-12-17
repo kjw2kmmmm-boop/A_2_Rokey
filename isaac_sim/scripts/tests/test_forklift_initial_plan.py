@@ -10,7 +10,7 @@ import forklift_initial_plan as p  # noqa: E402, I100
 
 def test_pose_defaults_match_demo_sequence_yaml():
     pose = p.pose_from_config({})
-    assert (pose.x_m, pose.y_m, pose.yaw_rad) == (6.5, 3.5, 3.14159)
+    assert (pose.x_m, pose.y_m, pose.yaw_rad) == (2.0, 3.5, 0.0)
 
 
 def test_pose_from_config_overrides_and_validates():
@@ -32,7 +32,7 @@ def test_load_initial_pose_yaml_and_missing_file(tmp_path):
 
 
 def test_validate_accepts_empty_forks_at_config_pose():
-    p.validate_initial_drive(pose=p.InitialPose(), x_m=6.5, y_m=3.5)
+    p.validate_initial_drive(pose=p.InitialPose(), x_m=2.0, y_m=3.5)
 
 
 @pytest.mark.parametrize('kwargs', [
@@ -42,12 +42,12 @@ def test_validate_accepts_empty_forks_at_config_pose():
 ])
 def test_validate_rejects_carrying_and_active(kwargs):
     with pytest.raises(ValueError, match='lift_initial'):
-        p.validate_initial_drive(pose=p.InitialPose(), x_m=6.5, y_m=3.5, **kwargs)
+        p.validate_initial_drive(pose=p.InitialPose(), x_m=2.0, y_m=3.5, **kwargs)
 
 
 def test_validate_rejects_moved_or_unknown_goal():
     with pytest.raises(ValueError, match='설정 초기 좌표'):
-        p.validate_initial_drive(pose=p.InitialPose(), x_m=6.6, y_m=3.5)
+        p.validate_initial_drive(pose=p.InitialPose(), x_m=2.1, y_m=3.5)
     with pytest.raises(ValueError):
         p.validate_initial_drive(pose=p.InitialPose(), x_m=float('nan'), y_m=3.5)
 
@@ -56,8 +56,9 @@ def test_plan_on_aisle_has_no_retreat():
     steps = p.plan_initial_drive((10.4, 1.0 + 2.5), (0.0, -1.0), p.InitialPose())
     # y=3.5 통로 위라 후진 없음, _go_to_initial 한 단계만
     assert [s[0] for s in steps] == ['go_to_initial']
-    assert steps[0][1] == (6.5, 3.5)
-    assert steps[0][2] == pytest.approx(180.0, abs=0.01)
+    # 몸통 2.0 m 에 서려면 동쪽을 볼 때 축은 2.0 + 0.65 m
+    assert steps[0][1] == pytest.approx((2.65, 3.5))
+    assert steps[0][2] == pytest.approx(0.0, abs=0.01)
 
 
 def test_plan_retreats_from_slot_lane_to_aisle():
@@ -80,3 +81,4 @@ def test_plan_retreat_along_diagonal_heading():
 def test_plan_rejects_retreat_without_forward_y():
     with pytest.raises(ValueError):
         p.plan_initial_drive((10.0, 6.0), (1.0, 0.0), p.InitialPose())
+

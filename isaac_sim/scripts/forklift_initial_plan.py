@@ -20,9 +20,11 @@ except ImportError:  # 시험처럼 scripts 폴더를 직접 sys.path에 넣은 
     from forklift_transfer_plan import AISLE_CENTER_Y_M, needs_retreat
 
 INITIAL_TARGET = 'lift_initial'
-DEFAULT_X_M = 6.5
+# 좌표는 지게차 몸통(/lift/robot_pose 로 나가는 body) 위치다. 주행은 축 기준이라 BODY_TO_AXLE_M 으로 바꾼다.
+DEFAULT_X_M = 2.0                # N_1·S_1 회전점 서쪽, 통로 중심선 위 (사용자 결정 2026-12-18)
 DEFAULT_Y_M = 3.5
-DEFAULT_YAW_RAD = 3.14159        # solvent/config/demo_sequence.yaml lift_initial_yaw_rad와 같게
+DEFAULT_YAW_RAD = 0.0            # 동쪽: N_1 으로 바로 돌 수 있게. demo_sequence.yaml 과 같게
+BODY_TO_AXLE_M = 0.65            # forklift_cycle._snapshot 의 몸통→축 거리 (m, 전방)
 POSE_TOLERANCE_M = 0.01          # 명령 좌표가 설정 초기 좌표와 허용되는 차이 (m)
 CONFIG_RELATIVE_PATH = Path('isaac_sim') / 'config' / 'forklift_initial.yaml'
 
@@ -110,5 +112,7 @@ def plan_initial_drive(axle_xy: Sequence[float], heading_xy: Sequence[float],
             raise ValueError('통로로 후진할 방향(전방 y 성분)이 없습니다.')
         distance = (axle_y - AISLE_CENTER_Y_M) / forward_y
         steps.append(('retreat', (axle_x - distance * forward_x, AISLE_CENTER_Y_M)))
-    steps.append(('go_to_initial', (pose.x_m, AISLE_CENTER_Y_M), math.degrees(pose.yaw_rad)))
+    axle_goal_x = pose.x_m + BODY_TO_AXLE_M * math.cos(pose.yaw_rad)
+    steps.append(('go_to_initial', (axle_goal_x, AISLE_CENTER_Y_M), math.degrees(pose.yaw_rad)))
     return tuple(steps)
+

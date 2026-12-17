@@ -92,7 +92,7 @@ def test_recovery_close_b_waits_for_b_supply_stop() -> None:
                     'R01_close_A'):
         seq._done(seq._tracks[step_id], 'preset')
     seq.on_safety(2.0, 'CLEAR', '', True, True)
-    seq.on_robot(2.0, 'lift', 'STOPPED', (6.5, 3.5))
+    seq.on_robot(2.0, 'lift', 'STOPPED', (2.0, 3.5))
     seq.on_robot(2.0, 'master', 'STOPPED', (1.0, 6.0))
     seq.on_station(2.0, 'A', 'STOPPED', 'CONNECTED', 900.0)
     cmds = seq.on_station(2.0, 'B', 'FLOWING', 'CONNECTED', 300.0)
@@ -152,7 +152,7 @@ def _feed_initial(seq: DemoSequence, t: float, n2_slot: str = 'N_2') -> list:
     seq.on_safety(t, 'CLEAR', '', True, True)
     for sid in ('A', 'B'):
         seq.on_station(t, sid, 'STOPPED', 'DISCONNECTED', 0.0)
-    seq.on_robot(t, 'lift', 'STOPPED', (6.5, 3.5))
+    seq.on_robot(t, 'lift', 'STOPPED', (2.0, 3.5))
     seq.on_robot(t, 'master', 'STOPPED', (1.0, 6.0))
     return seq.on_inventory(t, {'N_1': {'slot': 'N_1', 'volume_l': 0.0}, 'N_2': {'slot': n2_slot,
                                                                                  'volume_l': 0.0}})

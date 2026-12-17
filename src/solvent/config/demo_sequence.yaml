@@ -10,8 +10,8 @@ demo_sequence:
     station_b_xy_m: [10.4, 1.0]     # facility_slots_team_trial.yaml B
     lift_clear_distance_m: 3.5      # fill_valve_coordinator.yaml 과 같은 값: 지게차가 이만큼 떠나야 배관 연결
     # ⚠ 지게차 초기 지정 좌표는 아직 정해지지 않았다 (합성 값). Isaac 에서 지게차 시작 자리를 재서 바꾼다
-    lift_initial_xy_m: [6.5, 3.5]   # B 에서 3.5 m 넘게 떨어져야 B 배관 연결 조건(이탈)이 열린다
-    lift_initial_yaw_rad: 3.14159
+    lift_initial_xy_m: [2.0, 3.5]   # 지게차 몸통 위치 (isaac_sim/config/forklift_initial.yaml 과 같게). 사용자 결정 12-18
+    lift_initial_yaw_rad: 0.0
     lift_initial_tolerance_m: 0.5
     master_home_xy_m: [1.0, 6.0]    # leak_response.launch.py home_x/home_y 기본값
     master_home_yaw_rad: 0.0
