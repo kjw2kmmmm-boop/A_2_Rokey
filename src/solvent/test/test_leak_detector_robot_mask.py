@@ -126,3 +126,23 @@ def test_lift_mask_center_moves_forward_along_forks():
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
+
+
+def test_mask_without_start_wait_does_not_delay_monitoring():
+    """wait_at_start false 인 가림(시연 배관)은 첫 위치가 없어도 감시 시작을 늦추지 않는다."""
+    rclpy.init(args=['--ros-args', '--params-file', str(CONFIG),
+                     '-p', "robot_mask.robot_ids:=['master','pipe_a']",
+                     '-p', 'robot_mask.startup_wait_sec:=30.0',
+                     '-p', 'robot_mask.pipe_a.wait_at_start:=false'])
+    node = LeakDetectorNode()
+    try:
+        node.timer.cancel()
+        assert node._waiting_for_robot_pose(10.0)        # master 는 아직 기다린다
+        msg = PoseStamped()
+        msg.pose.orientation.w = 1.0
+        node._on_robot_pose('master', msg)
+        assert not node._waiting_for_robot_pose(10.5)    # pipe_a 위치가 없어도 시작
+        assert [b[:2] for b in node._robot_boxes(10.5)] == [(0.0, 0.0)]   # 안 보낸 배관은 가리지 않는다
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()

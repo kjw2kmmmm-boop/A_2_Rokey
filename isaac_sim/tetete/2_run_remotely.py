@@ -151,6 +151,8 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
             say('3) 청소 도구 2개: 로봇에 달림')
         if forklift:    # 재생 전에 붙여야 물리에 들어간다
             say('3-1) 팀 지게차: ' + importlib.import_module('forklift_full_cycle').add_forklift(stage, folder))
+            # 연결 자세 커플러가 탱크 위 밸브 손잡이를 막았다 (2026-12-18 108). 재생 전에 움직이는 배관 충돌을 끈다
+            say('3-2) 배관 충돌: ' + importlib.import_module('demo_pipe_visual').disable_moving_collision(stage))
         builtins._leak_valve_sim = importlib.import_module('valve_sim_setup').start()
         say('4) 로봇팔·밸브 연결: 켜짐')
         builtins._leak_base_brake = importlib.import_module('base_brake').start()   # 밸브를 돌릴 때 차체가 밀리지 않게

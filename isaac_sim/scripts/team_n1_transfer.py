@@ -20,8 +20,8 @@ from .fill_supply_controller import SupplyObservation, SupplyState
 from .forklift_initial_plan import (INITIAL_TARGET, InitialPose, plan_initial_drive, pose_for_repo,
                                     validate_initial_drive)
 from .forklift_task_driver import ForkliftTaskDriver
-from .forklift_transfer_plan import (AISLE_CENTER_Y_M, lane_direction_y, needs_retreat,
-                                     TransferSequence)
+from .forklift_transfer_plan import (AISLE_CENTER_Y_M, RETREAT_MIN_DISTANCE_M, lane_direction_y,
+                                     needs_retreat, TransferSequence)
 from .task_ros_bridge import IsaacTaskEndpoint, SceneStationPort
 
 # 기존 N_1 → A 단건 시험의 단계(호환용). 연속 이송은 TransferSequence가 판단한다.
@@ -30,6 +30,7 @@ _STEPS = (
     ('drive', 'A'), ('align_dropoff', 'A'), ('lower', 'A'), ('withdraw_forks', 'A'),
 )
 STATION_SITES = ('A', 'B')
+WITHDRAW_DONE_M = .20           # 포크 인출을 다시 받았을 때 통로 중심까지 이만큼 이하면 이미 빠진 것으로 본다
 PICKUP_SLOT_TOLERANCE_M = .10   # 인양 전 IBC가 출발 칸 중심에서 벗어나도 되는 거리
 
 
@@ -166,7 +167,18 @@ class _TeamDrive(ForkliftTaskDriver):
             self._offset = None
         elif action == 'withdraw_forks':
             axle, heading, _ = cycle._snapshot()
-            await cycle._retreat(axle, heading)
+            # 누출 정지 뒤 재개하면 같은 단계를 처음부터 다시 받는데, 지게차는 이미 통로까지 빠져 있을 수 있다
+            # (2026-12-18 108: _retreat 가 0.8 m 미만이라 거부 → 시퀀스 HOLD). 그 경우는 남은 만큼만 후진한다.
+            along_y = float(heading[1])
+            remaining_m = ((float(axle[1]) - AISLE_CENTER_Y_M) / along_y if abs(along_y) > .5
+                           else RETREAT_MIN_DISTANCE_M)    # 차로 방향이 아니면 원래 _retreat 판단에 맡긴다
+            if remaining_m <= WITHDRAW_DONE_M:
+                print(f'[지게차] 포크 인출: 이미 통로에 있음 (남은 {remaining_m:+.2f} m), 후진 생략')
+            elif remaining_m < RETREAT_MIN_DISTANCE_M:
+                print(f'[지게차] 포크 인출: 남은 {remaining_m:.2f} m 만 후진 (재개)')
+                await cycle._drive_to(axle - remaining_m * heading, reverse=True)
+            else:
+                await cycle._retreat(axle, heading)
             if np.linalg.norm(cycle._snapshot()[2] - self._landed) > .035:
                 raise RuntimeError(f'포크 인출 중 {tank_id}가 이동했습니다.')
         await cycle._wait_until_still(action)

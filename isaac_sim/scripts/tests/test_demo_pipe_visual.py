@@ -93,3 +93,25 @@ def test_follows_real_fake_facility():
     facility.advance()
     assert progress('A') == 0.0 and facility.folded('A')
     assert progress('B') == 0.0
+
+
+def test_mask_needed_while_moving_connected_and_shortly_after_folding():
+    assert not visual.mask_needed(0.0, -inf, 100.0)            # 한 번도 안 움직임: 감지기가 그대로 본다
+    assert visual.mask_needed(0.3, inf, 100.0)                 # 움직이는 중
+    assert visual.mask_needed(1.0, inf, 100.0)                 # 연결됨
+    assert visual.mask_needed(0.0, 99.0, 100.0)                # 접힌 지 1 s (HOLD 2 s 안)
+    assert not visual.mask_needed(0.0, 97.0, 100.0)            # 접힌 지 3 s
+
+
+def test_mask_circle_covers_measured_pipe_range_within_launch_radius():
+    # 2026-12-18 108 에서 잰 A 배관 Swing 범위 (접힘·연결)
+    x, y, need = visual.mask_circle([(9.55, 6.75, 10.43, 6.85), (10.35, 5.95, 10.45, 6.83)])
+    assert abs(x - 10.0) < 1e-9 and abs(y - 6.4) < 1e-9
+    assert need <= visual.PIPE_MASK_RADIUS_M
+
+
+def test_mask_radius_matches_vision_launch():
+    launch = (Path(__file__).resolve().parents[3] / 'src/solvent/launch/vision.launch.py').read_text()
+    radius = float(re.search(r"radius_m', ([0-9.]+)\)", launch).group(1))
+    assert radius == visual.PIPE_MASK_RADIUS_M
+    assert all(f"'{robot_id}'" in launch for robot_id in visual.PIPE_MASK_IDS.values())

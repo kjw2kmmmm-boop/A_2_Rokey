@@ -142,10 +142,20 @@ class Cycle:
             raise RuntimeError("배치 프림 누락: " + ", ".join(missing))
         self.tank = self.slots["N_1"]
         self.driver.on_error = self._on_control_error
-        self.art = self.driver.articulation
         self.lift = np.array([self.art.get_dof_index("lift_joint")])
         self.driver.set_obstacle(False)
         self.task = None
+
+    @property
+    def art(self):
+        """지게차 articulation. 물리 뷰가 깨지면 driver 가 객체를 바꾸므로 저장하지 않고 매번 읽는다."""
+        override = self.__dict__.get("_art_override")
+        return override if override is not None else self.driver.articulation
+
+    @art.setter
+    def art(self, value):
+        """오프라인 시험이 가짜 articulation 을 넣을 때만 쓴다."""
+        self._art_override = value
 
     def _tol(self, key):
         """이 사이클의 허용오차 값. __init__ 을 거치지 않은 인스턴스도 임포트 기본값으로 동작한다."""

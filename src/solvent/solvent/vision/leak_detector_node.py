@@ -25,7 +25,8 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     status_log_period_sec  이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     detector.* (LeakDetectorParams 와 같은 이름)
     robot_mask.{enabled, robot_ids, stale_sec, startup_wait_sec, margin_px},
-    robot_mask.<id>.{topic, radius_m, height_m, forget_background, forward_offset_m, forward_yaw_offset_rad}
+    robot_mask.<id>.{topic, radius_m, height_m, forget_background, forward_offset_m, forward_yaw_offset_rad,
+                     wait_at_start}
       forward_offset_m: 가림 원 중심을 위치에서 앞쪽으로 옮기는 거리 (m, 기본 0). 앞 방향 = pose yaw +
       forward_yaw_offset_rad. 지게차처럼 앞(포크·든 탱크)이 긴 로봇을 작은 원으로 가리려고 쓴다
       forget_background: true 면 가린 곳의 배경을 잊고 다시 보일 때 새로 배운다. 위치가 늘 오지 않아도 되는
@@ -188,13 +189,16 @@ class LeakDetectorNode(Node):
             radius = float(self.declare_parameter(f'{p}.radius_m', 0.6).value)
             height = float(self.declare_parameter(f'{p}.height_m', 1.6).value)
             forget = bool(self.declare_parameter(f'{p}.forget_background', False).value)
+            # False: 처음 위치를 기다리지 않는다. 움직일 때만 위치를 보내는 것(시연 배관)이 시작을 30 s 늦추지 않게
+            wait_at_start = bool(self.declare_parameter(f'{p}.wait_at_start', True).value)
             offset = float(self.declare_parameter(f'{p}.forward_offset_m', 0.0).value)
             yaw_offset = float(self.declare_parameter(f'{p}.forward_yaw_offset_rad', 0.0).value)
             if not (math.isfinite(offset) and math.isfinite(yaw_offset)) or abs(offset) > radius:
                 raise ValueError(f'{p}.forward_offset_m 은 유한하고 반경 이하여야 합니다: {offset}')
             self.robots[robot_id] = {'radius': radius, 'height': height, 'pose': None,
                                      'received': 0.0, 'stale_logged': False, 'forget': forget,
-                                     'offset': offset, 'yaw_offset': yaw_offset}
+                                     'offset': offset, 'yaw_offset': yaw_offset,
+                                     'wait_at_start': wait_at_start}
             self.create_subscription(PoseStamped, topic,
                                      lambda msg, r=robot_id: self._on_robot_pose(r, msg), 10)
             self.get_logger().info(
@@ -278,7 +282,7 @@ class LeakDetectorNode(Node):
     def _waiting_for_robot_pose(self, now: float) -> bool:
         """첫 로봇 위치가 오기 전이면 True. 로봇이 고정 카메라의 기준 화면에 들어가지 않게 한다."""
         missing = [robot_id for robot_id, r in self.robots.items()
-                   if r['pose'] is None and not r['forget']]
+                   if r['pose'] is None and not r['forget'] and r['wait_at_start']]
         if self.robot_wait_sec <= 0.0 or not missing:
             self.robot_wait_sec = 0.0      # 한 번 시작했으면 다시 기다리지 않는다
             return False
