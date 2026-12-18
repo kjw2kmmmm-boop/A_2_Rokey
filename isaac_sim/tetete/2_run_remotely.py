@@ -61,7 +61,7 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
 
     def stop_previous():
         for name in ('_forklift_full_cycle', '_leak_clean_bridge', '_leak_cleaner', '_leak_scenario', '_leak_valve_sim',
-                     '_leak_base_brake'):
+                     '_leak_base_brake', '_demo_pipe_visual'):
             previous = getattr(builtins, name, None)
             setattr(builtins, name, None)
             if previous is not None:
@@ -170,6 +170,9 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         if forklift:
             importlib.import_module('forklift_full_cycle').start(folder)
             say('9) 팀 지게차 Task 연결: 재생 뒤 붙이는 중 (결과는 Isaac 콘솔 [지게차])')
+            # 가짜 시설은 배관을 움직이지 않는다. 시설 상태대로 A/B 배관을 화면에서만 움직인다 (표시 전용)
+            importlib.import_module('demo_pipe_visual').start()
+            say('10) 배관 표시: A/B 스윙 배관이 연결·접기 상태를 따라 움직임')
 
     say(f'PC {socket.gethostname()}, ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}')
     try:
