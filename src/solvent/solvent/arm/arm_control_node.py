@@ -81,6 +81,10 @@ class ArmControlNode(AmrControlNode):
         self._command_gripper = False      # 밸브 작업을 시작하기 전에는 그리퍼를 건드리지 않는다
         super().__init__('arm_control_node')
         self.settle_sec = float(self.declare_parameter('settle_sec', 1.0).value)
+        # 청소가 끝나면 Isaac 이 팔 연결(관절 상태 그래프)을 새로 만들어 관절 상태가 잠깐 끊긴다 (2026-12-18 실패).
+        # 확인 자세를 계산하기 전에 관절 상태가 다시 올 때까지 이만큼 기다린다 (실제 시간 s)
+        self.joint_resume_wait_sec = require_positive(
+            'joint_resume_wait_sec', self.declare_parameter('joint_resume_wait_sec', 10.0).value)
         self.plan_timeout_sec = require_positive(
             'plan_timeout_sec', self.declare_parameter('plan_timeout_sec', 20.0).value)
         self.floor_z_m = float(self.declare_parameter('floor_z_m', 0.0).value)
@@ -300,6 +304,7 @@ class ArmControlNode(AmrControlNode):
                     raise ValueError('[BAD_REQUEST] grid cleaning requires physical backend')
                 done = self._clean_by_sweep(goal_handle, feedback)
             feedback(STAGE_LOOKING, 0.8)
+            self._wait_for_joints(goal_handle)
             path, result.coverage, text = self._plan_look(goal_handle)
             self._follow(goal_handle, path)
             self._settle(goal_handle)
@@ -462,6 +467,20 @@ class ArmControlNode(AmrControlNode):
                                  '(로봇을 누출 쪽으로 옮겨야 할 수 있음)')
 
         return checkpoint
+
+    def _wait_for_joints(self, goal_handle) -> None:
+        """관절 상태가 다시 들어올 때까지 joint_resume_wait_sec 동안 기다린다. 넘으면 실패."""
+        deadline = time.monotonic() + self.joint_resume_wait_sec
+        warned = False
+        while self._measured(self.arm_joint_names) is None:
+            self._check_cancel(goal_handle)
+            if time.monotonic() > deadline:
+                raise StepFailed(f'[ROBOT_ERROR] 팔 관절 상태가 {self.joint_resume_wait_sec:.0f} s 넘게 '
+                                 f'다시 오지 않음 ({ARM_JOINT_STATES_TOPIC})')
+            if not warned:
+                warned = True
+                self.get_logger().warn('청소 뒤 팔 관절 상태가 끊김: 다시 올 때까지 기다림')
+            time.sleep(1.0 / self.command_rate_hz)
 
     def _settle(self, goal_handle) -> None:
         """흔들림이 가라앉게 시뮬레이션 시간으로 settle_sec 기다린다."""

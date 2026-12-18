@@ -28,6 +28,7 @@ amr_control_node: task_manager_node 의 요청으로 로봇(AMR + M0609 팔 + �
   - 팔은 위치 목표로 움직이므로 이 노드가 죽으면 마지막 목표에서 멈춘다 (계속 움직이지 않음)
   - 밸브 각도를 확인하지 못하면 성공으로 보고하지 않는다 (require_valve_feedback)
 """
+from dataclasses import replace
 import math
 from pathlib import Path
 import threading
@@ -104,10 +105,14 @@ class AmrControlNode(Node):
             pre_grasp_m=self.pre_grasp_m, turn_steps=self.turn_steps,
             body_half_m=tuple(self.body_half_m),
             deck_top_m=self.deck_top_m, body_margin_m=self.body_margin_m,
-            self_margin_m=self.self_margin_m, deck_obstacles_m=self.deck_obstacles_m)
+            self_margin_m=self.self_margin_m)
         self.valve_options = OperateOptions(
             plan=self.plan_options, min_gap_m=self.valve_min_gap_m, view_gap_m=self.valve_view_gap_m,
             max_shift_m=self.valve_max_shift_m)
+        # 차체 위 도구 손잡이는 접는 경로에만 장애물로 넣는다. 잡기·돌리기 경로까지 넣으면 실측 손잡이 자리에서
+        # 길을 못 찾았다 (2026-12-18 S_2 아래 밸브 UNREACHABLE). 실제로 걸린 곳은 접는 길이었다
+        self.fold_options = replace(self.valve_options, plan=replace(
+            self.plan_options, deck_obstacles_m=self.deck_obstacles_m))
 
         self._lock = threading.Lock()
         self._busy = False
@@ -432,10 +437,26 @@ class AmrControlNode(Node):
             except ValueError as error:
                 log.warn(f'[valve={spec.valve_id}] 차체를 더 빼지 못해 그 자리에서 다시 접음: {error}')
         try:
-            return plan_home(self.model, spec, self._base_in_map(), current, self.home_joints_rad,
-                             self.valve_options, self._valve_checkpoint(goal_handle))
+            return self._plan_fold(goal_handle, spec, current)
         except ValueError as error:
             raise StepFailed(f'[UNREACHABLE] 다시 접는 경로가 없음: {error}') from error
+
+    def _plan_fold(self, goal_handle, spec, current) -> list:
+        """
+        지금 자세에서 홈으로 접는 경로. 차체 위 도구 손잡이를 피하는 길을 먼저 찾고, 없으면 예전 길을 쓴다.
+
+        예전 길은 손잡이에 걸릴 수 있지만 걸리면 접기 재시도가 있다 (손잡이 넣기 전과 같은 동작). ValueError 는 둘 다 없을 때.
+        """
+        base = self._base_in_map()
+        try:
+            return plan_home(self.model, spec, base, current, self.home_joints_rad,
+                             self.fold_options, self._valve_checkpoint(goal_handle))
+        except ValueError as error:
+            if not self.deck_obstacles_m:
+                raise
+            self.get_logger().warn(f'[valve={spec.valve_id}] 손잡이를 피해 접는 길이 없어 예전 길로 접음: {error}')
+        return plan_home(self.model, spec, base, current, self.home_joints_rad,
+                         self.valve_options, self._valve_checkpoint(goal_handle))
 
     def _shift_before_fold(self, goal_handle, spec) -> Optional[list]:
         """
@@ -462,8 +483,7 @@ class AmrControlNode(Node):
         target = (moved[0, 3], moved[1, 3], math.atan2(moved[1, 0], moved[0, 0]))
         self._drive_to(goal_handle, spec.valve_id, target, '접기 전 차체 빼기')
         try:
-            path = plan_home(self.model, spec, self._base_in_map(), current, self.home_joints_rad,
-                             self.valve_options, self._valve_checkpoint(goal_handle))
+            path = self._plan_fold(goal_handle, spec, current)
         except ValueError as error:
             raise StepFailed(f'[UNREACHABLE] 차체를 뺀 뒤 {error}') from error
         log.info(f'[valve={spec.valve_id}] 차체를 {self.valve_fold_shift_m:.2f} m 뺀 뒤 팔 접기')

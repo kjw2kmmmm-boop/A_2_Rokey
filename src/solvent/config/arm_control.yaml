@@ -2,6 +2,7 @@
 # 팔·그리퍼·밸브 값은 amr_control.yaml, 확인 자세 값은 leak_inspect.yaml 을 그대로 쓴다 (launch 가 합친다)
 arm_control_node:
   ros__parameters:
+    joint_resume_wait_sec: 10.0     # 청소 뒤 Isaac 이 팔 연결을 다시 만드는 동안 관절 상태를 기다리는 시간 (실제 s)
     # link_6 → D455 컬러 카메라 광학 프레임 (z 앞, x 오른쪽, y 아래). ridgeback_m0609.usd 에서 읽은 값
     wrist_camera_xyz_m: [-0.0115, 0.045, 0.0526]
     wrist_camera_wxyz: [0.0, 0.0, 0.0, 1.0]
