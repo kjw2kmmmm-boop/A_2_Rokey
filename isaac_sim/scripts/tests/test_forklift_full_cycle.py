@@ -41,7 +41,9 @@ class _Driver:
 def _drive(robot_xy):
     _, Drive, _, _ = full._parts(REPO)
     driver, robot = _Driver(), _Body(robot_xy)
-    return Drive(SimpleNamespace(driver=driver), {}, lambda stations=('A', 'B'): True, None, robot), driver, robot
+    drive = Drive(SimpleNamespace(driver=driver), {}, lambda stations=('A', 'B'): True, None, robot)
+    drive._lift_usd_reader = driver.body           # 실제는 USD 에서 읽는다 (_lift_body_usd). 시험은 가짜 몸통
+    return drive, driver, robot
 
 
 def test_guard_blocks_route_while_robot_is_near():

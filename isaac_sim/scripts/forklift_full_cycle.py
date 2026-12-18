@@ -182,6 +182,13 @@ def _parts(repo: Path):
             self._safety_lowered = False
             self._last_failed = None     # 마지막으로 실패·취소된 (action, site): 다시 받으면 먼저 후진
 
+        def _lift_body_usd(self) -> '_UsdPose':
+            """지게차 몸통 자세를 USD 에서 읽는 객체 (물리 뷰와 무관). 처음 부를 때 만든다."""
+            reader = getattr(self, '_lift_usd_reader', None)
+            if reader is None:
+                reader = self._lift_usd_reader = _UsdPose(self.cycle.stage, FORKLIFT_PATH + '/body')
+            return reader
+
         def lower_safely(self) -> None:
             """정지 관측 뒤에만 포크를 내린다 (task_ros_bridge lift_safety action 4). 이미 내려가 있으면 그대로."""
             seen = self.observe()
@@ -352,10 +359,14 @@ def _parts(repo: Path):
 
         def _guard_robot(self) -> None:
             try:
-                forklift, _ = self.cycle.driver.body.get_world_pose()
+                # 물리 뷰 대신 USD 에서 읽는다: 다른 스크립트가 관절을 바꿔 뷰가 무효가 되면 텐서 읽기가 매 프레임
+                # 실패했다 (2026-12-18 108, 두 도구 청소 종료 뒤 10분). 물리가 매 프레임 USD 에 자세를 써 준다
+                forklift, _ = self._lift_body_usd().get_world_pose()
                 robot, _ = self._robot_body.get_world_pose()
                 distance = float(np.linalg.norm(np.asarray(forklift[:2]) - np.asarray(robot[:2])))
-            except (AttributeError, RuntimeError, TypeError, ValueError):
+            except Exception as error:  # noqa: B902 - 못 읽으면 거리 모름(nan) → robot_too_close 가 판단
+                if not isinstance(error, (AttributeError, RuntimeError, TypeError, ValueError)):
+                    print(f'[지게차] ⚠ 마스터 거리 읽기 실패: {error}')
                 distance = float('nan')
             stop = robot_too_close(distance, self._robot_stopped)
             if stop != self._robot_stopped:
@@ -433,8 +444,11 @@ def _parts(repo: Path):
             if now - self._last_pose < LIFT_POSE_PERIOD_SEC:
                 return
             try:
-                position, wxyz = self._forklift.cycle.driver.body.get_world_pose()
-            except (AttributeError, RuntimeError, TypeError, ValueError):
+                # USD 에서 읽는다 (_guard_robot 과 같은 이유: 물리 뷰가 무효가 돼도 자리 발행이 끊기지 않게.
+                # 끊기면 누출 감지기가 지게차를 가리지 않아 가짜 유출이 잡혔다, 2026-12-18 full-cycle-spill-2)
+                position, wxyz = self._forklift._lift_body_usd().get_world_pose()
+            except Exception as error:  # noqa: B902 - 못 읽으면 이번에는 안 보낸다
+                print(f'[지게차] ⚠ 지게차 자리 읽기 실패: {error}')
                 return
             if position is None or not np.isfinite(position).all() or not np.isfinite(wxyz).all():
                 return

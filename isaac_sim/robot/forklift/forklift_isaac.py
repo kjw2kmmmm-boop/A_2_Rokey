@@ -12,6 +12,17 @@ from isaacsim.core.utils.types import ArticulationAction
 
 from forklift_route import RouteFollower, Waypoint
 
+# 재생 중 다른 스크립트가 물리 관절을 만들거나 지우면 PhysX 가 장면을 다시 읽고, 만들어 둔 물리 뷰가 무효가 된다
+# (2026-12-18 108: 두 도구 청소 종료 때 관절 재생성 → 'Failed to get rigid body transforms from backend' 10분).
+# 그때 뷰를 새로 만들어 같은 articulation·body 객체에 다시 붙인다. 계속 깨지면 이 횟수에서 실패로 끝낸다.
+MAX_REBINDS = 20
+BACKEND_ERROR_TEXT = "from backend"
+
+
+def is_backend_error(error: Exception) -> bool:
+    """물리 뷰가 무효가 되어 텐서 API 가 값을 못 읽을 때 나는 예외인지."""
+    return BACKEND_ERROR_TEXT in str(error)
+
 
 class IsaacForklift:
     def __init__(self, path="/World/Forklift"):
@@ -22,12 +33,9 @@ class IsaacForklift:
             raise RuntimeError("Press Play so Isaac Sim initializes the physics world.")
         self.articulation = SingleArticulation(prim_path=path)
         self.body = SingleRigidPrim(prim_path=path + "/body")
-        self.physics_view = tensors.create_simulation_view("numpy")
-        if self.physics_view is None:
-            raise RuntimeError("PhysX 뷰를 초기화하지 못했습니다.")
-        self.physics_view.set_subspace_roots("/")
-        self.articulation.initialize(physics_sim_view=self.physics_view)
-        self.body.initialize(physics_sim_view=self.physics_view)
+        self.physics_view = None
+        self.rebinds = 0
+        self._bind()
         self.drive = np.array([self.articulation.get_dof_index("back_wheel_drive")])
         self.swivel = np.array([self.articulation.get_dof_index("back_wheel_swivel")])
         self.route = None
@@ -40,6 +48,31 @@ class IsaacForklift:
         self.timeline_subscription = self.timeline.get_timeline_event_stream().create_subscription_to_pop(
             self._on_timeline)
         self.subscription = omni.physx.get_physx_interface().subscribe_physics_step_events(self._step)
+
+    def _bind(self):
+        """물리 뷰를 새로 만들고 articulation·body 를 거기에 붙인다 (같은 객체라 다른 코드의 참조도 그대로 산다)."""
+        view = tensors.create_simulation_view("numpy")
+        if view is None:
+            raise RuntimeError("PhysX 뷰를 초기화하지 못했습니다.")
+        view.set_subspace_roots("/")
+        self.articulation.initialize(physics_sim_view=view)
+        self.body.initialize(physics_sim_view=view)
+        self.physics_view = view
+
+    def rebind(self, reason):
+        """무효가 된 물리 뷰를 다시 만든다. MAX_REBINDS 를 넘으면 RuntimeError."""
+        if self.rebinds >= MAX_REBINDS:
+            raise RuntimeError(f"물리 뷰를 {MAX_REBINDS}번 다시 만들어도 계속 무효입니다: {reason}")
+        self.rebinds += 1
+        print(f"[지게차] 물리 뷰 다시 연결 ({self.rebinds}/{MAX_REBINDS}): {reason}")
+        self._bind()
+
+    def ensure_bound(self):
+        """물리 뷰가 무효면 다시 만든다. 다시 만들었으면 True."""
+        if self.physics_view is not None and self.physics_view.is_valid:
+            return False
+        self.rebind("물리 뷰 무효 (is_valid=False)")
+        return True
 
     def follow(self, waypoints, on_result=None):
         if self.route is not None:
@@ -81,8 +114,16 @@ class IsaacForklift:
         if not self.timeline.is_playing():
             return
         try:
+            if self.ensure_bound():
+                return              # 다시 붙인 프레임은 건너뛴다 (새 뷰는 다음 스텝부터 값이 맞다)
             self._control_step()
         except Exception as exc:
+            if is_backend_error(exc) and self.rebinds < MAX_REBINDS:
+                try:
+                    self.rebind(str(exc))
+                    return
+                except Exception as rebind_error:
+                    exc = rebind_error
             self.failure = str(exc)
             callback = self.on_result
             self.detach()
