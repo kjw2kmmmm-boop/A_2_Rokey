@@ -10,3 +10,8 @@
     # 최종 거리는 멈춘 뒤 손목 카메라로 다시 재고 leak_response.yaml distance_tolerance_m(0.07) 로 판단한다
     fine_tolerance_m: 0.05
     max_reach_m: 0.93              # 시작할 때 검사용 (radius_m 0.88 + 0.05). 실제 이동은 목표 거리 + fine_tolerance_m
+    # Nav2 가 탱크 가까이에서 마지막 몇 cm 를 못 좁혀 '진척 없음'으로 끝나도 (2026-12-18 Isaac: 7 cm 앞 50 s 정체),
+    # 멈춤이 확인되고 목표에서 이 거리 안이면 도착으로 본다. 청소 거리는 다음 ADJUST 가 맞춘다. 0 이면 끔
+    nav_near_accept_m: 0.12
+    # 움직이다 실패해도 정지가 확인되면 실패를 잠그지 않아 누출 대응이 다시 요청할 수 있다 (예전: 노드 재시작 전까지 거절)
+    retry_after_stopped_failure: true

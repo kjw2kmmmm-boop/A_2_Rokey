@@ -101,6 +101,15 @@ class SpillNavigationNode(Node):
                 or len(self.hazard_disks)%3 != 0
                 or not all(map(math.isfinite,self.hazard_disks))):
             raise ValueError('Invalid reach, footprint or target configuration')
+        # 접근(approach)에서 Nav2 가 마지막 몇 cm 를 못 좁혀 '진척 없음'으로 끝나도, 멈춤이 확인되고 목표에서
+        # 이 거리(m) 안이면 도착으로 본다. 청소 거리는 다음 ADJUST 가 다시 맞춘다 (2026-12-18 Isaac: 7 cm 앞에서 50 s 정체).
+        # 0 이면 끔 (예전처럼 실패).
+        self.nav_near_accept_m = float(self.declare_parameter('nav_near_accept_m', 0.0).value)
+        if not (math.isfinite(self.nav_near_accept_m) and 0.0 <= self.nav_near_accept_m <= 0.30):
+            raise ValueError('nav_near_accept_m must be within 0..0.30 m')
+        # 움직이다 실패해도 정지가 확인됐으면 실패를 잠그지 않아 다시 요청할 수 있다. false 면 예전처럼 잠근다.
+        self.retry_after_stopped_failure = bool(
+            self.declare_parameter('retry_after_stopped_failure', False).value)
         self.busy = False
         self.fault = False
         self.data = {}
@@ -384,16 +393,35 @@ class SpillNavigationNode(Node):
         raise RuntimeError(f'Yaw tolerance exceeded: residual={math.degrees(error):.2f} deg, '
                            f'tolerance={math.degrees(tolerance):.2f} deg')
 
-    def navigate(self, p):
-        """Navigate with existing Nav2 controller and validate final pose."""
+    def navigate(self, p, near_accept: bool = False):
+        """Navigate with existing Nav2 controller and validate final pose.
+
+        near_accept: Nav2 가 시간·회복 한도로 끝나도 멈춘 자리가 nav_near_accept_m 안이면 도착으로 본다 (접근 전용).
+        """
         goal=NavigateToPose.Goal()
         goal.pose=self.pose_msg(p)
-        self.action('nav',goal)
+        tolerance = self.xy_tolerance_m
+        try:
+            self.action('nav',goal)
+        except RuntimeError as exc:
+            if not (near_accept and self.nav_near_accept_m > 0.0
+                    and str(exc) == 'nav timeout or recovery limit'):
+                raise
+            self.cancel_confirmed()
+            if not self.settle():
+                raise
+            actual = self.pose()
+            error = math.dist(actual[:2], p[:2])
+            if error > self.nav_near_accept_m or self.clearance_problem(actual, actual):
+                raise
+            self.get_logger().warn(f'Nav2 ended early ({exc}) but stopped {error:.3f} m from goal '
+                                   f'(<= {self.nav_near_accept_m:.2f} m): accepted as arrived')
+            tolerance = max(tolerance, self.nav_near_accept_m)
         actual = self.pose()
         error = math.dist(actual[:2], p[:2])
         self.get_logger().info(f'Position check: target={p}, actual={actual}, error={error:.4f}m')
-        if error > self.xy_tolerance_m:
-            raise RuntimeError(f'Position tolerance exceeded: {error:.4f}m > {self.xy_tolerance_m:.4f}m')
+        if error > tolerance:
+            raise RuntimeError(f'Position tolerance exceeded: {error:.4f}m > {tolerance:.4f}m')
 
     def perform(self, operation: str, target: tuple | None) -> None:
         """Execute one independent operation; no mission or Task state machine."""
@@ -428,7 +456,7 @@ class SpillNavigationNode(Node):
                         and clear_spills(p,p,self.footprint_radius_m+self.xy_tolerance_m,self.disks,self.spill_margin_m)
                         and self.plan(p)):
                     self.get_logger().info(f'Selected approach pose: {p}')
-                    self.navigate(p)
+                    self.navigate(p, near_accept=True)
                     actual = self.pose()
                     self.rotate(math.atan2(target[1]-actual[1], target[0]-actual[0]),
                                 self.yaw_tolerance_rad)
@@ -484,6 +512,10 @@ class SpillNavigationNode(Node):
         tolerance=self.xy_tolerance_m if operation == 'approach' else self.fine_tolerance_m
         desired = self.approach_radius_m if operation == 'approach' else self.radius_m
         maximum = self.approach_max_distance_m if operation == 'approach' else self.max_reach_m
+        if operation == 'approach' and self.nav_near_accept_m > tolerance:
+            # 접근은 가까이 가는 단계다. 청소 거리는 다음 ADJUST 가 맞추므로 도착 인정 거리만큼 봐준다
+            maximum += self.nav_near_accept_m - tolerance
+            tolerance = self.nav_near_accept_m
         if self.spill_bounds is not None:
             ref = edge_reference(self.spill_bounds, p, desired)
             d, desired, maximum = ref.actual_m, ref.target_m, maximum - ref.extent_m
@@ -570,7 +602,9 @@ class SpillNavigationNode(Node):
             recoverable = (isinstance(exc, (ReadinessError, NoSafeApproach, InputRejected))
                            and not self.motion_issued and stopped
                            and not self.clock_monitor.reset_detected and not self.fault)
-            self.fault = not recoverable
+            # 정지가 확인된 실패는 (설정 시) 잠그지 않는다: 누출 대응이 다시 요청할 수 있게 (2026-12-18 재시도 즉시 거절)
+            self.fault = not (recoverable or (self.retry_after_stopped_failure and stopped
+                                              and not self.clock_monitor.reset_detected))
             if recoverable:
                 self.get_logger().warn('No motion issued and stop confirmed; retry only after prerequisites are fixed')
             return MotionResult(False, stopped, str(exc) or 'Interrupted', actual_pose)
