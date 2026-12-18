@@ -310,9 +310,13 @@ class FillValveCoordinatorNode(Node):
         else:
             goal_handle.abort()
         request = goal_handle.request
-        log = self.get_logger().info if result.success else self.get_logger().warn
-        log(f'[station={request.station_id}][tank={request.tank_id}] 시설 동작 {request.operation} '
-            f'{"성공" if result.success else "실패"} {code} {message}')
+        text = (f'[station={request.station_id}][tank={request.tank_id}] 시설 동작 {request.operation} '
+                f'{"성공" if result.success else "실패"} {code} {message}')
+        # rclpy 는 한 줄에서 로그 수준이 바뀌면 ValueError 를 낸다. 호출하는 줄을 나눈다
+        if result.success:
+            self.get_logger().info(text)
+        else:
+            self.get_logger().warn(text)
         return result
 
     # ---- 지시 실행 ----------------------------------------------------------------------------------------------
@@ -358,7 +362,11 @@ class FillValveCoordinatorNode(Node):
             self.get_logger().error(f'{label} 실패: {error}')
             return
         ok = getattr(reply, 'accepted', getattr(reply, 'success', False))
-        (self.get_logger().info if ok else self.get_logger().error)(f'{label}: {ok} {reply.message}')
+        text = f'{label}: {ok} {reply.message}'
+        if ok:
+            self.get_logger().info(text)
+        else:
+            self.get_logger().error(text)
 
     def stop_safely(self) -> None:
         """종료 때: 진행 중인 로봇 동작을 취소한다. 위 밸브가 열린 탱크가 있으면 알린다."""

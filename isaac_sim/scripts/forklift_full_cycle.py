@@ -176,8 +176,65 @@ def _parts(repo: Path):
             super().__init__(cycle, slots, clear, select_tank, initial_pose=initial_pose)
             self._robot_body, self._robot_stopped = robot_body, False
             self._on_first_command = on_first_command
+            # 누출 안전 하강 (Task Manager LOWER_FORKS): 정지한 자리에서 포크만 내려 탱크를 바닥에 둔다.
+            # 포크는 탱크 밑에 그대로 있으므로 재개 때 같은 자리에서 다시 들고 이어 간다 (_relift_after_safety).
+            self._safety_task = None
+            self._safety_lowered = False
+            self._last_failed = None     # 마지막으로 실패·취소된 (action, site): 다시 받으면 먼저 후진
+
+        def lower_safely(self) -> None:
+            """정지 관측 뒤에만 포크를 내린다 (task_ros_bridge lift_safety action 4). 이미 내려가 있으면 그대로."""
+            seen = self.observe()
+            if seen['motion'] != 1:
+                raise ValueError('지게차 정지 관측 전에는 포크를 내리지 않습니다.')
+            if self._safety_task is not None and not self._safety_task.done():
+                return
+            if seen['forks'] == 1:
+                print('[지게차] 안전 하강 요청: 포크가 이미 내려가 있음')
+                return
+            self._safety_task = asyncio.ensure_future(self._safety_lower())
+
+        async def _safety_lower(self) -> None:
+            try:
+                carrying = self._sequence.carrying()
+                if carrying and self._offset is not None:
+                    self._safety_lowered = True   # _load 를 수평 위치로만 판정 (내린 동안 높이가 달라진다)
+                load = '실음' if carrying else '없음'
+                print(f'[지게차] 누출 안전 하강 시작 (탱크 {load})')
+                await self.cycle._lift_to(-.08, '누출 안전 하강')
+                self._retry_log('safety_lowered', carrying=carrying,
+                                step=self.step_label())
+                print('[지게차] 누출 안전 하강 완료: 재개 때 같은 자리에서 다시 든다')
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                # 하강 미확인은 Task Manager 가 포크 하강 기한 초과로 HOLD 한다 (안전 쪽)
+                self._retry_log('safety_lower_failed', error=str(error))
+                print(f'[지게차] ⚠ 누출 안전 하강 실패: {error}')
+
+        def _load(self):
+            if getattr(self, '_safety_lowered', False) and self._offset is not None:
+                try:
+                    delta = self._relative()[:2] - self._offset[:2]
+                except RuntimeError:
+                    return None
+                return self._sequence.tank_id if np.linalg.norm(delta) <= .10 else None
+            return team._TeamDrive._load(self)
+
+        async def _relift_after_safety(self) -> None:
+            """안전 하강으로 바닥에 둔 탱크를 같은 자리에서 다시 든다. 포크 위에서 벗어났으면 실패."""
+            if self._load() != self._sequence.tank_id:
+                raise RuntimeError('안전 하강 뒤 포크 위 탱크 위치가 바뀌어 다시 들 수 없습니다.')
+            floor_z = float(self.cycle._snapshot()[2][2])
+            await self.cycle._lift_to(.12, '누출 뒤 재인양', pickup_floor_z=floor_z)
+            self._safety_lowered = False
+            self._offset = self._relative()
+            self._retry_log('safety_relifted', step=self.step_label())
+            print('[지게차] 누출 뒤 재인양 완료, 단계 이어 감')
 
         def execute(self, command, done):
+            if self._safety_task is not None and not self._safety_task.done():
+                raise ValueError('누출 안전 하강이 아직 끝나지 않았습니다.')
             if self._on_first_command is not None:
                 self._on_first_command()
             # Task Manager 는 누출 대응을 끝내고 복구 승인을 받은 뒤에만 다음 지게차 단계를 보낸다
@@ -224,10 +281,22 @@ def _parts(repo: Path):
             """단계 재시도 래퍼. 짐 없을 때와 짐 있을 때의 허용 조건은 forklift_tolerances 참조."""
             self.cycle.retry_slow = False
             retries = 0
+            failed_before, self._last_failed = self._last_failed, None
+            if self._safety_lowered:
+                if self._sequence.carrying() and action in ('drive', 'align_dropoff'):
+                    await self._relift_after_safety()
+                else:
+                    self._safety_lowered = False
+            elif failed_before == (action, site) and action == 'insert_forks':
+                # 조율기가 실패한 삽입을 다시 보냈다: 차로 안에서 틀어진 채 다시 넣지 않고 통로로 먼저 뺀다
+                axle, _, _ = self.cycle._snapshot()
+                if team.needs_retreat(float(axle[1]), team.AISLE_CENTER_Y_M):
+                    await self._backoff_unloaded()
             while True:
                 try:
                     return await team._TeamDrive._perform(self, action, site)
                 except asyncio.CancelledError:
+                    self._last_failed = (action, site)
                     raise
                 except Exception as error:
                     loaded = (action in ('lift', 'lower')
@@ -248,6 +317,7 @@ def _parts(repo: Path):
                     }
                     if not allowed:
                         self._retry_log('stage_retry_denied', **details)
+                        self._last_failed = (action, site)
                         raise
                     retries += 1
                     self._retry_log('stage_retry', **details)

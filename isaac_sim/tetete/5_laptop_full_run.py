@@ -194,11 +194,13 @@ class Run:
         self.wait(future.done, seconds, f'{name} 이 답하지 않습니다')
         return future.result()
 
-    def prepare(self, leak_cause: str = 'IBC_VALVE', forklift: bool = False) -> None:
+    def prepare(self, leak_cause: str = 'IBC_VALVE', forklift: bool = False,
+                sequence: str = 'demo') -> None:
         """
         Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다.
 
         forklift: 팀 지게차 모드로 켠다 (leak_response_isaac.launch.py forklift:=isaac). 시작하면 바로 N_1 → A 이송.
+        sequence: 지게차 순서. demo 는 demo_sequence (로봇끼리 통로를 나눠 쓴다), normal 은 매니저 자체 배정.
         """
         # 청소 연결은 Run Remotely 가 마지막에 켠다. 이게 오면 나머지도 켜져 있다
         self.wait(lambda: self.sim_ready and self.odom, ISAAC_WAIT_SEC,
@@ -212,8 +214,12 @@ class Run:
             self.launch = subprocess.Popen(
                 ['ros2', 'launch', 'solvent', 'leak_response_isaac.launch.py', 'rviz:=false',
                  'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}',
-                 *(['forklift:=isaac'] if forklift else [])],
+                 *(['forklift:=isaac', f'sequence:={sequence}'] if forklift else [])],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        if forklift:
+            # 지게차가 움직이기 전에 CCTV 가 배경을 배워야 빈자리를 누출로 보지 않는다
+            say('CCTV 4대가 배경을 배우기를 기다립니다')
+            self.wait(self._cameras_ready, START_WAIT_SEC, 'CCTV 가 배경을 다 배우지 못함')
         end = time.monotonic() + START_WAIT_SEC
         while True:
             reply = self.call(Trigger, '/task_manager/start', Trigger.Request())

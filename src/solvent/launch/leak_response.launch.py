@@ -18,6 +18,8 @@
                팀 지게차(forklift_full_cycle.py)가 작업장으로 옮기고 → 마스터 로봇이 위 밸브 열기 → 주입(가짜 20 s)
                → 위 밸브 잠그기 → 복귀 → 지게차가 제자리로. 누출이 나면 멈췄다가 복구 승인 뒤 이어 간다.
                facility 는 none 으로 보고 isaac_bridge 와 fill_valve_coordinator 를 켠다 (robot:=real 만)
+  sequence     normal | demo. demo 면 매니저가 배정하지 않고 demo_sequence 가 N_1 → A, N_2 → B 를 정한 순서로 돌린다
+               (지게차가 선 것을 확인해야 마스터가 통로로 나간다). 시작은 똑같이 /task_manager/start 로 받는다
   home_x / home_y / home_yaw   forklift:=isaac 일 때 대응을 끝낸 로봇이 돌아갈 자리 (map, m, rad)
 
 시설 없이는 매니저가 시작하지 못해 기본으로 mock_world 를 같이 켠다. mock_world 가 마스터 로봇까지 흉내 내지 않도록
@@ -33,7 +35,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from solvent.common.constants import ISAAC_FACILITY_OPERATION_ACTION
 from solvent.common.slow_sim import parse_slow_sim, scaled_parameters
-from solvent.task_manager.ros_names import FACILITY_OPERATION_ACTION
+from solvent.task_manager.ros_names import FACILITY_OPERATION_ACTION, TASK_START_SERVICE
 
 SHARE = Path(get_package_share_directory('solvent'))
 # 로봇이 실제로 이동·확인·청소하므로 task_manager.yaml 의 기본 대기 시간보다 길게 (s)
@@ -66,6 +68,10 @@ FULL_CYCLE_MANAGER_TIMEOUTS = {'facility_result_timeout_sec': 2400.0, 'command_t
                                'startup_grace_sec': 300.0}
 # fill_valve_coordinator 의 실제 시간 제한. slow_sim 배율을 곱한다
 FILL_VALVE_TIMEOUTS = ('valve_timeout_sec', 'fill_timeout_sec', 'home_timeout_sec', 'lift_clear_timeout_sec')
+# sequence:=demo. 시작 요청(화면 '작업 시작', start_all.py)은 demo_sequence 가 받고, 매니저의 자체 배정 시작은 이 이름으로 돌린다.
+# 둘 다 시작되면 같은 지게차에 명령이 이중으로 간다
+NORMAL_START_SERVICE = '/task_manager/start_normal'
+DEMO_START_SERVICE = '/demo_sequence/start'
 UNUSED = '/mock_world/unused'
 MOCK_WORLD_REMAPS = [(name, UNUSED + name) for name in (
     '/master/status', '/amr_control/close_valve', '/task_manager/leak_report', '/leak_event')]
@@ -89,6 +95,10 @@ def _nodes(context) -> list:
     forklift = LaunchConfiguration('forklift').perform(context)
     if forklift not in ('none', 'isaac') or (forklift == 'isaac' and robot != 'real'):
         raise RuntimeError(f'forklift 는 none|isaac 이고 isaac 은 robot:=real 에서만 됩니다: {forklift}')
+    sequence = LaunchConfiguration('sequence').perform(context)
+    if sequence not in ('normal', 'demo') or (sequence == 'demo' and forklift != 'isaac'):
+        raise RuntimeError(f'sequence 는 normal|demo 이고 demo 는 forklift:=isaac 에서만 됩니다: {sequence}')
+    demo = sequence == 'demo'
     if forklift == 'isaac':
         facility = 'none'          # 시설·지게차 상태는 Isaac 이 보낸다
     clean = LaunchConfiguration('clean').perform(context)
@@ -126,7 +136,8 @@ def _nodes(context) -> list:
                 for name, unit in (('x', 'm'), ('y', 'm'), ('yaw', 'rad'))}
         response.append({'home_return_enabled': True, **home})
     nodes = [
-        node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager]),
+        node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager],
+             remappings=[(TASK_START_SERVICE, NORMAL_START_SERVICE)] if demo else []),
         node('leak_response', 'leak_response', response),
         node('leak_scenario', 'leak_scenario', [_config('leak_scenario.yaml')]),
     ]
@@ -140,6 +151,12 @@ def _nodes(context) -> list:
                  [_config('fill_valve_coordinator.yaml'), scaled('fill_valve_coordinator.yaml', FILL_VALVE_TIMEOUTS),
                   home]),
         ]
+    if demo:
+        nodes.append(node('demo_sequence', 'demo_sequence', [
+            _config('demo_sequence.yaml'), _config('demo_sequence_isaac.yaml'),
+            {'master_home_xy_m': [home['home_x_m'], home['home_y_m']],
+             'master_home_yaw_rad': home['home_yaw_rad']}],
+            remappings=[(DEMO_START_SERVICE, TASK_START_SERVICE)]))
     if facility == 'mock':
         nodes.append(node('mock_world', 'mock_world', [MOCK_WORLD],
                           remappings=MOCK_WORLD_REMAPS))
@@ -171,6 +188,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('slow_sim', default_value='1.0',
                               description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
         DeclareLaunchArgument('forklift', default_value='none', description='none | isaac'),
+        DeclareLaunchArgument('sequence', default_value='normal',
+                              description='normal | demo (demo_sequence 가 지게차·마스터 순서를 정한다)'),
         DeclareLaunchArgument('home_x', default_value='1.0', description='복귀 x (map, m)'),
         DeclareLaunchArgument('home_y', default_value='6.0', description='복귀 y (map, m)'),
         DeclareLaunchArgument('home_yaw', default_value='0.0', description='복귀 방향 (map, rad)'),

@@ -41,6 +41,7 @@ amr_control_node:
     nav_action_name: navigate_to_pose
     nav_server_timeout_sec: 5.0
     nav_timeout_sec: 120.0
+    nav_near_goal_m: 0.30                # Nav2 가 시간 초과·실패해도 정지점 이 거리 안이면 정밀 주차로 이어 감 (fine_park_max_error_m 보다 작게)
     fine_park_enabled: true              # Nav2 가 세운 뒤 정지점에 맞춘다 (Nav2 는 25 cm·14° 안이면 도착으로 봄)
     fine_park_tolerance_m: 0.02
     fine_park_yaw_tolerance_deg: 2.0
@@ -88,3 +89,7 @@ amr_control_node:
     deck_top_m: 0.716                    # 몸체 윗면 높이 (base_link 기준)
     body_margin_m: 0.06                  # 팔 링크 반지름으로 보는 여유
     self_margin_m: 0.01                  # 팔 링크끼리(그리퍼·카메라 포함) 남겨야 하는 틈. 이보다 좁은 자세·경로는 쓰지 않는다
+    # 윗면 위로 솟은 물체 (base_link 기준 상자 x_min, x_max, y_min, y_max, z_top m 를 5개씩).
+    # 차체에 꽂은 습식 흡입기·대걸레 손잡이 (2026-12-18 Isaac 실측). 팔이 낮게 접다가 손잡이에 걸려 S_2 밸브 잠금이 실패했다
+    deck_obstacles_m: [-0.132, -0.052, -0.383, -0.288, 0.924,
+                       -0.116, -0.055, 0.280, 0.341, 0.930]

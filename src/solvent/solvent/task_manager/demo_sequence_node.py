@@ -299,7 +299,8 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                      'robot_max_age_sec',
                      'nav_retry_wait_sec', 'nav_max_attempts', 'nav_wait_codes',
                      'empty_tank_max_l',
-                     'inventory_max_age_sec'):
+                     'inventory_max_age_sec', 'finish_cycle', 'resume_after_leak',
+                     'valve_max_attempts', 'lift_max_attempts'):
             values[name] = d(name, base[name]).value
         values['lift_initial_xy_m'] = list(d('lift_initial_xy_m', [2.0, 3.5]).value)
         values['lift_initial_yaw_rad'] = float(d('lift_initial_yaw_rad', math.pi).value)
@@ -339,7 +340,11 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                 'nav_max_attempts': cfg.nav_max_attempts,
                 'nav_wait_codes': list(cfg.nav_wait_codes),
                 'empty_tank_max_l': cfg.empty_tank_max_l,
-                'inventory_max_age_sec': cfg.inventory_max_age_sec}
+                'inventory_max_age_sec': cfg.inventory_max_age_sec,
+                'finish_cycle': cfg.finish_cycle,
+                'resume_after_leak': cfg.resume_after_leak,
+                'valve_max_attempts': cfg.valve_max_attempts,
+                'lift_max_attempts': cfg.lift_max_attempts}
 
     # ---- 시간·기록 --------------------------------------------------------------------------
     def _now(self) -> float:

@@ -47,4 +47,11 @@ loaded_retry_lift_steps: 81
 # 멈춤·출발 반복을 막는다 (기본 여유 0.3 m).
 robot_stop_m: 1.8
 robot_clear_m: 2.1
+# 칸 앞 90° 회전 때 차축이 진행 방향으로 밀린다 (2026-12-18 Isaac: 동쪽 진행 +0.12 m, 서쪽 진행 -0.24 m →
+# N_2 도킹 중단 0.15 m 초과). 통로에서 이만큼(m) 덜 가서 돈다. 한 번 돈 뒤에는 진행 방향별 실측값을 쓴다
+slot_turn_shift_m: 0.15
+# 통로 중심선 위 회전(칸으로 들기 전·초기 자세)의 중단 기준 (m). 180° 회전은 0.28 m 를 자주 넘었다 (2026-12-18).
+# 통로 폭 약 3.8 m, 짐 실은 탱크가 돌며 쓸 공간을 생각해 0.5. 칸 앞 회전은 turn_abort_displacement_m 그대로
+aisle_turn_abort_displacement_m: 0.5
+slot_turn_shift_max_m: 0.3     # 실측값을 이 범위(0~) 안으로 자른다
 slot_tolerance_m: 0.02

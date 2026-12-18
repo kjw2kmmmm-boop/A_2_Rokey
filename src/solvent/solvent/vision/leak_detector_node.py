@@ -25,7 +25,9 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     status_log_period_sec  이 주기로 '누출=0/1' 한 줄 로그 (0 이면 끔)
     detector.* (LeakDetectorParams 와 같은 이름)
     robot_mask.{enabled, robot_ids, stale_sec, startup_wait_sec, margin_px},
-    robot_mask.<id>.{topic, radius_m, height_m, forget_background}
+    robot_mask.<id>.{topic, radius_m, height_m, forget_background, forward_offset_m, forward_yaw_offset_rad}
+      forward_offset_m: 가림 원 중심을 위치에서 앞쪽으로 옮기는 거리 (m, 기본 0). 앞 방향 = pose yaw +
+      forward_yaw_offset_rad. 지게차처럼 앞(포크·든 탱크)이 긴 로봇을 작은 원으로 가리려고 쓴다
       forget_background: true 면 가린 곳의 배경을 잊고 다시 보일 때 새로 배운다. 위치가 늘 오지 않아도 되는
       자리(지게차가 탱크를 들고 내리는 칸)에 쓴다: 시작할 때 기다리지 않고, 안 와도 경고하지 않는다
     watch_area  고정 카메라 감시 범위: 'tank_areas'(탱크 자리 둘레, 기본) | 'full_frame'(화면 전체)
@@ -41,6 +43,7 @@ CV 누출 감지 노드: 카메라(CCTV 4대 + 로봇 카메라)마다 흰 탱�
     로봇 위치가 끊기면 그 로봇은 가리지 않는다 (오탐이 나더라도 누출을 놓치지 않는 쪽).
 """
 from dataclasses import fields
+import math
 import time
 from typing import Optional
 
@@ -55,6 +58,7 @@ from solvent.common.constants import (
     LEAK_DETECTIONS_TOPIC, LEAK_EVENT_TOPIC, LEAK_SNAPSHOT_TOPIC_FORMAT, MAP_FRAME,
     ROBOT_POSE_TOPIC_FORMAT, SPILL_DETECTION_TOPIC,
 )
+from solvent.common.geometry import quaternion_to_yaw
 from solvent.common.node_runner import run_node
 from solvent.common.payloads import leak_event, LEAK_STAGE_DETECTED
 from solvent.common.ros_msgs import require_positive, to_json_string
@@ -184,8 +188,13 @@ class LeakDetectorNode(Node):
             radius = float(self.declare_parameter(f'{p}.radius_m', 0.6).value)
             height = float(self.declare_parameter(f'{p}.height_m', 1.6).value)
             forget = bool(self.declare_parameter(f'{p}.forget_background', False).value)
+            offset = float(self.declare_parameter(f'{p}.forward_offset_m', 0.0).value)
+            yaw_offset = float(self.declare_parameter(f'{p}.forward_yaw_offset_rad', 0.0).value)
+            if not (math.isfinite(offset) and math.isfinite(yaw_offset)) or abs(offset) > radius:
+                raise ValueError(f'{p}.forward_offset_m 은 유한하고 반경 이하여야 합니다: {offset}')
             self.robots[robot_id] = {'radius': radius, 'height': height, 'pose': None,
-                                     'received': 0.0, 'stale_logged': False, 'forget': forget}
+                                     'received': 0.0, 'stale_logged': False, 'forget': forget,
+                                     'offset': offset, 'yaw_offset': yaw_offset}
             self.create_subscription(PoseStamped, topic,
                                      lambda msg, r=robot_id: self._on_robot_pose(r, msg), 10)
             self.get_logger().info(
@@ -259,7 +268,11 @@ class LeakDetectorNode(Node):
 
     def _on_robot_pose(self, robot_id: str, msg: PoseStamped) -> None:
         r = self.robots[robot_id]
-        r['pose'] = (msg.pose.position.x, msg.pose.position.y)
+        q = msg.pose.orientation
+        heading = quaternion_to_yaw(q.x, q.y, q.z, q.w) + r['yaw_offset']
+        # 가림 원 중심 (forward_offset_m 0 이면 위치 그대로)
+        r['pose'] = (msg.pose.position.x + r['offset'] * math.cos(heading),
+                     msg.pose.position.y + r['offset'] * math.sin(heading))
         r['received'] = self._now()
 
     def _waiting_for_robot_pose(self, now: float) -> bool:

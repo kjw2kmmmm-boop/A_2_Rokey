@@ -131,11 +131,24 @@ class DemoConfig:
     nav_wait_codes: tuple = ('NAV_PATH_FAILED', 'NAV2_ABORTED', 'NO_SAFE_PATH')
     empty_tank_max_l: float = 1.0       # 시작 때 이보다 적으면 빈 통으로 본다
     inventory_max_age_sec: float = 30.0  # DB 재고 조회 결과 유효 시간
+    # B 차단·B 위 밸브 잠금·배관 분리·두 통 제자리 반납·지게차 초기점까지 (False 면 A 잠금·마스터 홈에서 끝)
+    finish_cycle: bool = False
+    # 위 밸브 열기·잠그기가 손잡이를 덜 돌려 실패([VALVE_FAILED])하면 다시 잡고 돌리는 최대 횟수 (첫 시도 포함)
+    valve_max_attempts: int = 1
+    # 누출 복구 승인 뒤 A·B 잠그고 끝내지 않고, 끊긴 정상 단계부터 이어서 한다 (덜 찬 주입은 다시 주입)
+    resume_after_leak: bool = False
+    # 짐 없는 지게차 단계(출발 칸 주행·포크 정렬·삽입, 대기 위치 주행)가 실패하면 다시 보내는 최대 횟수 (첫 시도 포함).
+    # 짐을 든 단계(인양·운반·하역 정렬·하역)와 포크 인출은 탱크 상태를 믿을 수 없어 그대로 HOLD 한다.
+    lift_max_attempts: int = 1
 
 
 # 관측 값 (메시지 상수 이름 그대로. 노드가 숫자를 이 문자열로 바꿔 넣는다)
 FLOW_STOPPED, FLOW_FLOWING = 'STOPPED', 'FLOWING'
 PIPE_CONNECTED = 'CONNECTED'
+PIPE_DISCONNECTED = 'DISCONNECTED'
+VALVE_RETRY_TAG = '[VALVE_FAILED]'
+# task_ros_bridge._stop_lift 결과: 누가 지게차를 세웠다 (재시도하지 않는다)
+LIFT_STOP_TAG = '정지 요청'   # amr_control_node._verify 실패 메시지 머리
 MOTION_STOPPED = 'STOPPED'
 SAFETY_CLEAR, SAFETY_LEAK = 'CLEAR', 'LEAK_RESPONSE'
 SAFETY_BLOCKING = ('HOLD', 'ESTOP')
@@ -237,13 +250,102 @@ def normal_plan(cfg: DemoConfig) -> list:
              confirm='master_stopped', nav_retry=True, max_attempts=cfg.nav_max_attempts,
              milestone='master_home_stopped_end'),
     ]
+    if cfg.finish_cycle:
+        steps += finish_steps(cfg)
     return steps
+
+
+def _transfer(prefix: str, tank: str, source: str, target: str, after: tuple, gate: str,
+              milestone: str) -> list:
+    """지게차 한 번 이송 (팀 TransferSequence 순서: 집기 4단계 → 옮기기 4단계)."""
+    lift = CmdKind.LIFT_STEP
+    actions = [('drive', source), ('align_pickup', source), ('insert_forks', source),
+               ('lift', source), ('drive', target), ('align_dropoff', target),
+               ('lower', target), ('withdraw_forks', target)]
+    steps, previous = [], after
+    for index, (action, site) in enumerate(actions):
+        step_id = f'{prefix}{index}_{action}_{site}'
+        last = index == len(actions) - 1
+        steps.append(Step(step_id, 'lift', lift, {'action': action, 'target': site,
+                                                  'tank_id': tank}, previous,
+                          gate=gate if index == 0 else '', milestone=milestone if last else ''))
+        previous = (step_id,)
+    return steps
+
+
+def finish_steps(cfg: DemoConfig) -> list:
+    """
+    정상 순서 마무리 (finish_cycle). 로봇은 번갈아 움직인다 (사용자 결정 2026-12-18).
+
+    A 잠금·마스터 홈 → A 배관 분리 → 지게차가 A 의 통을 제자리로 → 초기점 (B 는 그동안 주입)
+    → B 목표량·차단 → 마스터 B 위 밸브 잠금 → 홈 → B 배관 분리 → 지게차가 B 의 통을 제자리로 → 초기점.
+    """
+    a, b = cfg.tank_a, cfg.tank_b
+    lift = CmdKind.LIFT_STEP
+    steps = [
+        Step('F06_cutoff_B', 'supply_B', CmdKind.CUTOFF, {'station_id': 'B', 'reason': 'B 목표량 도달'},
+             ('F05_fill_B',), trigger='B_target_reached', confirm='B_stopped',
+             done_on_confirm=True, milestone='B_actual_stop'),
+        # 지게차 포크는 배관이 접힌 작업장에만 들어간다 (Isaac _guarded_stations)
+        Step('F07_disconnect_A', 'station_A', CmdKind.FACILITY_OP,
+             {'operation': 'DISCONNECT', 'station_id': 'A', 'tank_id': a}, ('M04_close_A',),
+             confirm='pipe_A_disconnected', milestone='A_pipe_disconnected'),
+    ]
+    back_a = _transfer('L3', a, 'A', a, ('M05_home_end', 'F07_disconnect_A',
+                                         'L20_stopped_initial'), 'master_stopped',
+                       'A_tank_returned')
+    steps += back_a + [
+        Step('L38_drive_initial', 'lift', lift, {'action': 'drive', 'target': 'lift_initial'},
+             (back_a[-1].step_id,), gate='master_stopped'),
+        Step('L39_stopped_initial', 'lift', None, {}, ('L38_drive_initial',),
+             confirm='lift_stopped_at_initial', milestone='lift_stopped_after_A_return'),
+        Step('M06_close_B', 'master', CmdKind.CLOSE_VALVE, {'valve_id': top_valve_id(b),
+                                                            'navigate': True},
+             ('F06_cutoff_B', 'L39_stopped_initial'), gate='lift_stopped', nav_retry=True,
+             max_attempts=cfg.nav_max_attempts, milestone='B_top_valve_close_reported'),
+        Step('M07_home_final', 'master', CmdKind.MASTER_HOME, {}, ('M06_close_B',),
+             gate='lift_stopped', confirm='master_stopped', nav_retry=True,
+             max_attempts=cfg.nav_max_attempts, milestone='master_home_stopped_final'),
+        Step('F08_disconnect_B', 'station_B', CmdKind.FACILITY_OP,
+             {'operation': 'DISCONNECT', 'station_id': 'B', 'tank_id': b}, ('M06_close_B',),
+             confirm='pipe_B_disconnected', milestone='B_pipe_disconnected'),
+    ]
+    back_b = _transfer('L4', b, 'B', b, ('M07_home_final', 'F08_disconnect_B'),
+                       'master_stopped', 'B_tank_returned')
+    steps += back_b + [
+        Step('L50_drive_initial', 'lift', lift,
+             {'action': 'drive', 'target': 'lift_initial'}, (back_b[-1].step_id,),
+             gate='master_stopped'),
+        Step('L51_stopped_initial', 'lift', None, {}, ('L50_drive_initial',),
+             confirm='lift_stopped_at_initial', milestone='lift_stopped_at_initial_end'),
+    ]
+    return steps
+
+
+def unloaded_lift_steps(steps: list) -> frozenset:
+    """
+    다시 보내도 되는 짐 없는 지게차 단계 id. steps 는 계획 순서 그대로여야 한다.
+
+    인양(lift) 뒤 하역(lower) 전까지는 짐을 든 것으로 본다. 포크 인출은 '탱크가 움직였다' 실패가 있어 뺀다.
+    """
+    carrying, unloaded = False, set()
+    for step in steps:
+        if step.kind != CmdKind.LIFT_STEP:
+            continue
+        action = step.args.get('action')
+        if action == 'lift':
+            carrying = True
+        elif action == 'lower':
+            carrying = False
+        elif action in ('align_pickup', 'insert_forks') or (action == 'drive' and not carrying):
+            unloaded.add(step.step_id)
+    return frozenset(unloaded)
 
 
 def leak_plan(cfg: DemoConfig) -> list:
     """누출 뒤 순서. X 는 기존 누출 대응을 관측만 하는 단계, R 은 복구 뒤 마무리."""
     a, b = cfg.tank_a, cfg.tank_b
-    return [
+    observe = [
         Step('X01_isolation_observed', 'observe', confirm='isolated',
              milestone='isolation_observed'),
         Step('X02_leak_response_done', 'observe', after=('X01_isolation_observed',),
@@ -252,6 +354,15 @@ def leak_plan(cfg: DemoConfig) -> list:
         Step('X03_recovery_approved', 'observe', after=('X02_leak_response_done',),
              confirm='recovered',
              milestone='recovery_approved'),
+    ]
+    if cfg.resume_after_leak:
+        # 위 밸브는 그대로 두고 마스터만 홈에 세운 뒤, 끊긴 정상 단계부터 다시 한다 (_resume)
+        return observe + [
+            Step('R10_master_home', 'master', CmdKind.MASTER_HOME, {}, ('X03_recovery_approved',),
+                 gate='lift_stopped', confirm='master_stopped', nav_retry=True,
+                 max_attempts=cfg.nav_max_attempts, milestone='master_home_before_resume'),
+        ]
+    return observe + [
         Step('R01_close_A', 'master', CmdKind.CLOSE_VALVE, {'valve_id': top_valve_id(a),
                                                             'navigate': True},
              # 스토리: 공급 정지가 확인된 상태에서 잠근다
@@ -305,6 +416,7 @@ class DemoSequence:
         self.lift_initial_xy_m = lift_initial_xy_m
         self.initial_tolerance_m = initial_tolerance_m
         self._tracks: dict = {}
+        self._lift_retryable: frozenset = frozenset()
         self._by_command: dict = {}
         self._background: dict = {}           # 끝난 단계지만 결과가 아직 올 명령 (긴 FILL)
         self._seen: dict = {}                 # 관측 이름 → _Seen
@@ -420,6 +532,20 @@ class DemoSequence:
             else:
                 self._done(track, source)
             return self.tick(now_sec)
+        if (step.kind in (CmdKind.OPEN_VALVE, CmdKind.CLOSE_VALVE) and VALVE_RETRY_TAG in message
+                and track.attempts < self.cfg.valve_max_attempts):
+            # 손잡이가 덜 돌았다 (2026-12-18 Isaac: 34°/90°). 기다렸다 같은 명령을 다시 보낸다 (gate 다시 확인)
+            track.state, track.since_sec = StepState.NAV_WAIT, now_sec
+            self._record('valve_retry', {'step': step.step_id, 'message': message,
+                                         'attempt': track.attempts}, source)
+            return self.tick(now_sec)
+        if (step.kind == CmdKind.LIFT_STEP and step.step_id in self._lift_retryable
+                and LIFT_STOP_TAG not in message and track.attempts < self.cfg.lift_max_attempts):
+            # Isaac 쪽 단계 재시도까지 실패했다 (2026-12-18: 회전 밀림·통로 회전 중단). 기다렸다 다시 보낸다
+            track.state, track.since_sec = StepState.NAV_WAIT, now_sec
+            self._record('lift_retry', {'step': step.step_id, 'code': code, 'message': message,
+                                        'attempt': track.attempts}, source)
+            return self.tick(now_sec)
         if (
                 step.nav_retry and code in self.cfg.nav_wait_codes and track.attempts <
                 step.max_attempts):
@@ -448,6 +574,8 @@ class DemoSequence:
             if result is not None:
                 return result
         if all(t.state == StepState.DONE for t in self._tracks.values()):
+            if self.mode == Mode.LEAK and getattr(self, '_normal_saved', None) is not None:
+                return commands + self._resume(now_sec)
             self.mode = Mode.COMPLETED
             self._record('demo_completed', {'note': '관측 기준 논리 완료 (물리 성공 판정 아님)'}, 'coordinator')
         return commands
@@ -534,6 +662,7 @@ class DemoSequence:
 
     def _load(self, steps: list, now_sec: float) -> None:
         self._tracks = {s.step_id: _Track(s, since_sec=-1.0) for s in steps}
+        self._lift_retryable = unloaded_lift_steps(steps)
 
     def _enter_leak(self, now_sec: float, why: str, source: str) -> list:
         """새 명령을 멈추고 누출 순서로 바꾼다. 진행 중이던 명령 결과는 늦은 결과로만 남긴다."""
@@ -552,9 +681,40 @@ class DemoSequence:
         self._record('leak_mode_entered', {'why': why, 'interrupted': interrupted,
                                            'new_dispatch': 'stopped',
                                            'a_already_closed': a_already_closed}, source)
+        self._normal_saved = self._tracks if self.cfg.resume_after_leak else None
         self._load(leak_plan(self.cfg), now_sec)
-        if a_already_closed:
+        if a_already_closed and 'R01_close_A' in self._tracks:
             self._done(self._tracks['R01_close_A'], 'skipped: M04_close_A 결과 성공을 누출 전에 받음')
+        return self.tick(now_sec)
+
+    # (끊긴 주입 단계, 그 작업장 차단 단계, 작업장)
+    _FILL_PAIRS = (('F02_fill_A', 'F03_cutoff_A', 'A'), ('F05_fill_B', 'F06_cutoff_B', 'B'))
+
+    def _resume(self, now_sec: float) -> list:
+        """누출 복구 뒤 정상 순서로 돌아간다. 끊긴 단계는 처음부터 다시 보내고, 덜 찬 주입은 다시 주입한다."""
+        tracks, self._normal_saved = self._normal_saved, None
+        restarted = []
+        for track in tracks.values():
+            if track.state != StepState.DONE:
+                if track.state != StepState.PENDING:
+                    restarted.append(track.step.step_id)
+                track.state, track.since_sec, track.attempts = StepState.PENDING, -1.0, 0
+                track.command_id = ''
+        for fill_id, cutoff_id, sid in self._FILL_PAIRS:
+            fill, cutoff = tracks.get(fill_id), tracks.get(cutoff_id)
+            # 차단 전에 누출로 공급이 끊겼다: 같은 FILL 을 다시 보내 목표량까지 채운다
+            if (fill is not None and fill.state == StepState.DONE
+                    and (cutoff is None or cutoff.state != StepState.DONE)
+                    and not self._target_reached(sid)):
+                fill.state, fill.since_sec, fill.attempts = StepState.PENDING, -1.0, 0
+                restarted.append(fill_id)
+        # 누출 전에 보낸 명령의 늦은 결과(취소·실패)가 재개한 단계를 HOLD 시키지 않게 버린다
+        self._background.clear()
+        self._by_command.clear()
+        self._tracks = tracks
+        self._lift_retryable = unloaded_lift_steps([t.step for t in tracks.values()])
+        self.mode = Mode.NORMAL
+        self._record('normal_resumed', {'restarted': restarted}, 'coordinator')
         return self.tick(now_sec)
 
     def _hold(self, reason: str) -> list:
@@ -626,6 +786,10 @@ class DemoSequence:
             'lift_stopped_B_stopped': lambda: (self._motion('lift') == MOTION_STOPPED
                                                and self._station_is('B', 'flow', FLOW_STOPPED)),
             'A_target_reached': lambda: self._target_reached('A'),
+            'B_target_reached': lambda: self._target_reached('B'),
+            'B_stopped': lambda: self._station_is('B', 'flow', FLOW_STOPPED),
+            'pipe_A_disconnected': lambda: self._station_is('A', 'pipe', PIPE_DISCONNECTED),
+            'pipe_B_disconnected': lambda: self._station_is('B', 'pipe', PIPE_DISCONNECTED),
             'isolated': self._isolated,
             'leak_cleaned': lambda: bool(self._leak_phases_seen) and
             self._leak_phases_seen[-1] == 'DONE',
@@ -650,9 +814,9 @@ class DemoSequence:
             return False
         volume = station['volume_l']
         reached = isfinite(volume) and volume >= self.cfg.target_fill_l
-        if reached and 'A_target_reached' not in self._milestones:
-            self._milestones.add('A_target_reached')
-            self._record('A_target_reached', {'volume_l': volume},
+        if reached and f'{sid}_target_reached' not in self._milestones:
+            self._milestones.add(f'{sid}_target_reached')
+            self._record(f'{sid}_target_reached', {'volume_l': volume},
                          self._seen[f'station_{sid}'].source)
         return reached
 
@@ -756,11 +920,22 @@ def config_from_params(params: Mapping[str, Any]) -> DemoConfig:
             if not isfinite(value) or value <= 0.0:
                 raise ValueError(f'{name} 은(는) 양수여야 합니다: {value}')
             values[name] = value
+    for name in ('valve_max_attempts', 'lift_max_attempts'):
+        if name in params:
+            attempts = int(params[name])
+            if attempts < 1:
+                raise ValueError(f'{name} 는 1 이상이어야 합니다: {attempts}')
+            values[name] = attempts
     if 'nav_max_attempts' in params:
         attempts = int(params['nav_max_attempts'])
         if attempts < 1:
             raise ValueError(f'nav_max_attempts 는 1 이상이어야 합니다: {attempts}')
         values['nav_max_attempts'] = attempts
+    for name in ('finish_cycle', 'resume_after_leak'):
+        if name in params:
+            if not isinstance(params[name], bool):
+                raise ValueError(f'{name} 은(는) true/false 여야 합니다: {params[name]!r}')
+            values[name] = params[name]
     if 'nav_wait_codes' in params:
         values['nav_wait_codes'] = tuple(str(c) for c in params['nav_wait_codes'])
     stations = dict(base.station_xy_m)

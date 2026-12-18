@@ -199,7 +199,14 @@ class ReplayWorld:
         else:
             # N_2 인양·B 하역은 로그가 없다: N_1·A 의 같은 동작 시간을 재사용 (B 는 y 를 옮김)
             ref_target = 'A' if target == 'B' else 'N_1'
-            dur, end_xy, src = self.log_steps[(action, ref_target)]
+            key = (action, ref_target)
+            if key not in self.log_steps:     # 반납(작업장 인양·제자리 하역): 같은 동작의 아무 기록
+                key = next((k for k in self.log_steps if k[0] == action), None)
+            if key is None:
+                self.log_steps[(action, target)] = (SYN['drive_lift_initial'], self.lift_xy,
+                                                    'synthetic')
+                key = (action, target)
+            dur, end_xy, src = self.log_steps[key]
             if target == 'B':
                 end_xy = (end_xy[0], AISLE_MIRROR_Y_M - end_xy[1])
             elif action in ('insert_forks', 'lift'):
@@ -228,7 +235,8 @@ class ReplayWorld:
                 == 'M01_open_A'):
             job.success, job.code = False, 'VALVE_NOT_TURNED'
         self.master_job = job
-        if cmd.step_id == 'M04_close_A' and self.scenario not in ('no_leak',):
+        if cmd.step_id == 'M04_close_A' and self.scenario not in ('no_leak', 'finish') \
+                and not self.leak_started:
             self.timeline.append((self.t + SYN['leak_after_close_a_sent'], self._inject_leak,
                                   'leak_inject'))
 
@@ -243,6 +251,12 @@ class ReplayWorld:
                 self.results.append((cmd.command_id, True, '',
                                      'code:fake_fill_facility.PIPE_MOTION_SEC'))
             self.timeline.append((self.t + PIPE_MOTION_SEC, connected, f'pipe_{sid}'))
+        elif op == 'DISCONNECT':
+            def folded(st=st, cmd=cmd) -> None:
+                st.pipe = 'DISCONNECTED'
+                self.results.append((cmd.command_id, True, '',
+                                     'code:fake_fill_facility.PIPE_MOTION_SEC'))
+            self.timeline.append((self.t + PIPE_MOTION_SEC, folded, f'fold_{sid}'))
         elif op == 'FILL':
             st.filling = _Job(cmd, float('inf'), source='code:fake_fill_facility')
             st.flow_target, st.flow_change_sec = 'FLOWING', self.t + SYN['flow_change']
@@ -341,6 +355,10 @@ class ReplayWorld:
         return 'MOVING' if (self.master_job is not None or cleaning) else 'STOPPED'
 
 
+SCENARIO_FLAGS = {'finish': {'finish_cycle': True, 'resume_after_leak': False},
+                  'resume': {'finish_cycle': True, 'resume_after_leak': True}}
+
+
 def _due(t: float, period: float) -> bool:
     return abs((t / period) - round(t / period)) < 1e-6
 
@@ -349,7 +367,9 @@ def run(scenario: str = 'main', out_dir: Optional[Path] = None) -> dict:
     """시나리오 하나를 끝까지 돌리고 요약을 돌려준다. out_dir 이 있으면 jsonl·요약을 쓴다."""
     params = yaml.safe_load(
         CONFIG_FILE.read_text(encoding='utf-8'))['demo_sequence']['ros__parameters']
-    cfg = config_from_params({**params, 'run_id': f'replay-{scenario}'})
+    # 기존 시나리오는 마무리·재개 없이 (예전 순서) 시험한다. finish·resume 만 켠다
+    flags = SCENARIO_FLAGS.get(scenario, {'finish_cycle': False, 'resume_after_leak': False})
+    cfg = config_from_params({**params, **flags, 'run_id': f'replay-{scenario}'})
     initial = xy_param(params['lift_initial_xy_m'], 'lift_initial_xy_m')
     seq = DemoSequence(cfg, lift_initial_xy_m=initial,
                        initial_tolerance_m=float(params['lift_initial_tolerance_m']))

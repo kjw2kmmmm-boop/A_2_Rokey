@@ -8,7 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from demo_replay_world import load_log_steps, run  # noqa: E402
 import pytest  # noqa: E402
 from solvent.task_manager.demo_sequence import (  # noqa: E402
-    CmdKind, config_from_params, DemoConfig, DemoSequence, Mode,
+    CmdKind, config_from_params, DemoConfig, DemoSequence, Mode, normal_plan,
+    unloaded_lift_steps,
 )
 
 
@@ -193,3 +194,124 @@ def test_config_rejects_bad_values() -> None:
         config_from_params({'gate_timeout_sec': -1.0})
     with pytest.raises(ValueError):
         config_from_params({'tank_a': 'X_1'})
+
+
+def test_finish_cycle_closes_b_and_returns_tanks() -> None:
+    s = run('finish')
+    assert s['final_mode'] == 'COMPLETED', s['hold_reason']
+    assert s['interlock_violations'] == []
+    # 사용자 결정 순서: A 반납·지게차 비킴 → B 잠금·홈 → B 반납
+    t = _order(s, 'master_home_stopped_end', 'A_tank_returned', 'lift_stopped_after_A_return',
+               'B_top_valve_close_reported', 'master_home_stopped_final', 'B_tank_returned',
+               'lift_stopped_at_initial_end', 'demo_completed')
+    assert t == sorted(t)
+    first = s['first_times_sec']
+    # 잠금 → 배관 분리 → 지게차 진입 순서, B 는 목표량 뒤 차단
+    assert first['A_top_valve_close_reported'] <= first['A_pipe_disconnected'] < first['A_tank_returned']
+    assert first['B_target_reached'] <= first['B_actual_stop'] <= first['B_top_valve_close_reported']
+    assert first['B_pipe_disconnected'] < first['B_tank_returned']
+
+
+def test_resume_after_leak_continues_normal_steps() -> None:
+    s = run('resume')
+    assert s['final_mode'] == 'COMPLETED', s['hold_reason']
+    assert s['interlock_violations'] == []
+    t = _order(s, 'leak_detected', 'isolation_observed', 'leak_response_done',
+               'recovery_approved', 'master_home_before_resume', 'normal_resumed',
+               'A_top_valve_close_reported', 'B_tank_returned', 'demo_completed')
+    assert t == sorted(t)
+    assert 'B_actual_stop' in s['milestones']       # 누출로 끊긴 B 주입을 다시 채워 목표량에서 차단
+
+
+def test_flags_must_be_bool() -> None:
+    with pytest.raises(ValueError):
+        config_from_params({'finish_cycle': 'yes'})
+
+
+def test_valve_failed_retries_then_holds() -> None:
+    seq = DemoSequence(DemoConfig(run_id='t', valve_max_attempts=2))
+    seq.start(0.0)
+    for step_id in list(seq.step_states()):
+        if step_id != 'M01_open_A':
+            seq._done(seq._tracks[step_id], 'preset')
+    track = seq._tracks['M01_open_A']
+    seq.on_safety(0.0, 'CLEAR', '', True, True)
+    seq.on_robot(0.0, 'lift', 'STOPPED', (2.4, 3.5))
+    seq.on_robot(0.0, 'master', 'STOPPED', (1.0, 6.0))
+    for sid in ('A', 'B'):
+        seq.on_station(0.0, sid, 'STOPPED', 'CONNECTED', 0.0)
+    assert track.state.name == 'ISSUED'
+    seq.on_result(1.0, track.command_id, False, 'ACTION_FAILED', '[VALVE_FAILED] 열림 아님: 34°')
+    assert seq.mode == Mode.NORMAL and track.state.name == 'NAV_WAIT'
+    for t in [float(x) for x in range(1, 13)]:   # 관측이 끊기지 않게 1 s 간격으로
+        for sid in ('A', 'B'):
+            seq.on_station(t, sid, 'STOPPED', 'CONNECTED', 0.0)
+        seq.on_robot(t, 'lift', 'STOPPED', (2.4, 3.5))
+        seq.on_safety(t, 'CLEAR', '', True, True)
+    assert track.state.name == 'ISSUED' and track.attempts == 2
+    seq.on_result(13.0, track.command_id, False, 'ACTION_FAILED', '[VALVE_FAILED] 열림 아님: 40°')
+    assert seq.mode == Mode.HOLD
+
+
+def _lift_step_alone(cfg: DemoConfig, step_id: str):
+    """step_id 하나만 남기고 나머지는 끝난 것으로 둔 뒤 그 단계를 보낸다."""
+    seq = DemoSequence(cfg)
+    seq.start(0.0)
+    for other in list(seq.step_states()):
+        if other != step_id:
+            seq._done(seq._tracks[other], 'preset')
+    _feed(seq, 0.0)
+    return seq, seq._tracks[step_id]
+
+
+def _feed(seq: DemoSequence, t: float) -> None:
+    for sid in ('A', 'B'):
+        seq.on_station(t, sid, 'STOPPED', 'CONNECTED', 0.0)
+    seq.on_robot(t, 'lift', 'STOPPED', (2.4, 3.5))
+    seq.on_robot(t, 'master', 'STOPPED', (1.0, 6.0))
+    seq.on_safety(t, 'CLEAR', '', True, True)
+
+
+def test_unloaded_lift_steps_exclude_carrying_and_withdraw() -> None:
+    cfg = DemoConfig(finish_cycle=True)
+    retry = unloaded_lift_steps(normal_plan(cfg))
+    for step_id in ('L01_drive_N1', 'L02_align_pickup_N1', 'L03_insert_N1', 'L10_drive_N2',
+                    'L12_insert_N2', 'L19_drive_initial', 'L30_drive_A', 'L38_drive_initial',
+                    'L50_drive_initial'):
+        assert step_id in retry
+    for step_id in ('L04_lift_N1', 'L05_drive_A', 'L06_align_dropoff_A', 'L07_lower_A',
+                    'L08_withdraw_A', 'L14_lift_N2', 'L15_drive_B', 'L34_drive_N_1'):
+        assert step_id not in retry
+
+
+def test_unloaded_lift_failure_retries_then_holds() -> None:
+    seq, track = _lift_step_alone(DemoConfig(run_id='t', lift_max_attempts=2), 'L12_insert_N2')
+    assert track.state.name == 'ISSUED'
+    seq.on_result(1.0, track.command_id, False, 'ISAAC_FAILED', '도킹 차로 이탈: 옆 +0.241 m')
+    assert seq.mode == Mode.NORMAL and track.state.name == 'NAV_WAIT'
+    for t in [float(x) for x in range(1, 13)]:
+        _feed(seq, t)
+    assert track.state.name == 'ISSUED' and track.attempts == 2
+    seq.on_result(13.0, track.command_id, False, 'ISAAC_FAILED', '도킹 차로 이탈')
+    assert seq.mode == Mode.HOLD
+
+
+@pytest.mark.parametrize('step_id, message', [
+    ('L15_drive_B', '회전 중 기준점 이동 초과'),          # 짐 든 운반
+    ('L08_withdraw_A', '포크 인출 중 N_1가 이동했습니다.'),
+    ('L10_drive_N2', '지게차 정지 요청'),                 # 누가 세웠다
+])
+def test_lift_failure_without_retry_holds(step_id: str, message: str) -> None:
+    seq, track = _lift_step_alone(DemoConfig(run_id='t', lift_max_attempts=3), step_id)
+    assert track.state.name == 'ISSUED'
+    seq.on_result(1.0, track.command_id, False, 'ISAAC_FAILED', message)
+    assert seq.mode == Mode.HOLD
+
+
+def test_lift_retry_default_off() -> None:
+    seq, track = _lift_step_alone(DemoConfig(run_id='t'), 'L01_drive_N1')
+    seq.on_result(1.0, track.command_id, False, 'ISAAC_FAILED', '회전 중단')
+    assert seq.mode == Mode.HOLD
+    assert config_from_params({'lift_max_attempts': 2}).lift_max_attempts == 2
+    with pytest.raises(ValueError):
+        config_from_params({'lift_max_attempts': 0})

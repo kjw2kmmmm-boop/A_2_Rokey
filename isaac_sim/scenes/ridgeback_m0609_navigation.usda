@@ -769,26 +769,3 @@ over "physicsScene" (
 {
 }
 
-over "Render"
-{
-    over "OmniverseKit"
-    {
-        over "HydraTextures"
-        {
-            over "omni_kit_widget_viewport_ViewportTexture_0"
-            {
-                rel camera = </OmniverseKit_Persp>
-                rel orderedVars = </Render/Vars/LdrColor>
-                custom bool overrideClipRange = 0
-                uniform int2 resolution = (1280, 720)
-            }
-        }
-    }
-}
-
-over "physicsScene" (
-    prepend apiSchemas = ["PhysxSceneAPI"]
-)
-{
-}
-

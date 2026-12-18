@@ -236,3 +236,41 @@ def test_side_close_backs_the_base_off_before_folding(valve_id):
     gap = gap_function(ARM, moved, obstacles(spec))
     for a, b in zip(fold[:-1], fold[1:]):
         assert min(gap(a + (b - a) * k / 10, False) for k in range(11)) > 0.0
+
+
+DECK = OperateOptions(PlanOptions(deck_obstacles_m=tuple(
+    tuple(PARAMS['deck_obstacles_m'][i:i + 5]) for i in range(0, len(PARAMS['deck_obstacles_m']), 5))))
+STUCK_Q = np.radians([74.3, -90.9, 115.0, 0.0, 75.1, 0.0])   # 2026-12-18 Isaac: 흡입기 손잡이에 걸린 자세
+
+
+def test_deck_tool_handles_are_obstacles():
+    """실제로 걸린 자리: 그 자세에서 홈으로 곧장 접으면 위팔(0.85 m)이 흡입기 손잡이(0.92 m) 위를 쓴다."""
+    from solvent.arm.valve_close_plan import arm_collides
+    assert len(DECK.plan.deck_obstacles_m) == 2
+    sweep = [STUCK_Q + (np.array(HOME) - STUCK_Q) * k / 20 for k in range(21)]
+    assert any(arm_collides(ARM, q, -1.0, DECK.plan) for q in sweep)
+    assert not any(arm_collides(ARM, q, -1.0, PlanOptions()) for q in sweep)   # 예전 모델은 못 봤다
+    assert not arm_collides(ARM, HOME, -1.0, DECK.plan)        # 접은 자세는 두 손잡이 사이
+
+
+def _path_hits_deck(path) -> bool:
+    from solvent.arm.valve_close_plan import arm_collides
+    return any(arm_collides(ARM, a + (b - a) * k / 10, -1.0, DECK.plan)
+               for a, b in zip(path[:-1], path[1:]) for k in range(11))
+
+
+@pytest.mark.parametrize('valve_id', sorted(VALVES))
+def test_every_valve_plan_avoids_deck_tool_handles(valve_id):
+    """손잡이를 장애물로 넣어도 모든 밸브를 열고 잠그는 길이 있고, 접는 길도 손잡이를 피한다."""
+    from solvent.arm.valve_operate_plan import plan_shift_then_home, side_spec
+    low = valve_id.endswith('_Outlet')
+    spec = side_spec(VALVES[valve_id]) if low else VALVES[valve_id]
+    base = _base(spec)
+    for start, goal in ((spec.open_angle_rad, 0.0), (0.0, spec.open_angle_rad)):
+        plan = plan_operate(ARM, spec, base, HOME, HOME, start, goal, DECK)
+        for _, path, _ in plan.stages:
+            assert not _path_hits_deck(path)
+    if low:
+        released = plan_operate(ARM, spec, base, HOME, HOME, spec.open_angle_rad, 0.0, DECK).stages[2][1][-1]
+        _, fold = plan_shift_then_home(ARM, spec, base, released, HOME, 0.20, DECK)
+        assert not _path_hits_deck(fold)

@@ -63,6 +63,9 @@ DEFAULT_TOLERANCES = {
     # 마스터 로봇과의 정지거리 (m). clear 는 stop 보다 크게 둔다 (히스테리시스).
     'robot_stop_m': 1.8,
     'robot_clear_m': 2.1,
+    'slot_turn_shift_m': 0.15,
+    'aisle_turn_abort_displacement_m': 0.5,
+    'slot_turn_shift_max_m': 0.3,
     'slot_tolerance_m': 0.02,
 }
 
@@ -131,6 +134,8 @@ def validate_tolerances(tolerances):
         if not final <= recover <= abort:
             raise ValueError(f'도킹 허용치 순서가 어긋납니다 ({axis}): '
                              f'final={final} <= recover={recover} <= abort={abort} 여야 합니다')
+    if tolerances['aisle_turn_abort_displacement_m'] < tolerances['turn_abort_displacement_m']:
+        raise ValueError('aisle_turn_abort_displacement_m 은 turn_abort_displacement_m 이상이어야 합니다')
     if tolerances['settle_sec'] < 0:
         raise ValueError(f"settle_sec 은 0 이상이어야 합니다: {tolerances['settle_sec']}")
     if int(tolerances['max_retries']) < 0:

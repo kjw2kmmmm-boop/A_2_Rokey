@@ -49,6 +49,7 @@ FRONTEND_SERVER = 'frontend/tools/serve.py'
 ODOM_TOPIC = '/odom'
 # Nav2 원본 값 20 ms 는 노트북이 잠깐 밀리기만 해도 넘어가, 도착 직전 이동을 실패로 끝냈다 (2026-12-14 Isaac)
 NAV_SERVER_TIMEOUT_MS = 1000
+FORKLIFT_CLOUD_TOPIC = '/forklift_obstacle_cloud'   # nav/forklift_obstacle_node.CLOUD_TOPIC
 NAV_SPEED_MPS = 0.45                               # 안전 범위 내 1.5배 상향 (기존 0.3)
 SLOW_DRIVE = ('cmd_timeout', 'odom_timeout')      # slow_sim:=N 이면 N 배로 늘린다 (이름에 단위가 없지만 초)
 
@@ -80,7 +81,26 @@ def _pose_now(start: tuple, timeout_sec: float) -> tuple:
     return start[0] + dx, start[1] + dy, yaw
 
 
-def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
+def _add_forklift_source(params: dict) -> None:
+    """
+    두 costmap 장애물 층에 지게차 가상 장애물 점구름을 marking 전용 소스로 더한다.
+
+    라이다가 낮은 포크·지게차 뒤쪽을 못 봐 부딪혔다 (2026-12-18). 지나온 자리는 노드가 costmap 비우기로 지운다.
+    """
+    source = {'topic': FORKLIFT_CLOUD_TOPIC, 'data_type': 'PointCloud2', 'marking': True,
+              'clearing': False, 'min_obstacle_height': 0.0, 'max_obstacle_height': 2.0,
+              # 점구름 원점은 map 원점이라 창고 어디든 닿게 넉넉히 둔다
+              'obstacle_max_range': 30.0, 'obstacle_min_range': 0.0}
+    for costmap in ('local_costmap', 'global_costmap'):
+        layer = params[costmap][costmap]['ros__parameters']['obstacle_layer']
+        sources = layer['observation_sources'].split()
+        if 'forklift' not in sources:
+            layer['observation_sources'] = ' '.join(sources + ['forklift'])
+        layer['forklift'] = dict(source)
+
+
+def _nav2_params_with_start_pose(x: float, y: float, yaw: float,
+                                 forklift_obstacle: bool = False) -> str:
     """Nav2 설정에 시작 위치와 응답 제한을 넣은 임시 파일 (원본 yaml 은 네비 담당 파일이라 고치지 않는다)."""
     source = SHARE / 'config' / 'ridgeback_nav2_spill_test.yaml'
     params = yaml.safe_load(source.read_text(encoding='utf-8'))
@@ -93,6 +113,8 @@ def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
     smoother = params['velocity_smoother']['ros__parameters']
     smoother['max_velocity'][:2] = [NAV_SPEED_MPS] * 2
     smoother['min_velocity'][:2] = [-NAV_SPEED_MPS] * 2
+    if forklift_obstacle:
+        _add_forklift_source(params)
     handle, path = tempfile.mkstemp(prefix='nav2_start_pose_', suffix='.yaml')
     with os.fdopen(handle, 'w', encoding='utf-8') as file:
         yaml.safe_dump(params, file)
@@ -118,7 +140,8 @@ def _actions(context) -> list:
     slow = parse_slow_sim(value('slow_sim'))
     drive = scaled_parameters(SHARE / 'config' / 'ridgeback_drive.yaml', SLOW_DRIVE, slow)
     x, y, yaw = _pose_now(start, float(value('odom_timeout_sec')))
-    nav2_params = _nav2_params_with_start_pose(x, y, yaw)
+    with_forklift = value('forklift') == 'isaac'
+    nav2_params = _nav2_params_with_start_pose(x, y, yaw, forklift_obstacle=with_forklift)
     sim_time = {'use_sim_time': True}
     actions = [
         LogInfo(msg=f'로봇 지금 위치 (map): x={x:.2f} y={y:.2f} m, 방향 {math.degrees(yaw):.0f}도'),
@@ -134,8 +157,12 @@ def _actions(context) -> list:
         _include('solvent', 'leak_response.launch.py', {
             'robot': 'real', 'clean': value('clean'), 'facility': value('facility'),
             'leak_cause': value('leak_cause'), 'slow_sim': str(slow), 'forklift': value('forklift'),
+            'sequence': value('sequence'),
             'home_x': str(start[0]), 'home_y': str(start[1]), 'home_yaw': str(start[2])}),
         _include('rosbridge_server', 'rosbridge_websocket_launch.xml', {}),
+        *([Node(package='solvent', executable='forklift_obstacle', output='screen',
+                parameters=[str(SHARE / 'config' / 'forklift_obstacle.yaml'), sim_time])]
+          if with_forklift else []),
         Node(package='web_video_server', executable='web_video_server', output='screen'),
         ExecuteProcess(cmd=['python3', '-u', str(repo / FRONTEND_SERVER)], output='screen'),
     ]
@@ -164,5 +191,6 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument('slow_sim', default_value='1.0',
                               description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
         DeclareLaunchArgument('forklift', default_value='none', description='none | isaac'),
+        DeclareLaunchArgument('sequence', default_value='normal', description='normal | demo'),
         OpaqueFunction(function=_actions),
     ])

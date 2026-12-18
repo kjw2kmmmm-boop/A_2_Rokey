@@ -104,7 +104,7 @@ class AmrControlNode(Node):
             pre_grasp_m=self.pre_grasp_m, turn_steps=self.turn_steps,
             body_half_m=tuple(self.body_half_m),
             deck_top_m=self.deck_top_m, body_margin_m=self.body_margin_m,
-            self_margin_m=self.self_margin_m)
+            self_margin_m=self.self_margin_m, deck_obstacles_m=self.deck_obstacles_m)
         self.valve_options = OperateOptions(
             plan=self.plan_options, min_gap_m=self.valve_min_gap_m, view_gap_m=self.valve_view_gap_m,
             max_shift_m=self.valve_max_shift_m)
@@ -167,6 +167,7 @@ class AmrControlNode(Node):
         self.nav_action_name = declare('nav_action_name', 'navigate_to_pose').value
         self.nav_server_timeout_sec = declare('nav_server_timeout_sec', 5.0).value
         self.nav_timeout_sec = declare('nav_timeout_sec', 120.0).value
+        self.nav_near_goal_m = float(declare('nav_near_goal_m', 0.30).value)
         self.valve_approach = str(declare('valve_approach', 'side').value)
         self.fine_park_enabled = bool(declare('fine_park_enabled', True).value)
         self.fine_park_timeout_sec = float(declare('fine_park_timeout_sec', 40.0).value)
@@ -196,6 +197,14 @@ class AmrControlNode(Node):
         self.deck_top_m = declare('deck_top_m', 0.716).value
         self.body_margin_m = declare('body_margin_m', 0.06).value
         self.self_margin_m = declare('self_margin_m', 0.01).value
+        # 평평한 리스트 [x_min, x_max, y_min, y_max, z_top, ...] (ROS 파라미터는 중첩 리스트를 못 받는다)
+        flat = [float(v) for v in declare('deck_obstacles_m', [0.0]).value]
+        flat = [] if flat == [0.0] else flat
+        if len(flat) % 5 != 0 or any(v != v for v in flat):
+            raise ValueError(f'deck_obstacles_m 는 5개씩 묶인 숫자여야 합니다: {flat}')
+        self.deck_obstacles_m = tuple(tuple(flat[i:i + 5]) for i in range(0, len(flat), 5))
+        if any(b[0] >= b[1] or b[2] >= b[3] for b in self.deck_obstacles_m):
+            raise ValueError(f'deck_obstacles_m 상자는 min < max 여야 합니다: {self.deck_obstacles_m}')
         self._check_parameters()
 
     def _check_parameters(self) -> None:
@@ -213,7 +222,7 @@ class AmrControlNode(Node):
             raise ValueError(
                 'gripper_joint_names, gripper_open_rad, gripper_closed_rad 길이가 같아야 합니다')
         for name in ('max_joint_speed_rad_s', 'command_rate_hz', 'joint_tolerance_rad',
-                     'settle_timeout_sec', 'joint_states_timeout_sec', 'joint_states_wait_sec', 'nav_timeout_sec',
+                     'settle_timeout_sec', 'joint_states_timeout_sec', 'joint_states_wait_sec', 'nav_timeout_sec', 'nav_near_goal_m',
                      'tf_timeout_sec', 'tcp_offset_m',
                      'tank_location_timeout_sec', 'valve_plan_timeout_sec',
                      'valve_min_gap_m', 'valve_view_gap_m', 'valve_max_shift_m',
@@ -309,7 +318,11 @@ class AmrControlNode(Node):
             result.success, result.message = self._verify(opening, goal_rad, result.valve_angle_rad)
             if result.success and moved:
                 self._back_away(goal_handle, spec)
-            (log.info if result.success else log.error)(f'[valve={valve_id}] {result.message}')
+            # rclpy 는 한 줄에서 로그 수준이 바뀌면 ValueError 를 낸다 (두 번째 밸브 결과에서 밸브 동작이 실패로 끝났다)
+            if result.success:
+                log.info(f'[valve={valve_id}] {result.message}')
+            else:
+                log.error(f'[valve={valve_id}] {result.message}')
             if result.success:
                 goal_handle.succeed()
             else:
@@ -529,11 +542,35 @@ class AmrControlNode(Node):
         try:
             done = self._wait_future(
                 goal_handle, nav_handle.get_result_async(), self.nav_timeout_sec, '이동', sim_time=True)
-        except (Canceled, StepFailed):
+        except Canceled:
             nav_handle.cancel_goal_async()
             raise
-        if done.status != GoalStatus.STATUS_SUCCEEDED:
+        except StepFailed as error:
+            nav_handle.cancel_goal_async()
+            if not self._near_stop(valve_id, x_m, y_m, str(error)):
+                raise
+            return
+        if done.status != GoalStatus.STATUS_SUCCEEDED and not self._near_stop(
+                valve_id, x_m, y_m, f'Nav2 상태 {done.status}'):
             raise StepFailed(f'[ROBOT_ERROR] 정지점 이동 실패 (Nav2 상태 {done.status})')
+
+    def _near_stop(self, valve_id: str, x_m: float, y_m: float, why: str) -> bool:
+        """
+        Nav2 가 끝내지 못했어도 정지점 nav_near_goal_m 안이면 참 (뒤의 정밀 주차가 맞춘다).
+
+        2026-12-18 Isaac: 정지점 3.5 cm 앞에서 Nav2 가 방향을 맞추다 '진행 없음'·제자리 회전을 되풀이해
+        120 s 시간 초과로 밸브 열기가 실패했다 (노트북 CPU 과부하로 제어 주기 10~15 Hz).
+        """
+        try:
+            base = self._base_in_map()
+        except StepFailed:
+            return False
+        gap = math.hypot(float(base[0, 3]) - x_m, float(base[1, 3]) - y_m)
+        if gap > self.nav_near_goal_m:
+            return False
+        self.get_logger().warn(f'[valve={valve_id}] Nav2 가 끝내지 못함({why}), 정지점 {gap:.2f} m 앞이라 '
+                               '정밀 주차로 이어 감')
+        return True
 
     def _prestop(self, spec) -> Optional[tuple]:
         """

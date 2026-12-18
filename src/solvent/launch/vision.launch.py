@@ -6,6 +6,7 @@
 leak_detector    CCTV 4대를 계속 감시 → /leak_event, /leak_detector/spill
 wrist_inspector  요청이 오면 손목 카메라로 확인 → /vision/verify_area
 """
+import math
 import os
 from pathlib import Path
 
@@ -34,8 +35,13 @@ def _wrist_inspector(context) -> list:
 # 칸 자리(lift_load): 탱크를 들고 내리는 동안 그 칸 둘레 배경을 다시 배운다. 탱크가 빠진 빈 칸·그림자가 누출로
 # 잡혔다 (2026-12-17, 칸 중심에서 약 1.2 m). 운반 경로는 다시 배우지 않는다 (사용자 결정: 칸 자리만).
 LIFT_MASK = {'robot_mask.robot_ids': ['master', 'lift', 'lift_load'],
-             # 몸통 원점에서 든 탱크 뒤까지 약 2.2 m (1.6 m 는 탱크 뒤가 누출로 잡힘)
-             'robot_mask.lift.radius_m': 2.4,
+             # 몸통 원점에서 든 탱크 뒤까지 약 2.2 m, 뒤 끝 0.71 m, 반폭 0.45 m (1.6 m 는 탱크 뒤가 누출로 잡힘).
+             # 원점 중심 반경 2.4 m 는 뒤·옆까지 너무 넓어 대기 위치 옆 누출(S_2 앞)을 가렸다 (2026-12-18).
+             # 중심을 앞(포크 쪽, 몸통 -X = yaw+pi)으로 0.6 m 옮기고 반경 2.0 m: 뒤 끝 1.31 m, 탱크 끝 1.6 m.
+             # 1.0 m/1.8 m 는 시작 때 지게차 꽁무니가 배경에 들어가 출발하자 누출로 잡혔다 (2026-12-18)
+             'robot_mask.lift.radius_m': 2.0,
+             'robot_mask.lift.forward_offset_m': 0.6,
+             'robot_mask.lift.forward_yaw_offset_rad': math.pi,
              'robot_mask.lift_load.topic': LIFT_LOAD_POSE_TOPIC,
              'robot_mask.lift_load.radius_m': 1.3, 'robot_mask.lift_load.height_m': 2.0,
              'robot_mask.lift_load.forget_background': True}

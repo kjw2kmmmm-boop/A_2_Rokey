@@ -241,11 +241,15 @@ class Cycle:
         self._log("vehicle_still_timeout", reason=reason, **self._measurements())
         raise RuntimeError(f"{reason}: 차체와 후륜이 안정적으로 정지하지 않았습니다.")
 
-    async def _pivot(self, target_deg):
-        await self._turn(target_deg)
+    async def _pivot(self, target_deg, *, in_aisle=False):
+        await self._turn(target_deg, in_aisle=in_aisle)
         await self._wait_until_still("회전 종료")
 
-    async def _turn(self, target_deg):
+    async def _turn(self, target_deg, *, in_aisle=False):
+        """in_aisle: 통로 중심선 위 회전. 뒷바퀴 85° 조향이라 차축이 0.1~0.3 m 밀리는데, 통로 한가운데는
+        옆 탱크까지 여유가 있어 칸 앞 회전보다 넓은 중단 기준(aisle_turn_abort_displacement_m)을 쓴다."""
+        abort_shift = float(self._tol('aisle_turn_abort_displacement_m' if in_aisle
+                                      else 'turn_abort_displacement_m'))
         self._log("turn_start", target_deg=target_deg, **self._measurements())
         self.driver.direct_control = True
         self.driver.hold_angle = None
@@ -268,7 +272,7 @@ class Cycle:
                 yaw = math.atan2(forward[1], forward[0])
                 error = math.atan2(math.sin(target - yaw), math.cos(target - yaw))
                 shift = float(np.linalg.norm(axle - axle_start))
-                if shift > float(self._tol('turn_abort_displacement_m')):
+                if shift > abort_shift:
                     self._log("turn_displacement_exceeded", target_deg=target_deg,
                               start_axle_xy_m=axle_start.tolist(), shift_m=shift,
                               error_deg=math.degrees(error), **self._measurements())
@@ -496,19 +500,37 @@ class Cycle:
             raise RuntimeError("통로까지 직선 후진할 공간을 확보하지 못했습니다.")
         await self._drive_to(axle - distance * forward, reverse=True)
 
+    async def _aisle_to(self, x_m, sign):
+        """통로 중심선 위 x_m 까지 sign(+1 동쪽, -1 서쪽) 방향으로 달린다."""
+        await self._pivot(0 if sign > 0 else 180, in_aisle=True)
+        await self._follow_lane(
+            np.array([x_m, float(self._tol('dock_aisle_center_y_m'))]), np.array([float(sign), 0.0]),
+            0.0, max_speed=float(self._tol('aisle_max_speed')),
+            approach_deg=float(self._tol('aisle_approach_deg')),
+            abort_lateral_m=float(self._tol('aisle_abort_lateral_m')),
+            abort_heading_deg=float(self._tol('aisle_abort_heading_deg')))
+
     async def _go_to_slot(self, xy, forward):
         axle, _, _ = self._snapshot()
         dx = xy[0] - axle[0]
-        if abs(dx) > 0.07:
-            await self._pivot(0 if dx > 0 else 180)
-            aisle_dir = np.array([1.0 if dx > 0 else -1.0, 0.0])
-            await self._follow_lane(
-                np.array([xy[0], float(self._tol('dock_aisle_center_y_m'))]), aisle_dir, 0.0,
-                max_speed=float(self._tol('aisle_max_speed')),
-                approach_deg=float(self._tol('aisle_approach_deg')),
-                abort_lateral_m=float(self._tol('aisle_abort_lateral_m')),
-                abort_heading_deg=float(self._tol('aisle_abort_heading_deg')))
-        await self._pivot(90 if forward[1] > 0 else -90)
+        sign = 1.0 if dx >= 0 else -1.0
+        # 칸 앞 90° 회전에서 차축이 진행 방향으로 밀리므로 그만큼 덜 가서 돈다 (진행 방향별 실측, 처음엔 설정값)
+        if not hasattr(self, '_turn_shift'):
+            self._turn_shift = {}
+        aim = float(xy[0]) - sign * self._turn_shift.get(sign, float(self._tol('slot_turn_shift_m')))
+        moved = abs(aim - axle[0]) > 0.07 and abs(dx) > 0.07
+        if moved:
+            await self._aisle_to(aim, sign)
+        slot_deg = 90 if forward[1] > 0 else -90
+        before, _, _ = self._snapshot()
+        await self._pivot(slot_deg)
+        if moved:
+            axle, _, _ = self._snapshot()
+            shift = float((axle[0] - before[0]) * sign)     # 진행 방향 기준, 앞으로 밀리면 +
+            limit = float(self._tol('slot_turn_shift_max_m'))
+            self._turn_shift[sign] = min(max(shift, 0.0), limit)
+            self._log("slot_turn_shift", slot_x_m=float(xy[0]), aim_x_m=aim, turn_shift_m=shift,
+                      error_m=float(axle[0] - xy[0]), **self._measurements())
 
     async def _go_to_initial(self, xy, target_deg):
         """초기 지정 좌표(통로 중심선 위)까지 가서 지정 방향으로 선다.
@@ -519,14 +541,14 @@ class Cycle:
         axle, _, _ = self._snapshot()
         dx = xy[0] - axle[0]
         if abs(dx) > 0.07:
-            await self._pivot(0 if dx > 0 else 180)
+            await self._pivot(0 if dx > 0 else 180, in_aisle=True)
             aisle_dir = np.array([1.0 if dx > 0 else -1.0, 0.0])
             await self._follow_lane(
                 np.array([xy[0], DOCK_AISLE_CENTER_Y_M]), aisle_dir, 0.0,
                 max_speed=AISLE_MAX_SPEED, approach_deg=AISLE_APPROACH_DEG,
                 abort_lateral_m=AISLE_ABORT_LATERAL_M,
                 abort_heading_deg=AISLE_ABORT_HEADING_DEG)
-        await self._pivot(target_deg)
+        await self._pivot(target_deg, in_aisle=True)
 
     def _slot_position(self, name):
         return np.array(UsdGeom.XformCache().GetLocalToWorldTransform(

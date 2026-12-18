@@ -199,6 +199,8 @@ def main() -> None:
                         help='two_tool: 지금 두 도구 청소 (기본). vertical: main(1차 통합)의 세로 청소')
     parser.add_argument('--forklift', action='store_true',
                         help='팀 지게차를 붙여 N_1 → A 이송 중에 누출 대응 (Isaac PC 인터넷 필요)')
+    parser.add_argument('--sequence', default='demo', choices=['demo', 'normal'],
+                        help='--forklift 순서. demo: 지게차와 마스터가 번갈아 움직임 (기본). normal: 매니저 자체 배정')
     parser.add_argument('--remote', action='store_true',
                         help='자동으로 보내지 않고 Run Remotely 를 직접 누른다')
     parser.add_argument('--no-browser', action='store_true', help='브라우저를 열지 않는다')
@@ -236,7 +238,7 @@ def main() -> None:
         os.environ['ROS_DOMAIN_ID'] = setup.domain    # Isaac 과 같게. rclpy 를 켜기 전에 정한다
         full.rclpy.init(signal_handler_options=full.SignalHandlerOptions.NO)
         run = full.Run('', 0.0)
-        run.prepare(args.leak_cause, args.forklift)
+        run.prepare(args.leak_cause, args.forklift, args.sequence)
         full.say(f'===== 준비 끝. {FRONTEND_URL} 에서 누출을 만드세요 ({MIN_SPEED_TEXT}) =====')
         full.say(f'다른 PC 브라우저에서는 http://{args.host}:8000/#control (포트 8000·9090·8080 이 열려 있어야 함)')
         if not args.no_browser:
