@@ -50,7 +50,7 @@ ODOM_TOPIC = '/odom'
 # Nav2 원본 값 20 ms 는 노트북이 잠깐 밀리기만 해도 넘어가, 도착 직전 이동을 실패로 끝냈다 (2026-12-14 Isaac)
 NAV_SERVER_TIMEOUT_MS = 1000
 FORKLIFT_CLOUD_TOPIC = '/forklift_obstacle_cloud'   # nav/forklift_obstacle_node.CLOUD_TOPIC
-NAV_SPEED_MPS = 0.45                               # 안전 범위 내 1.5배 상향 (기존 0.3)
+NAV_SPEED_MPS = 0.3                                # 원래 값 (0.45 로 올린 뒤 팔 복귀 실패, 2026-12-18 사용자 요청으로 되돌림)
 SLOW_DRIVE = ('cmd_timeout', 'odom_timeout')      # slow_sim:=N 이면 N 배로 늘린다 (이름에 단위가 없지만 초)
 
 
