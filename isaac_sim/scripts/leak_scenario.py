@@ -78,6 +78,8 @@ EMISSION_RATE = 45
 SPILL_CELL_M = 0.015
 SPILL_THRESHOLD_M = 0.00005
 DROP_DEPOSIT_M = 0.00045
+# 흡입기가 남기는 얼룩의 넓이 비율은 two_tool_clean.EXTRACTOR_LEAVES (약 10%, 대걸레가 닦는다)
+MAX_CLEAN_STEPS = 25                          # 한 프레임에 돌리는 청소 step 상한 (jet_spill_live.advance 와 같음)
 MIN_AREA_M2 = 0.0025                          # RealSense 잡음 기준(0.002 m²)과 맞춰 미세 잔여 점도 정리
 
 # 도구 치수: config/amr_control.yaml tcp_offset_m, config/clean_area.yaml 과 같다
@@ -131,6 +133,8 @@ def configure_jet_spill_model(controller, center_xy, diameter_m: float, jet_spil
     model.wettable = wettable
     model.frozen = False
     model.cleaning = None
+    model.h_start = None        # 청소를 처음 시작할 때의 깊이
+    model.leave_cells = None    # 흡입기가 못 빨고 남기는 얼룩 칸 (대걸레가 닦는다)
 
     def _deposit(hx: float, hy: float) -> None:
         i = int(round((hx - float(xs[0])) / SPILL_CELL_M))
@@ -148,14 +152,31 @@ def configure_jet_spill_model(controller, center_xy, diameter_m: float, jet_spil
         if kind == 'circle':
             _, px, py, radius, depth_rate = model.cleaning
             mask = (grid_x - px) ** 2 + (grid_y - py) ** 2 <= radius ** 2
+            leave = 0.0
         else:
-            _, px, py, length, width, yaw, depth_rate = model.cleaning
+            _, px, py, length, width, yaw, depth_rate, leave = model.cleaning
             dx, dy = grid_x - px, grid_y - py
             cos_y, sin_y = math.cos(yaw), math.sin(yaw)
             lx = dx * cos_y + dy * sin_y
             ly = -dx * sin_y + dy * cos_y
             mask = (np.abs(lx) <= length * 0.5) & (np.abs(ly) <= width * 0.5)
-        h[mask] = np.maximum(h[mask] - depth_rate * jet_spill_live.STEP, 0.0)
+        if model.h_start is None:
+            model.h_start = h.copy()
+        floor = np.zeros(int(mask.sum()), dtype=h.dtype)
+        if leave > 0.0:
+            if model.leave_cells is None:
+                # 처음 젖은 넓이의 leave 비율만큼 가운데 한 덩어리로 남긴다 (사용자 결정 2026-12-18, 밀대가 닦는다)
+                wet0 = model.h_start > SPILL_THRESHOLD_M
+                model.leave_cells = np.zeros_like(wet0)
+                if wet0.any():
+                    cx0, cy0 = float(grid_x[wet0].mean()), float(grid_y[wet0].mean())
+                    dist = np.hypot(grid_x - cx0, grid_y - cy0)
+                    count = max(1, int(round(leave * np.count_nonzero(wet0))))
+                    nearest = np.sort(dist[wet0])[count - 1]
+                    model.leave_cells = wet0 & (dist <= nearest)
+            floor = np.where(model.leave_cells[mask], model.h_start[mask], 0.0).astype(h.dtype)
+        # 얼룩 칸은 흡입기가 줄이지 않는다
+        h[mask] = np.maximum(h[mask] - depth_rate * jet_spill_live.STEP, np.minimum(h[mask], floor))
 
     def north1_step() -> None:
         model.tick += 1
@@ -250,8 +271,9 @@ def configure_jet_spill_model(controller, center_xy, diameter_m: float, jet_spil
     model.mesh = north1_mesh
     controller.begin_cleaning = lambda px, py, radius, depth_rate: setattr(
         model, 'cleaning', ('circle', float(px), float(py), float(radius), float(depth_rate)))
-    controller.begin_head_cleaning = lambda px, py, length, width, yaw, depth_rate: setattr(
-        model, 'cleaning', ('rect', float(px), float(py), float(length), float(width), float(yaw), float(depth_rate)))
+    controller.begin_head_cleaning = lambda px, py, length, width, yaw, depth_rate, leave_fraction=0.0: setattr(
+        model, 'cleaning', ('rect', float(px), float(py), float(length), float(width), float(yaw), float(depth_rate),
+                            float(leave_fraction)))
     controller.end_cleaning = lambda: setattr(model, 'cleaning', None)
 
 
@@ -277,11 +299,15 @@ class CleanerSpill:
         if self._scenario.controller is not None:
             self._scenario.controller.begin_cleaning(x, y, CLEAN_RADIUS_M, CLEAN_DEPTH_RATE_MPS)
 
-    def begin_head_cleaning(self, x, y, length, width, yaw, depth_rate) -> None:
-        """Pass the actual head footprint; retain the scenario's removal rate."""
+    def begin_head_cleaning(self, x, y, length, width, yaw, depth_rate, leave_fraction: float = 0.0) -> None:
+        """
+        실제 헤드 자리(월드 m, yaw rad)를 넘긴다. 빠는 속도는 이 파일 값을 쓴다.
+
+        leave_fraction: 처음 깊이의 이 비율까지만 지운다 (흡입기 0.10, 대걸레 0 = 다 닦음).
+        """
         if self._scenario.controller is not None:
             self._scenario.controller.begin_head_cleaning(
-                x, y, length, width, yaw, CLEAN_DEPTH_RATE_MPS)
+                x, y, length, width, yaw, CLEAN_DEPTH_RATE_MPS, leave_fraction)
 
     def end_cleaning(self) -> None:
         """헤드가 바닥에서 떨어졌다."""
@@ -524,12 +550,41 @@ class LeakScenario:
                                            CLEAN_DEPTH_RATE_MPS)
         elif self.controller.model.cleaning is None:
             return
-        self.controller.advance(dt_sec)
+        self._step_cleaning(dt_sec)
         area = self._size()[1]
         # Physical head cleaning must not erase a visible leftover away from the head.
-        if (area == 0.0 if self.external_cleaner else area < MIN_AREA_M2):
+        # 실제 도구는 헤드가 닿은 곳만 지운다. 눈에 안 보이는 몇 칸(MIN_AREA_M2 미만)만 남으면 다 닦은 것으로 본다
+        # (예전엔 0 이어야 해서 한 칸 때문에 누출이 끝나지 않았다, 2026-12-18 Isaac)
+        if area < MIN_AREA_M2:
             print('[누출] 다 닦음')
             self._clear()
+
+    def finish_by_mop(self) -> None:
+        """
+        밀대까지 끝까지 돌았으면 남은 칸까지 지운다 (사용자 결정 2026-12-18: 밀대가 무조건 마무리).
+
+        밀대 줄은 카메라가 본 넓이로 정해져, 그 밖 가장자리의 칸 몇 개가 남아 누출이 끝나지 않을 수 있다.
+        """
+        if self.controller is None:
+            return
+        left = int(np.count_nonzero(self.controller.model.h >= SPILL_THRESHOLD_M))
+        print(f'[누출] 대걸레 마무리: 남은 {left}칸까지 지움')
+        self._clear()
+
+    def _step_cleaning(self, dt_sec: float) -> None:
+        """
+        청소 칸을 시간만큼 지우고 다시 그린다.
+
+        controller.advance() 는 새는 중이거나 방울이 남았을 때만 step 을 돌려서,
+        밸브를 잠가 누출이 멈춘 뒤에는 헤드가 지나가도 아무것도 지워지지 않았다.
+        """
+        self.clean_accumulator_sec = getattr(self, 'clean_accumulator_sec', 0.0) + dt_sec
+        steps = min(int((self.clean_accumulator_sec + 1e-12) / self.jet_spill_live.STEP), MAX_CLEAN_STEPS)
+        self.clean_accumulator_sec -= steps * self.jet_spill_live.STEP
+        for _ in range(steps):
+            self.controller.model.step()
+        if steps:
+            self.controller.draw()
 
     def _update_tool(self) -> tuple:
         """도구 모양을 손목에 맞추고 (헤드 위치, 아래를 보는 정도) 를 돌려준다."""
