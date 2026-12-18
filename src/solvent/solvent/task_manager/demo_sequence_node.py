@@ -175,6 +175,8 @@ def command_request_fields(command: Command, run_id: str, home_xy_yaw: tuple,
                 'pose_y_m': float(home_xy_yaw[1]), 'pose_yaw_rad': float(home_xy_yaw[2])}
     if command.kind == CmdKind.STOP_MANAGER:
         return {'target': names.TASK_STOP_SERVICE, 'type': 'Trigger', 'command_id': cid}
+    if command.kind == CmdKind.RESUME_MANAGER:
+        return {'target': names.TASK_RESUME_SERVICE, 'type': 'Trigger', 'command_id': cid}
     raise ValueError(f'알 수 없는 명령 종류: {command.kind!r}')
 
 
@@ -260,6 +262,7 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                                         callback_group=group)
         self._cutoff_client = self.create_client(CutoffSupply, names.CUTOFF_SUPPLY_SERVICE)
         self._stop_client = self.create_client(Trigger, names.TASK_STOP_SERVICE)
+        self._resume_client = self.create_client(Trigger, names.TASK_RESUME_SERVICE)
         self._status_pub = self.create_publisher(String, DEMO_STATUS_TOPIC, 10)
         self.create_subscription(StationState, names.STATION_STATE_TOPIC, self._on_station, 10)
         self.create_subscription(TankState, names.TANK_STATE_TOPIC, self._on_tank, 20)
@@ -300,7 +303,8 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                      'nav_retry_wait_sec', 'nav_max_attempts', 'nav_wait_codes',
                      'empty_tank_max_l',
                      'inventory_max_age_sec', 'finish_cycle', 'resume_after_leak',
-                     'valve_max_attempts', 'lift_max_attempts'):
+                     'valve_max_attempts', 'lift_max_attempts', 'auto_resume_max_attempts',
+                     'auto_resume_settle_sec'):
             values[name] = d(name, base[name]).value
         values['lift_initial_xy_m'] = list(d('lift_initial_xy_m', [2.0, 3.5]).value)
         values['lift_initial_yaw_rad'] = float(d('lift_initial_yaw_rad', math.pi).value)
@@ -344,7 +348,9 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                 'finish_cycle': cfg.finish_cycle,
                 'resume_after_leak': cfg.resume_after_leak,
                 'valve_max_attempts': cfg.valve_max_attempts,
-                'lift_max_attempts': cfg.lift_max_attempts}
+                'lift_max_attempts': cfg.lift_max_attempts,
+                'auto_resume_max_attempts': cfg.auto_resume_max_attempts,
+                'auto_resume_settle_sec': cfg.auto_resume_settle_sec}
 
     # ---- 시간·기록 --------------------------------------------------------------------------
     def _now(self) -> float:
@@ -515,6 +521,11 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
                                self._cfg.command_timeout_sec,
                                lambda r: (bool(r.success), '' if r.success else 'STOP_REJECTED',
                                           r.message))
+        elif command.kind == CmdKind.RESUME_MANAGER:
+            self._send_service(self._resume_client, Trigger.Request(), command,
+                               self._cfg.command_timeout_sec,
+                               lambda r: (bool(r.success), '' if r.success else 'RESUME_REJECTED',
+                                          r.message))
 
     @staticmethod
     def _key(run_id: str, task_id: str, command_id: str):
@@ -603,7 +614,8 @@ class DemoSequenceNode(Node):  # type: ignore[valid-type,misc]
     def _on_safety(self, msg: SafetyStatus) -> None:
         self._tm_run_state = str(msg.run_state)
         commands = self._seq.on_safety(self._now(), safety_mode_str(msg.mode), msg.leak_phase,
-                                       bool(msg.dispatch_allowed), bool(msg.safety_confirmed))
+                                       bool(msg.dispatch_allowed), bool(msg.safety_confirmed),
+                                       incident_id=str(msg.incident_id), reason=str(msg.reason))
         self._handle(commands)
 
     def _on_robot_status(self, robot_id: str, msg: RobotStatus) -> None:

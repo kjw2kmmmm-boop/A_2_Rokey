@@ -315,3 +315,75 @@ def test_lift_retry_default_off() -> None:
     assert config_from_params({'lift_max_attempts': 2}).lift_max_attempts == 2
     with pytest.raises(ValueError):
         config_from_params({'lift_max_attempts': 0})
+
+
+def _held_by_gap(cfg: DemoConfig):
+    """L01 을 보낸 뒤 관측이 5 s 끊겨 HOLD 된 시퀀스."""
+    seq, track = _lift_step_alone(cfg, 'L01_drive_N1')
+    assert track.state.name == 'ISSUED'
+    hold = seq.tick(5.0)
+    assert seq.mode == Mode.HOLD and any(c.kind == CmdKind.STOP_MANAGER for c in hold)
+    return seq, track
+
+
+def _held_feed(seq: DemoSequence, t: float, incident: str = '', reason: str = '[target=A] 관측 단절') -> list:
+    out = []
+    for sid in ('A', 'B'):
+        out += seq.on_station(t, sid, 'STOPPED', 'CONNECTED', 0.0)
+    out += seq.on_robot(t, 'lift', 'STOPPED', (2.4, 3.5))
+    out += seq.on_robot(t, 'master', 'STOPPED', (1.0, 6.0))
+    return out + seq.on_safety(t, 'HOLD', '', False, True, incident_id=incident, reason=reason)
+
+
+def test_observation_gap_hold_auto_resumes_and_reissues_step() -> None:
+    seq, track = _held_by_gap(DemoConfig(run_id='t', auto_resume_max_attempts=2,
+                                         auto_resume_settle_sec=3.0))
+    out = []
+    for t in (6.0, 7.0, 8.0, 9.0):
+        out += _held_feed(seq, t)
+    resume = [c for c in out if c.kind == CmdKind.RESUME_MANAGER]
+    assert len(resume) == 1 and seq.mode == Mode.HOLD        # 3 s 이어진 뒤 한 번만
+    assert _held_feed(seq, 10.0) == []                        # 결과를 기다리는 동안 다시 안 보냄
+    seq.on_safety(10.5, 'CLEAR', '', True, True)
+    again = seq.on_result(10.5, resume[0].command_id, True, '', '재개')
+    assert seq.mode == Mode.NORMAL
+    assert any(c.kind == CmdKind.LIFT_STEP for c in again) and track.state.name == 'ISSUED'
+    assert 'normal_resumed' in [r['event'] for r in seq.records]
+
+
+@pytest.mark.parametrize('cfg_attempts, incident, reason', [
+    (0, '', '[target=A] 관측 단절'),                 # 기본: 끔
+    (2, 'spill-1', '[target=A] 관측 단절'),          # 누출 사건이 열려 있으면 사람이 푼다
+    (2, '', '비상정지 버튼'),                          # 관측 단절이 아닌 HOLD
+])
+def test_auto_resume_only_for_observation_gap_without_incident(cfg_attempts, incident, reason) -> None:
+    seq, _track = _held_by_gap(DemoConfig(run_id='t', auto_resume_max_attempts=cfg_attempts))
+    seq.hold_reason = '매니저 HOLD'
+    out = []
+    for t in range(6, 15):
+        out += _held_feed(seq, float(t), incident, reason)
+    assert not [c for c in out if c.kind == CmdKind.RESUME_MANAGER] and seq.mode == Mode.HOLD
+
+
+def test_rejected_auto_resume_stays_hold_and_is_limited() -> None:
+    seq, _track = _held_by_gap(DemoConfig(run_id='t', auto_resume_max_attempts=1,
+                                          auto_resume_settle_sec=1.0))
+    out = []
+    for t in (6.0, 7.0, 8.0):
+        out += _held_feed(seq, t)
+    resume = [c for c in out if c.kind == CmdKind.RESUME_MANAGER]
+    assert len(resume) == 1
+    seq.on_result(8.5, resume[0].command_id, False, 'RESUME_REJECTED', '사건 있음')
+    out = []
+    for t in range(9, 15):
+        out += _held_feed(seq, float(t))
+    assert seq.mode == Mode.HOLD and not [c for c in out if c.kind == CmdKind.RESUME_MANAGER]
+
+
+def test_auto_resume_config_validated() -> None:
+    cfg = config_from_params({'auto_resume_max_attempts': 2, 'auto_resume_settle_sec': 3.0})
+    assert cfg.auto_resume_max_attempts == 2 and cfg.auto_resume_settle_sec == 3.0
+    with pytest.raises(ValueError):
+        config_from_params({'auto_resume_max_attempts': -1})
+    with pytest.raises(ValueError):
+        config_from_params({'auto_resume_settle_sec': 0.0})

@@ -46,6 +46,7 @@ class CmdKind(Enum):
     CLOSE_VALVE = auto()     # /amr_control/close_valve (CloseValve): args valve_id, navigate
     MASTER_HOME = auto()     # navigate_to_pose: 마스터 홈 (좌표는 노드 파라미터)
     STOP_MANAGER = auto()    # /task_manager/stop (Trigger)
+    RESUME_MANAGER = auto()  # /task_manager/resume (Trigger): 관측 단절 HOLD 자동 재개
 
 
 class Mode(Enum):
@@ -140,6 +141,10 @@ class DemoConfig:
     # 짐 없는 지게차 단계(출발 칸 주행·포크 정렬·삽입, 대기 위치 주행)가 실패하면 다시 보내는 최대 횟수 (첫 시도 포함).
     # 짐을 든 단계(인양·운반·하역 정렬·하역)와 포크 인출은 탱크 상태를 믿을 수 없어 그대로 HOLD 한다.
     lift_max_attempts: int = 1
+    # 관측 단절(Isaac 이 잠깐 멈춤)로 걸린 HOLD 를 자동으로 푸는 최대 횟수. 0 이면 끔 (사람이 푼다).
+    # 누출 사건이 없고, 정상 단계 중이었고, 관측이 다시 auto_resume_settle_sec 동안 이어질 때만 /task_manager/resume 을 부른다.
+    auto_resume_max_attempts: int = 0
+    auto_resume_settle_sec: float = 3.0
 
 
 # 관측 값 (메시지 상수 이름 그대로. 노드가 숫자를 이 문자열로 바꿔 넣는다)
@@ -152,6 +157,9 @@ LIFT_STOP_TAG = '정지 요청'   # amr_control_node._verify 실패 메시지 �
 MOTION_STOPPED = 'STOPPED'
 SAFETY_CLEAR, SAFETY_LEAK = 'CLEAR', 'LEAK_RESPONSE'
 SAFETY_BLOCKING = ('HOLD', 'ESTOP')
+# 이 말이 들어간 HOLD 사유만 자동 재개 대상 (safety_supervisor 의 '관측 단절', 이 조율기의 '관측 끊김')
+OBSERVATION_LOSS_TAGS = ('관측 단절', '관측 끊김')
+AUTO_RESUME_TAG = 'AUTO_RESUME'
 LEAK_OVER_STAGES = ('done', 'failed')
 # 이 단계의 /leak_event 는 누출 시작이 아니다 (fill_valve_coordinator 와 같음)
 
@@ -425,6 +433,10 @@ class DemoSequence:
         self._initial_fail = ''
         self._now = 0.0
         self._seq = 0
+        self._hold_from = Mode.IDLE           # HOLD 직전 상태 (자동 재개는 NORMAL 에서 걸린 HOLD 만)
+        self._auto_resumes = 0
+        self._settle_since = -1.0             # 관측이 다시 이어지기 시작한 시각 (-1: 아직)
+        self._resume_command = ''             # 결과를 기다리는 자동 재개 명령 id
 
     # ---- 입력 -------------------------------------------------------------------------------
 
@@ -473,16 +485,18 @@ class DemoSequence:
         return self.tick(now_sec)
 
     def on_safety(self, now_sec: float, mode: str, leak_phase: str, dispatch_allowed: bool,
-                  safety_confirmed: bool, source: str = 'ros') -> list:
+                  safety_confirmed: bool, source: str = 'ros', incident_id: str = '',
+                  reason: str = '') -> list:
         """
         /task_manager/safety_status 하나.
 
-        mode 는 CLEAR, LEAK_RESPONSE, RECOVERING, HOLD, ESTOP.
+        mode 는 CLEAR, LEAK_RESPONSE, RECOVERING, HOLD, ESTOP. incident_id·reason 은 자동 재개 판단용.
         """
         old = self._seen.get('safety')
         self._observe('safety', {'mode': mode, 'leak_phase': leak_phase,
                                  'dispatch_allowed': dispatch_allowed,
-                                 'safety_confirmed': safety_confirmed}, now_sec, source)
+                                 'safety_confirmed': safety_confirmed,
+                                 'incident_id': incident_id, 'reason': reason}, now_sec, source)
         if leak_phase and (not self._leak_phases_seen or self._leak_phases_seen[-1] != leak_phase):
             self._leak_phases_seen.append(leak_phase)
             self._record('leak_phase_observed', {'leak_phase': leak_phase}, source)
@@ -508,6 +522,8 @@ class DemoSequence:
                   message: str = '', source: str = 'ros') -> list:
         """명령 결과. 모르는(늦은·이전 시도) command_id 는 기록만 하고 무시한다."""
         self._now = now_sec
+        if command_id and command_id == self._resume_command:
+            return self._on_resume_result(now_sec, success, message, source)
         track = self._by_command.pop(command_id, None)
         if track is None:
             bg = self._background.pop(command_id, None)
@@ -560,6 +576,8 @@ class DemoSequence:
     def tick(self, now_sec: float) -> list:
         """기한·관측 끊김 확인과 다음 명령 계산."""
         self._now = now_sec
+        if self.mode == Mode.HOLD:
+            return self._auto_resume(now_sec)
         if self.mode not in (Mode.NORMAL, Mode.LEAK):
             return []
         stale = self._stale_reason(now_sec)
@@ -693,6 +711,13 @@ class DemoSequence:
     def _resume(self, now_sec: float) -> list:
         """누출 복구 뒤 정상 순서로 돌아간다. 끊긴 단계는 처음부터 다시 보내고, 덜 찬 주입은 다시 주입한다."""
         tracks, self._normal_saved = self._normal_saved, None
+        restarted = self._restart_unfinished(tracks)
+        self.mode = Mode.NORMAL
+        self._record('normal_resumed', {'restarted': restarted}, 'coordinator')
+        return self.tick(now_sec)
+
+    def _restart_unfinished(self, tracks: dict) -> list:
+        """끝나지 않은 단계를 처음부터 다시 보낼 수 있게 되돌리고 그 단계 id 들을 돌려준다."""
         restarted = []
         for track in tracks.values():
             if track.state != StepState.DONE:
@@ -713,13 +738,59 @@ class DemoSequence:
         self._by_command.clear()
         self._tracks = tracks
         self._lift_retryable = unloaded_lift_steps([t.step for t in tracks.values()])
-        self.mode = Mode.NORMAL
-        self._record('normal_resumed', {'restarted': restarted}, 'coordinator')
+        return restarted
+
+    # ---- 관측 단절 HOLD 자동 재개 -----------------------------------------------------------
+
+    def _auto_resume_allowed(self) -> str:
+        """자동 재개를 못 하는 이유. 할 수 있으면 빈 문자열."""
+        if self._auto_resumes >= self.cfg.auto_resume_max_attempts:
+            return f'자동 재개 {self.cfg.auto_resume_max_attempts}번 다 씀'
+        if self._hold_from != Mode.NORMAL:
+            return '정상 단계가 아닐 때 걸린 HOLD (누출 대응 중이면 사람이 푼다)'
+        safety = self._fresh('safety', self.cfg.safety_max_age_sec)
+        if safety is None or safety['mode'] != 'HOLD':
+            return '매니저 HOLD 관측 없음'
+        if safety.get('incident_id'):
+            return '누출 사건이 열려 있음'
+        reasons = (self.hold_reason, safety.get('reason', ''))
+        if not any(tag in text for text in reasons for tag in OBSERVATION_LOSS_TAGS):
+            return f'관측 단절 HOLD 가 아님: {self.hold_reason}'
+        if not safety.get('safety_confirmed'):
+            return '공급·로봇 정지가 아직 확인되지 않음'
+        return ''
+
+    def _auto_resume(self, now_sec: float) -> list:
+        """HOLD 중 매 tick: 관측 단절 HOLD 면 관측이 다시 이어진 뒤 매니저 재개를 요청한다."""
+        if self._resume_command or self._auto_resume_allowed() or self._stale_reason(now_sec):
+            self._settle_since = -1.0
+            return []
+        if self._settle_since < 0:
+            self._settle_since = now_sec
+        if now_sec - self._settle_since < self.cfg.auto_resume_settle_sec:
+            return []
+        self._auto_resumes += 1
+        self._seq += 1
+        self._resume_command = f'{self.cfg.run_id}/{AUTO_RESUME_TAG}/{self._auto_resumes}'
+        self._record('auto_resume_requested', {'hold_reason': self.hold_reason,
+                                               'attempt': self._auto_resumes}, 'coordinator')
+        return [Command(self._resume_command, AUTO_RESUME_TAG, CmdKind.RESUME_MANAGER, {})]
+
+    def _on_resume_result(self, now_sec: float, success: bool, message: str, source: str) -> list:
+        """재개 결과. 성공이면 끊긴 정상 단계부터 다시 하고, 실패면 HOLD 그대로 (사람이 푼다)."""
+        self._resume_command, self._settle_since = '', -1.0
+        self._record('auto_resume_result', {'success': success, 'message': message}, source)
+        if not success or self.mode != Mode.HOLD:
+            return []
+        restarted = self._restart_unfinished(self._tracks)
+        self.mode, self.hold_reason = Mode.NORMAL, ''
+        self._record('normal_resumed', {'restarted': restarted, 'after': 'auto_resume'}, 'coordinator')
         return self.tick(now_sec)
 
     def _hold(self, reason: str) -> list:
         if self.mode == Mode.HOLD:
             return []
+        self._hold_from = self.mode
         self.mode = Mode.HOLD
         self.hold_reason = reason
         self._record('hold', {'reason': reason, 'note': '매니저 정지·두 작업장 공급 차단 요청, 위 밸브는 현장 확인'},
@@ -931,6 +1002,16 @@ def config_from_params(params: Mapping[str, Any]) -> DemoConfig:
         if attempts < 1:
             raise ValueError(f'nav_max_attempts 는 1 이상이어야 합니다: {attempts}')
         values['nav_max_attempts'] = attempts
+    if 'auto_resume_max_attempts' in params:
+        attempts = int(params['auto_resume_max_attempts'])
+        if attempts < 0:
+            raise ValueError(f'auto_resume_max_attempts 는 0 이상이어야 합니다: {attempts}')
+        values['auto_resume_max_attempts'] = attempts
+    if 'auto_resume_settle_sec' in params:
+        settle = float(params['auto_resume_settle_sec'])
+        if not isfinite(settle) or settle <= 0:
+            raise ValueError(f'auto_resume_settle_sec 는 양수여야 합니다: {settle}')
+        values['auto_resume_settle_sec'] = settle
     for name in ('finish_cycle', 'resume_after_leak'):
         if name in params:
             if not isinstance(params[name], bool):

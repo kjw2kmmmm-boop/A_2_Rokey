@@ -72,6 +72,7 @@ FILL_VALVE_TIMEOUTS = ('valve_timeout_sec', 'fill_timeout_sec', 'home_timeout_se
 # 둘 다 시작되면 같은 지게차에 명령이 이중으로 간다
 NORMAL_START_SERVICE = '/task_manager/start_normal'
 DEMO_START_SERVICE = '/demo_sequence/start'
+DEMO_OBSERVATION_MAX_AGE_SEC = 5.0      # 시연 매니저 관측 허용 시간 (s, 기본 task_manager.yaml 2.0)
 UNUSED = '/mock_world/unused'
 MOCK_WORLD_REMAPS = [(name, UNUSED + name) for name in (
     '/master/status', '/amr_control/close_valve', '/task_manager/leak_report', '/leak_event')]
@@ -135,6 +136,9 @@ def _nodes(context) -> list:
         home = {f'home_{name}_{unit}': float(LaunchConfiguration(f'home_{name}').perform(context))
                 for name, unit in (('x', 'm'), ('y', 'm'), ('yaw', 'rad'))}
         response.append({'home_return_enabled': True, **home})
+    if demo:
+        # Isaac 이 잠깐(2초 넘게) 멈춰도 관측 단절 HOLD 가 나지 않게 시연에서만 늘린다 (task_manager.yaml 은 그대로)
+        manager['observation_max_age_sec'] = DEMO_OBSERVATION_MAX_AGE_SEC
     nodes = [
         node('task_manager', 'task_manager', [_config('task_manager.yaml'), manager],
              remappings=[(TASK_START_SERVICE, NORMAL_START_SERVICE)] if demo else []),
