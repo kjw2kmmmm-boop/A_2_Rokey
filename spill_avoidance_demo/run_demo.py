@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Isaac-only comparison: CCTV spill avoidance or unmodified Nav2 traversal."""
 import argparse
+from collections import Counter
 import json
 import math
 import struct
@@ -29,7 +30,8 @@ from solvent_interfaces.msg import SpillDetection
 from solvent_interfaces.srv import InjectLeak
 from tf2_ros import Buffer, TransformListener
 from geometry import (validated, distance, clearance, pad, union, cloud_points,
-                      bypass_candidates, visible_marking, box_probe_points, samples)
+                      bypass_candidates, visible_marking, box_probe_points, samples,
+                      transform_points)
 from configure import LAYER, MODES
 
 LATCH = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -66,6 +68,9 @@ class Demo(Node):
         self.state_at = 0.0
         self.grids = {}
         self.local_verified = False
+        self.cloud_sent_at = None
+        self.cloud_error_at = 0.0
+        self.marking_detail = ''
         self.active = None
         self.result = None
         self.baseline = None
@@ -146,15 +151,41 @@ class Demo(Node):
     def padded(self):
         return [pad(b,MARGIN) for b in self.boxes.values()]
 
-    def publish_scene(self):
-        header = Header(frame_id='map',stamp=self.get_clock().now().to_msg())
-        if self.boxes and self.cloud is not None:
-            data = b''.join(struct.pack('<fff',*p) for p in cloud_points(self.padded()))
-            cloud = PointCloud2(header=header,height=1,width=len(data)//12,
+    def publish_obstacle_cloud(self):
+        """Mark from a robot-centred origin, never the map origin.
+
+        Nav2 Jazzy drops observations when the sensor origin is outside a
+        rolling costmap. Keep CCTV bounds fixed in map, transform the cloud
+        to base_link at the exact TF stamp on every publish.
+        """
+        try:
+            tf=self.tf.lookup_transform('base_link','map',Time())
+            stamp=Time.from_msg(tf.header.stamp)
+            age=(self.get_clock().now().nanoseconds-stamp.nanoseconds)/1e9
+            if stamp.nanoseconds<=0 or not -0.2<=age<=1.5:
+                raise RuntimeError(f'Cloud TF timestamp invalid: age={age:.3f}s')
+            t,q=tf.transform.translation,tf.transform.rotation
+            pts=transform_points(cloud_points(self.padded()),(t.x,t.y,t.z),(q.x,q.y,q.z,q.w))
+            data=b''.join(struct.pack('<fff',*p) for p in pts)
+            header=Header(frame_id='base_link',stamp=tf.header.stamp)
+            cloud=PointCloud2(header=header,height=1,width=len(data)//12,
                 fields=[PointField(name=n,offset=i*4,datatype=PointField.FLOAT32,count=1)
                         for i,n in enumerate(('x','y','z'))],
                 is_bigendian=False,point_step=12,row_step=len(data),data=data,is_dense=True)
             self.cloud.publish(cloud)
+            if self.cloud_sent_at is None:
+                self.get_logger().info(f'CLOUD MARKING: frame=base_link, points={cloud.width}, TF age={age:.3f}s')
+            self.cloud_sent_at=time.monotonic()
+        except Exception as exc:
+            now=time.monotonic()
+            if now-self.cloud_error_at>=3:
+                self.cloud_error_at=now
+                self.get_logger().warn(f'CCTV cloud TF/publish unavailable: {exc}')
+
+    def publish_scene(self):
+        header=Header(frame_id='map',stamp=self.get_clock().now().to_msg())
+        if self.boxes and self.cloud is not None:
+            self.publish_obstacle_cloud()
         arr = MarkerArray()
         def marker(i, box, color, z, ns):
             q = Marker(header=header,ns=ns,id=i,type=Marker.CUBE,action=Marker.ADD)
@@ -209,13 +240,23 @@ class Demo(Node):
         # Reject mismatched launch/runner modes before sending any motion goal.
         for name, client in self.layer_clients.items():
             self.wait(client.service_is_ready, 15, f'{name} costmap parameter service')
-            request = GetParameters.Request(names=['plugins'])
+            names=['plugins']
+            if self.args.mode == 'avoidance':
+                names+= [f'{LAYER}.spill.sensor_frame',f'{LAYER}.combination_method']
+            request = GetParameters.Request(names=names)
             reply = self.future(client.call_async(request), 10, f'{name} costmap plugins')
-            if len(reply.values) != 1 or reply.values[0].type != ParameterType.PARAMETER_STRING_ARRAY:
+            if len(reply.values) != len(names) or reply.values[0].type != ParameterType.PARAMETER_STRING_ARRAY:
                 raise RuntimeError(f'Cannot verify {name} costmap plugins')
             present = LAYER in reply.values[0].string_array_value
             if present != (self.args.mode == 'avoidance'):
                 raise RuntimeError(f'{name} costmap mode mismatch: restart launch with mode:={self.args.mode}')
+            if self.args.mode == 'avoidance':
+                sensor,method=reply.values[1:]
+                expected=1 if name=='local' else 2
+                if (sensor.type!=ParameterType.PARAMETER_STRING or sensor.string_value!='base_link'
+                        or method.type!=ParameterType.PARAMETER_INTEGER or method.integer_value!=expected):
+                    raise RuntimeError(f'{name} spill layer origin/merge configuration mismatch')
+                self.get_logger().info(f'{name} spill layer: sensor_frame=base_link, combination={expected}')
 
     def ready(self):
         def check():
@@ -368,17 +409,26 @@ class Demo(Node):
 
     def marking_status(self):
         if not self.fresh_grids():
+            self.marking_detail='stale costmap'
+            return False, False, 0
+        if self.cloud_sent_at is None or time.monotonic()-self.cloud_sent_at>3:
+            self.marking_detail='no fresh base_link cloud'
             return False, False, 0
         global_ok=True
         local_ok=True
         visible_count=0
+        global_cells=Counter()
+        local_cells=Counter()
         for box in self.padded():
             points=box_probe_points(box)
             gv=[self.grid_cell('global',p) for p in points]
             lv=[self.grid_cell('local',p) for p in points]
+            global_cells.update(gv)
+            local_cells.update(lv)
             global_ok &= 254 in gv
             local_ok &= visible_marking(lv)
             visible_count += sum(v is not None for v in lv)
+        self.marking_detail=f"global_cells={dict(global_cells)}, local_cells={dict(local_cells)}"
         if global_ok and local_ok and visible_count:
             self.local_verified = True
         return global_ok, local_ok, visible_count
@@ -570,7 +620,7 @@ class Demo(Node):
             now=time.monotonic()
             if now-last_report>=3:
                 last_report=now
-                self.get_logger().info(f'COSTMAP CHECK: global={global_ok}, local={local_ok}, visible={visible}')
+                self.get_logger().info(f'COSTMAP CHECK: global={global_ok}, local={local_ok}, visible={visible}, {self.marking_detail}')
             return global_ok and local_ok
         self.wait(marked,30,'lethal CCTV marking (global and visible local)')
         self.get_logger().info('COSTMAP CONFIRMED: lethal CCTV obstacle; local verified wherever visible')

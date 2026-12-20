@@ -77,3 +77,25 @@ def box_probe_points(box):
     x0, y0, x1, y1 = box
     return [(x0+(x1-x0)*i/8, y0+(y1-y0)*j/8)
             for i in range(1, 8) for j in range(1, 8)]
+
+
+def transform_points(points, translation, quaternion):
+    """Apply a TF target<-source rigid transform to XYZ points, in metres.
+
+    Quaternion order is ROS (x,y,z,w). Normalize once and use full 3-D rotation
+    so synthetic cloud coordinates transform back to the same map positions.
+    """
+    if not all(map(math.isfinite, (*translation, *quaternion))):
+        raise ValueError("Nonfinite cloud TF")
+    norm=math.sqrt(sum(v*v for v in quaternion))
+    if norm<1e-8:
+        raise ValueError("Invalid cloud TF quaternion")
+    x,y,z,w=(v/norm for v in quaternion)
+    tx,ty,tz=translation
+    row1=(1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w))
+    row2=(2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w))
+    row3=(2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y))
+    for a,b,c in points:
+        yield (row1[0]*a+row1[1]*b+row1[2]*c+tx,
+               row2[0]*a+row2[1]*b+row2[2]*c+ty,
+               row3[0]*a+row3[1]*b+row3[2]*c+tz)

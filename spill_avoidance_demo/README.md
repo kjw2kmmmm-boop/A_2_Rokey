@@ -57,6 +57,33 @@ demo.log로 각각 저장된다. Isaac의 ROS 그래프가 실제로 데이터�
 Isaac/ROS 실제 연동은 현장 검증이 필요하다. 아래 기존 수동 실행 방법은
 독립 문제 분석이 필요할 때 사용할 수 있다.
 
+## Local Costmap 등록 오류 수정 (실제 시험 로그 기반)
+
+실제 시험에서 CCTV 검출, 유출 안정화, Global 등록은 성공했지만
+`COSTMAP CHECK: global=True, local=False, visible=49`가 반복되어 재계획
+이전에 중단됐다. Nav2 Jazzy ObstacleLayer는 관측 원점이 Costmap 범위
+밖이면 그 관측을 건너뛴다. 기존 가상 점군의 header.frame_id=map과
+비어 있는 sensor_frame 설정은 (map 원점이 로봇 주변 6 m rolling
+window 밖으로 나갈 때) Local 장애물 등록을 막을 수 있다.
+
+- CCTV 검출 및 경로 안전성 판단은 이전과 같이 map 좌표를 사용한다.
+- 매 발행 시 실제 최신 공통 TF로 점군을 base_link 좌표로 변환하고,
+  그 TF의 동일한 타임스탬프를 PointCloud2에 사용한다. 위치나 크기를 줄이지 않는다.
+- 두 ObstacleLayer의 sensor_frame을 명시적으로 base_link로 설정한다.
+  이 원점은 로봇 중심이므로 rolling window 내부에 있게 된다.
+- local spill layer만 combination_method=1 (Max)을 사용하여 미확인
+  셀에도 검출된 lethal 장애물을 표시한다. marking=true, clearing=false,
+  footprint_clearing_enabled=false를 유지하며 다른 레이어는 변경하지 않는다.
+  Global의 기존 unknown 영역 보호 및 플래너의 unknown 통과 금지는 그대로다.
+- TF가 오래됐거나 점군을 발행할 수 없으면 경고하고 주행을 진행하지
+  않는다. 두 Costmap의 실제 lethal 등록 검사는 생략하지 않는다.
+- 시작 시 실제 sensor_frame/combination_method 파라미터를 확인한다.
+  `CLOUD MARKING: frame=base_link`, `COSTMAP CHECK`에서 양쪽 샘플별
+  비용값 분포(254=lethal, 255=unknown)를 기록한다.
+- 오프라인 회귀 검증: 지도 원점이 rolling window 밖이고 오염 영역은
+  내부인 사례, 회전·이동 포함한 map↔base_link 점군 왕복 변환, 기존
+  기본 설정 및 baseline 모드 유지. 실제 Isaac Sim 재시험이 필요하다.
+
 ## 회피 테스트 재계획 개선
 
 - 유출 크기(기본 1.0 m), 검출 영역의 0.10 m 패딩, 보수적 차체
@@ -281,7 +308,7 @@ ros2 service call /leak_scenario/clear std_srvs/srv/Trigger '{}'
 
 ## 검증 / 제한
 
-- Python 구문 컴파일, 오프라인 기하·비교 설정·자동 실행기 테스트 17건 통과.
+- Python 구문 컴파일, 오프라인 기하·비교 설정·자동 실행기 테스트 19건 통과.
 - 실제 Final YAML 및 RViz 설정을 읽어 두 costmap에 spill_demo_layer를 추가하고 RViz 디스플레이가 9→14개로 생성됨을 확인했다.
 - ROS Jazzy 런타임, Isaac Sim, 실제 지도 주행 테스트는 이 작성 환경에 없어 아직 수행하지 못했다. action/QoS/장애물 송수신/유출 성장 시간/좌표 정합은 현장 시험이 필요하다.
 - 기존 AMCL/NAV/drive/vision을 재사용하고 팀의 GitHub 파일은 변경하지 않았다.

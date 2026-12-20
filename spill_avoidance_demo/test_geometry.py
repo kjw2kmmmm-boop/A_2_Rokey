@@ -1,6 +1,7 @@
 import unittest
+import math
 from geometry import (clearance, pad, union, cloud_points, validated,
-                      bypass_candidates, visible_marking, box_probe_points)
+                      bypass_candidates, visible_marking, box_probe_points, transform_points)
 from configure import nav_params, rviz_params, LAYER
 
 class TestGeometry(unittest.TestCase):
@@ -41,6 +42,38 @@ class TestGeometry(unittest.TestCase):
         self.assertIn((.5,1),points)
         self.assertTrue(all(0<x<1 and 0<y<2 for x,y in points))
 
+    def test_cloud_frame_roundtrip_and_rolling_origin(self):
+        # Same stopped-robot geometry as the supplied run: the spill is visible
+        # but map (0,0) is outside a 6m robot-centred rolling window.
+        rx,ry=3.8,4.5
+        origin=(rx-3,ry-3)
+        def inside(point):
+            return all(lo<=value<lo+6 for lo,value in zip(origin,point))
+        self.assertFalse(inside((0,0)))
+        self.assertTrue(inside((rx,ry)))
+        bounds=(6.15835,3.70044,6.79557,4.91894)
+        points=list(cloud_points([bounds]))
+        self.assertTrue(all(inside(p[:2]) for p in points))
+        # Include a nonzero robot heading and height; converting back must
+        # preserve every CCTV map point rather than move/shrink the spill.
+        theta=0.6
+        c,si=math.cos(theta),math.sin(theta)
+        q=(0,0,math.sin(theta/2),math.cos(theta/2))
+        inverse=(0,0,-q[2],q[3])
+        tr=(rx,ry,.2)
+        inv_tr=(-c*rx-si*ry,si*rx-c*ry,-tr[2])
+        robot=list(transform_points(points,inv_tr,inverse))
+        recovered=list(transform_points(robot,tr,q))
+        self.assertEqual(len(recovered),len(points))
+        self.assertLess(max(math.dist(a,b) for a,b in zip(recovered,points)),1e-9)
+
+    def test_cloud_tf_full_rotation_and_invalid(self):
+        q=(math.sin(math.pi/4),0,0,math.cos(math.pi/4))
+        p=list(transform_points([(0,1,0)],(1,2,3),q))[0]
+        self.assertLess(math.dist(p,(1,2,4)),1e-9)
+        with self.assertRaises(ValueError):
+            list(transform_points([(1,2,3)],(0,0,0),(0,0,0,0)))
+
     def test_invalid(self):
         with self.assertRaises(ValueError): validated((0,0,0,1))
 
@@ -56,6 +89,9 @@ class TestConfig(unittest.TestCase):
             cfg=out[n][n]['ros__parameters']
             self.assertEqual(cfg['plugins'][-2:], [LAYER,'inflation_layer'])
             self.assertFalse(cfg[LAYER]['spill']['clearing'])
+            self.assertTrue(cfg[LAYER]['spill']['marking'])
+            self.assertEqual(cfg[LAYER]['spill']['sensor_frame'],'base_link')
+            self.assertEqual(cfg[LAYER]['combination_method'],1 if n=='local_costmap' else 2)
             self.assertFalse(cfg[LAYER]['footprint_clearing_enabled'])
             self.assertNotIn(LAYER,p[n][n]['ros__parameters']['plugins'])
         self.assertEqual(len(rviz_params({'Visualization Manager':{'Displays':[]}})['Visualization Manager']['Displays']),5)

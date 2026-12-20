@@ -30,9 +30,13 @@ def nav_params(source, initial, speed, mode='avoidance'):
             continue
         cfg['plugins'].insert(cfg['plugins'].index('inflation_layer'), LAYER)
         cfg[LAYER] = dict(plugin='nav2_costmap_2d::ObstacleLayer', enabled=True,
-            footprint_clearing_enabled=False, combination_method=2,
+            footprint_clearing_enabled=False,
+            # Marking-only local layer: write lethal cells even on unknown
+            # rolling-window overlap, without clearing any free space.
+            combination_method=1 if name == 'local_costmap' else 2,
             observation_sources='spill', spill=dict(topic=CLOUD,
-            data_type='PointCloud2', marking=True, clearing=False,
+            data_type='PointCloud2', sensor_frame='base_link',
+            marking=True, clearing=False,
             min_obstacle_height=0.0, max_obstacle_height=2.0,
             obstacle_min_range=0.0, obstacle_max_range=30.0))
     return p
