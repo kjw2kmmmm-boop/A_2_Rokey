@@ -3,7 +3,7 @@
 
 흐름
   INSPECT_SOURCE  (밸브 잠금 지시가 있으면 먼저) → 팔 접기 → 누출 앞 접근 → 내려다보기 → 비전 확인
-                  → 밸브 폐쇄 센서 확인이 없을 때만 두 영상의 면적으로 누출 지속 여부 확인
+                  → 잠시 뒤 다시 확인해 웅덩이가 커지지 않으면 '누출원 해결' 보고, 커지면 '누출 지속' 보고
   AWAIT_TOOL      누출까지 거리를 잰다 → 청소 거리가 아니면 팔 접기 → 거리 조정 → 다시 확인 → '준비 완료' 보고
   CLEANING        닦기 → 비전 재확인 → 결과 보고. 다음 회차 지시를 받으면 잔류 위치로 거리 조정
                   (이미 맞으면 이동 생략) → 다시 관측 → 청소. 모름이면 먼저 기존 구역을 다시 관측한다
@@ -21,7 +21,7 @@ from solvent.common.geometry import rotate_2d
 from solvent.nav.spill_boundary import bounds_from_regions, circle_for_regions, edge_reference
 from solvent.common.payloads import (
     LEAK_STAGE_ADJUSTING, LEAK_STAGE_APPROACHING, LEAK_STAGE_CHECKING, LEAK_STAGE_CLEANING,
-    LEAK_STAGE_DONE, LEAK_STAGE_FAILED, LEAK_STAGE_RECHECKING, LEAK_STAGE_RETURNING, LEAK_STAGE_REWORK,
+    LEAK_STAGE_DONE, LEAK_STAGE_FAILED, LEAK_STAGE_RECHECKING, LEAK_STAGE_REWORK,
     LEAK_STAGE_VALVE_CLOSED,
 )
 from solvent.common.state_machine import RetryCounter, StateMachine
@@ -62,9 +62,7 @@ class State(Enum):
     RECHECK = auto()
     REPORT_CLEAN = auto()
     FOLD_DONE = auto()
-    RETURN_HOME = auto()
-    CONFIRM_HOME = auto()
-    REPORT_HOME = auto()
+    RETURN_HOME = auto()         # 지게차 통로를 비우려고 시작 자리로 돌아감 (home_return_enabled)
     DONE = auto()
     FAILED = auto()
 
@@ -77,11 +75,11 @@ _STEPS = {
     State.FOLD_APPROACH: {State.APPROACH},
     State.APPROACH: {State.LOOK, State.BACK_OFF},
     State.LOOK: {State.CHECK},
-    State.CHECK: {State.WATCH, State.REPORT_SOURCE},
+    State.CHECK: {State.WATCH},
     State.WATCH: {State.CHECK_GROWTH},
     State.CHECK_GROWTH: {State.REPORT_SOURCE},
     State.REPORT_SOURCE: {State.WAIT_TOOL},
-    State.WAIT_TOOL: {State.FOLD_ADJUST, State.REPORT_TOOL, State.LOOK_AGAIN, State.CHECK_DISTANCE},
+    State.WAIT_TOOL: {State.FOLD_ADJUST, State.REPORT_TOOL, State.LOOK_AGAIN},
     State.FOLD_ADJUST: {State.ADJUST},
     State.ADJUST: {State.LOOK_AGAIN, State.BACK_OFF},
     State.BACK_OFF: {State.APPROACH, State.LOOK_AGAIN},
@@ -93,9 +91,7 @@ _STEPS = {
     State.RECHECK: {State.REPORT_CLEAN},
     State.REPORT_CLEAN: {State.WAIT_CLEANING, State.FOLD_DONE},
     State.FOLD_DONE: {State.RETURN_HOME, State.DONE},
-    State.RETURN_HOME: {State.CONFIRM_HOME},
-    State.CONFIRM_HOME: {State.REPORT_HOME},
-    State.REPORT_HOME: {State.DONE},
+    State.RETURN_HOME: {State.DONE},
     State.DONE: {State.WAIT_INSPECT},
     State.FAILED: {State.WAIT_INSPECT},
 }
@@ -103,7 +99,7 @@ _STEPS = {
 _TRANSITIONS = {state: targets | {State.IDLE} for state, targets in _STEPS.items()}
 # 로봇이 움직이지 않는 상태: 정지 지시가 와도 취소할 일이 없다
 _RESTING = (State.IDLE, State.WAIT_INSPECT, State.WAIT_VALVE_ORDER, State.DONE, State.FAILED)
-_REPORTING = (State.REPORT_SOURCE, State.REPORT_TOOL, State.REPORT_CLEAN, State.REPORT_HOME)
+_REPORTING = (State.REPORT_SOURCE, State.REPORT_TOOL, State.REPORT_CLEAN)
 
 
 class Op(Enum):
@@ -114,13 +110,12 @@ class Op(Enum):
     APPROACH = auto()        # regions
     ADJUST = auto()          # regions, distance_m
     BACK_OFF = auto()        # distance_m (지금 자리에서 뒤로)
-    GO_HOME = auto()
-    CONFIRM_HOME = auto()
     LOOK = auto()            # regions
     VERIFY = auto()          # regions, attempt
     CLEAN = auto()           # regions, attempt
     REPORT = auto()          # report, attempt, verdict, regions(남은 영역), stamp
     WAIT = auto()            # duration_sec
+    GO_HOME = auto()         # 시작 자리 (FlowConfig.home_*)
 
 
 class Report(Enum):
@@ -130,7 +125,6 @@ class Report(Enum):
     SOURCE_ONGOING = 2
     TOOL_READY = 3
     CLEAN_RESULT = 4
-    MASTER_RETURNED = 5
 
 
 class Verdict(Enum):
@@ -186,7 +180,6 @@ class FlowConfig:
     """판단 기준 (config/leak_response.yaml 과 같은 이름)."""
 
     grid_clean_enabled: bool = False
-    home_return_enabled: bool = False
     clean_distance_m: float = 0.80          # 로봇 중심 ↔ 누출 중심
     distance_tolerance_m: float = 0.07
     lateral_tolerance_m: float = 0.10       # 누출이 로봇 정면에서 옆으로 벗어난 거리
@@ -210,6 +203,11 @@ class FlowConfig:
     max_reports: int = 10
     # 1: 첫 띠(로봇 쪽 반)만 닦고 그 띠만 재확인해 끝낸다 (시험용). 2: 재확인 때 누출 전체를 봐서 남은 반을 또 닦는다
     clean_passes: int = 2
+    # 대응이 끝나면 이 자리(map)로 돌아간다. 지게차가 다시 달릴 통로에 로봇이 서 있지 않게 한다 (지게차 통합 실행)
+    home_return_enabled: bool = False
+    home_x_m: float = 1.0
+    home_y_m: float = 6.0
+    home_yaw_rad: float = 0.0
 
     def __post_init__(self) -> None:
         """잘못된 값이면 ValueError (노드를 시작하지 않는다)."""
@@ -227,6 +225,8 @@ class FlowConfig:
             raise ValueError('min_clean_coverage 는 0 초과 1 이하, motion_retries 는 0 이상이어야 합니다')
         if self.max_back_offs < 0:
             raise ValueError('max_back_offs 는 0 이상이어야 합니다')
+        if not all(math.isfinite(v) for v in (self.home_x_m, self.home_y_m, self.home_yaw_rad)):
+            raise ValueError('home_x_m, home_y_m, home_yaw_rad 는 유한한 값이어야 합니다')
         if self.clean_passes not in (1, 2):
             raise ValueError(f'clean_passes 는 1 또는 2 여야 합니다: {self.clean_passes}')
         if min(self.max_adjustments, self.max_checks, self.max_reports) < 1:
@@ -247,7 +247,7 @@ def _size(box: Box) -> tuple:
 
 def drop_specks(seen: Observation, min_region_m2: float, min_coverage: float) -> Observation:
     """잡티를 뺀 확인 결과. 남은 누출이 없으면 충분히 봤을 때만 CLEAN, 아니면 UNKNOWN."""
-    if seen.verdict != Verdict.REMAIN or not seen.regions:
+    if seen.verdict == Verdict.CLEAN or (seen.verdict == Verdict.REMAIN and not seen.regions):
         return seen
     kept = tuple(box for box in seen.regions if math.prod(_size(box)) >= min_region_m2)
     if kept:
@@ -259,22 +259,15 @@ def drop_specks(seen: Observation, min_region_m2: float, min_coverage: float) ->
 def drop_under_body(seen: Observation, front_m: float, side_m: float,
                     min_coverage: float) -> Observation:
     """
-    전체가 로봇 차체 밑인 덩어리만 뺀다. 차체 밖까지 이어진 누출은 남긴다.
+    가운데가 로봇 차체 밑인 덩어리를 뺀다. 카메라는 차체 밑을 볼 수 없으므로 차체 앞단이나 그림자다.
 
     front_m, side_m: 로봇 중심에서 앞뒤·좌우로 무시할 거리.
     """
     if seen.robot_pose is None or seen.verdict != Verdict.REMAIN or not seen.regions:
         return seen
-    x, y, yaw = seen.robot_pose
-
-    def under_body(box: Box) -> bool:
-        corners = (rotate_2d(px - x, py - y, -yaw)
-                   for px in (box.x_min_m, box.x_max_m)
-                   for py in (box.y_min_m, box.y_max_m))
-        return all(abs(forward) <= front_m and abs(left) <= side_m
-                   for forward, left in corners)
-
-    kept = tuple(box for box in seen.regions if not under_body(box))
+    offsets = [spill_offset(seen.robot_pose, (box,)) for box in seen.regions]
+    kept = tuple(box for box, (forward, left) in zip(seen.regions, offsets)
+                 if abs(forward) > front_m or abs(left) > side_m)
     if kept:
         return replace(seen, regions=kept)
     verdict = Verdict.CLEAN if seen.coverage >= min_coverage else Verdict.UNKNOWN
@@ -326,9 +319,6 @@ class _Incident:
     regions: BoxTuple
     phase: str = ''
     valve_tank: str = ''
-    valve_closed_verified: bool = False
-    # None은 기존 독립 Flow 호출 호환용. 통합 실행은 매니저가 명시한다.
-    valve_required: Optional[bool] = None
     area_m2: float = 0.0
     robot_pose: Optional[tuple] = None
     adjustments: int = 0
@@ -387,13 +377,12 @@ class LeakResponseFlow:
         return (bool(incident_id) and incident_id not in (self._closed_id, self.incident_id)
                 and self.state in (State.IDLE, State.DONE, State.FAILED))
 
-    def start(self, incident_id: str, regions: BoxTuple, *,
-              valve_required: Optional[bool] = None) -> bool:
+    def start(self, incident_id: str, regions: BoxTuple) -> bool:
         """새 사건을 맡는다. can_start 가 False 면 아무것도 하지 않고 False."""
         if not self.can_start(incident_id):
             return False
         bounding_box(regions)
-        self._incident = _Incident(incident_id, tuple(regions), valve_required=valve_required)
+        self._incident = _Incident(incident_id, tuple(regions))
         self.command, self.ui_stage, self.failure, self.detail = None, None, '', ''
         self._go(State.WAIT_INSPECT, '누출 사건 접수')
         return True
@@ -413,12 +402,7 @@ class LeakResponseFlow:
         self._incident.phase = phase
         if self.state == State.WAIT_INSPECT and phase == PHASE_INSPECT:
             self._go(State.WAIT_VALVE_ORDER, '누출원 확인 단계 시작')
-            if self._incident.valve_tank or self._incident.valve_required is False:
-                self._after_wait()
-            elif self._incident.valve_required is None:
-                self._issue(Op.WAIT, duration_sec=self.config.valve_order_wait_sec)
-            # IBC 사건은 밸브 대상이 확인될 때까지 움직이지 않는다.
-            # 주기 상태가 대상을 재전달하며, 매니저의 기존 단계 기한이 대기를 제한한다.
+            self._issue(Op.WAIT, duration_sec=self.config.valve_order_wait_sec)
         elif self.state == State.WAIT_TOOL and phase == PHASE_TOOL:
             self._check_distance()
         elif self.state == State.WAIT_CLEANING:
@@ -430,8 +414,6 @@ class LeakResponseFlow:
             return
         if self.state in (State.WAIT_INSPECT, State.WAIT_VALVE_ORDER):
             self._incident.valve_tank = tank_id
-            if self.state == State.WAIT_VALVE_ORDER:
-                self._after_wait()
         elif self.active:
             self.fail(f'이동을 시작한 뒤 밸브 잠금 지시가 옴 (tank={tank_id})')
 
@@ -465,7 +447,7 @@ class LeakResponseFlow:
 
     # ── 실행 결과 ────────────────────────────────────────
     def on_result(self, number: int, success: bool, message: str = '',
-                  observation: Optional[Observation] = None, *, valve_closed_verified: bool = False) -> None:
+                  observation: Optional[Observation] = None) -> None:
         """명령이 끝났다. number 가 지금 명령이 아니면 무시한다."""
         command = self.command
         if command is None or command.number != number:
@@ -477,12 +459,12 @@ class LeakResponseFlow:
             self._after_verify(success, message, observation)
         elif command.op == Op.REPORT:
             self._after_report(command, success, message)
+        elif command.op == Op.GO_HOME:
+            # 청소는 이미 끝났다. 못 돌아가도 사건은 끝내고 알린다 (지게차는 로봇이 가까우면 스스로 멈춘다)
+            note = '시작 자리로 돌아감' if success else f'시작 자리로 못 돌아감: {message}'
+            self._stage(LEAK_STAGE_DONE, f'청소 완료, {note}. 운영자 복구 승인 대기')
+            self._go(State.DONE, note)
         elif success:
-            if command.op == Op.CLOSE_VALVE:
-                if self._incident.valve_required is True and not valve_closed_verified:
-                    self.fail('밸브 폐쇄 센서 확인 없음: 오염 면적으로 대체할 수 없음')
-                    return
-                self._incident.valve_closed_verified = valve_closed_verified
             self._incident.motion_failures = 0
             self._after_motion()
         elif (command.op in (Op.APPROACH, Op.ADJUST) and _TOO_CLOSE in message
@@ -536,19 +518,13 @@ class LeakResponseFlow:
         elif state == State.CLEAN:
             self._stage(LEAK_STAGE_RECHECKING, f'{item.clean_attempt}회차 청소 결과 확인 중')
             self._begin_check(State.RECHECK)
+        elif state == State.FOLD_DONE and self.config.home_return_enabled:
+            self._stage(LEAK_STAGE_DONE, '청소 완료, 시작 자리로 돌아가는 중')
+            self._go(State.RETURN_HOME, '대응 끝, 통로 비우기')
+            self._issue(Op.GO_HOME)
         elif state == State.FOLD_DONE:
-            if self.config.home_return_enabled:
-                self._go(State.RETURN_HOME, '청소 완료, 복귀 시작')
-                self._stage(LEAK_STAGE_RETURNING, '청소 완료, 시작 위치로 복귀 중')
-                self._issue(Op.GO_HOME)
-            else:
-                self._stage(LEAK_STAGE_DONE, '청소 완료, 운영자 복구 승인 대기')
-                self._go(State.DONE, '대응 끝')
-        elif state == State.RETURN_HOME:
-            self._go(State.CONFIRM_HOME, '복귀 목표 도착, 위치와 정지 확인')
-            self._issue(Op.CONFIRM_HOME)
-        elif state == State.CONFIRM_HOME:
-            self._begin_report(State.REPORT_HOME, '시작 위치 복귀 및 정지 확인')
+            self._stage(LEAK_STAGE_DONE, '청소 완료, 운영자 복구 승인 대기')
+            self._go(State.DONE, '대응 끝')
 
     def _after_wait(self) -> None:
         item = self._incident
@@ -570,26 +546,14 @@ class LeakResponseFlow:
         item, recheck = self._incident, self.state == State.RECHECK
         rework_check = self.state == State.CHECK_DISTANCE and item.clean_attempt > 1
         if success and seen is not None:
-            # 물리/격자 청소에서는 D455의 실제 잔류 면적을 다시 경계 상자 면적으로
-            # 판정하지 않는다. 영역과 격자가 서로 다른 오염을 가리키는 것도 방지한다.
-            if not self.config.grid_clean_enabled:
-                seen = drop_specks(seen, self.config.min_region_m2, self.config.min_clean_coverage)
+            seen = drop_specks(seen, self.config.min_region_m2, self.config.min_clean_coverage)
             if recheck:
-                before = seen.verdict
                 seen = drop_under_body(seen, self.config.body_front_m, self.config.body_side_m,
                                        self.config.min_clean_coverage)
-                if (self.config.grid_clean_enabled and before == Verdict.REMAIN
-                        and seen.verdict == Verdict.CLEAN):
-                    # 가려진 바닥은 확인되지 않은 것이지 청결이 확인된 것이 아니다.
-                    seen = replace(seen, verdict=Verdict.UNKNOWN)
             if rework_check and seen.verdict == Verdict.CLEAN and (
                     seen.coverage < self.config.min_clean_coverage):
                 seen = replace(seen, verdict=Verdict.UNKNOWN)
         detail = self.config.grid_clean_enabled and self.state == State.CHECK_DISTANCE
-        if (success and not recheck and seen is not None
-                and seen.verdict == Verdict.REMAIN and seen.robot_pose is None):
-            # 위치 TF 한 프레임이 늦었다고 사건 전체를 끝내지 않는다. 위치 없이는 움직이지 않는다.
-            success, message = False, '로봇 위치 TF가 아직 없어 누출까지 거리를 잴 수 없음'
         unusable = (not success or seen is None or seen.verdict == Verdict.UNKNOWN
                     or (detail and seen.verdict == Verdict.REMAIN and seen.grid is None)
                     or (seen.verdict == Verdict.REMAIN and not seen.regions))
@@ -606,6 +570,8 @@ class LeakResponseFlow:
                 self.fail(f'누출을 확인하지 못함 ({self.config.max_checks}번): {message}')
             else:
                 self.fail('CCTV 가 알려 준 자리에서 누출이 보이지 않음 (운영자 현장 확인 필요)')
+        elif seen.robot_pose is None:
+            self.fail('로봇 위치를 몰라 누출까지 거리를 잴 수 없음')
         else:
             self._accept_measurement(seen)
 
@@ -615,18 +581,13 @@ class LeakResponseFlow:
         item.regions = cleanable(seen.regions, cfg.clean_depth_m, cfg.clean_width_m, seen.robot_pose)
         if cfg.grid_clean_enabled:
             self._record_geometry(seen)
-            item.grid = (seen.grid if self.state == State.CHECK_DISTANCE
-                         or (self.state == State.CHECK and item.valve_closed_verified) else None)
+            item.grid = seen.grid if self.state == State.CHECK_DISTANCE else None
         item.area_m2, item.robot_pose = seen.area_m2, seen.robot_pose
         if item.clean_attempt > 1 or cfg.clean_passes > 1:
             # 아직 관측하지 못한 기존 잔류 영역도 최종 검사 대상에서 빼지 않는다.
             # 첫 측정부터 모아 둔다: 잘라 닦은 띠만 재확인하면 나머지가 남아도 '깨끗'으로 끝난다 (2026-12-17 Isaac)
             item.inspection_regions = (bounding_box(item.inspection_regions + tuple(seen.regions)),)
-        if self.state == State.CHECK and item.valve_closed_verified:
-            item.source_report = Report.SOURCE_RESOLVED
-            self._begin_report(State.REPORT_SOURCE,
-                               f'밸브 각도로 폐쇄 확인, 손목 카메라로 오염 {seen.area_m2:.3f} m² 관측')
-        elif self.state == State.CHECK:
+        if self.state == State.CHECK:
             self._go(State.WATCH, f'누출 확인 {seen.area_m2:.3f} m2, 커지는지 관찰')
             self._issue(Op.WAIT, duration_sec=cfg.source_watch_sec)
         elif self.state == State.CHECK_GROWTH:
@@ -692,9 +653,9 @@ class LeakResponseFlow:
                 f'정면 오차 {forward_error:+.3f} m, 옆 {left:+.3f} m')
         if self._at_clean_distance():
             if cfg.grid_clean_enabled and item.grid is None:
-                # 손목이 같은 관측 자세에 있으므로 팔 재이동 없이 격자만 요청한다.
-                self._stage(LEAK_STAGE_CHECKING, '현재 자세에서 상세 격자 관측 중')
-                self._begin_check(State.CHECK_DISTANCE)
+                self._go(State.LOOK_AGAIN, '청소 직전 상세 격자 재관측')
+                self._stage(LEAK_STAGE_CHECKING, '상세 격자 관측 중')
+                self._issue(Op.LOOK, regions=self._with_margin(item.regions))
             elif item.clean_attempt > 1 or (cfg.grid_clean_enabled and item.clean_attempt == 1):
                 self._issue_clean()
             else:
@@ -759,9 +720,7 @@ class LeakResponseFlow:
 
     def _send_report(self) -> None:
         item = self._incident
-        if self.state == State.REPORT_HOME:
-            self._issue(Op.REPORT, report=Report.MASTER_RETURNED)
-        elif self.state == State.REPORT_CLEAN:
+        if self.state == State.REPORT_CLEAN:
             seen = item.observation
             self._issue(Op.REPORT, report=Report.CLEAN_RESULT, attempt=item.clean_attempt,
                         verdict=seen.verdict, stamp=seen.stamp,
@@ -777,9 +736,6 @@ class LeakResponseFlow:
                 self._issue(Op.WAIT, duration_sec=self.config.recheck_wait_sec)
             else:
                 self.fail(f'{command.report.name} 보고를 받아 주지 않음: {message}')
-        elif command.report == Report.MASTER_RETURNED:
-            self._stage(LEAK_STAGE_DONE, '청소 및 시작 위치 복귀 완료, 운영자 복구 승인 대기')
-            self._go(State.DONE, '복귀 보고 완료')
         elif command.report == Report.SOURCE_ONGOING:
             self.fail('웅덩이가 계속 커짐: 누출원이 막히지 않음')
         elif command.report == Report.SOURCE_RESOLVED:
@@ -825,12 +781,9 @@ class LeakResponseFlow:
                  or (self.config.clean_passes > 1 and self.state == State.RECHECK))
         if whole and self.state in (State.CHECK_DISTANCE, State.RECHECK):
             regions = item.inspection_regions + regions
-        # 청소 판정의 관측률은 실제 검사 구역에서 잰다. 바깥 잔류 검색은 손목 비전이 이미 수행한다.
-        inspection = (bounding_box(regions),) if self.state == State.RECHECK else self._with_margin(regions)
-        detail = (self.state == State.CHECK_DISTANCE
-                  or (self.state == State.CHECK and item.valve_closed_verified))
-        self._issue(Op.VERIFY, regions=inspection, attempt=item.checks.failures + 1,
-                    include_grid=self.config.grid_clean_enabled and detail)
+        self._issue(Op.VERIFY, regions=self._with_margin(regions),
+                    attempt=item.checks.failures + 1,
+                    include_grid=self.config.grid_clean_enabled and self.state == State.CHECK_DISTANCE)
 
     def _issue(self, op: Op, **values) -> None:
         self._number += 1

@@ -15,13 +15,3 @@ bool safety_confirmed       # 공급·로봇 정지가 실제 관측으로 확�
 bool tie_unresolved         # 두 작업장 모두 15초 이내 동률
 string recovery_blocker     # 복구 승인을 막는 이유, 없으면 빈 값
 string reason               # 마지막 상태 전이 사유
-
-# 누출 대응 할당: 주기 상태에 포함하여 별도 토픽 수신 순서/유실에 의존하지 않는다.
-string leak_event_id
-string leak_event_source
-string leak_event_zone
-float64 leak_x_m
-float64 leak_y_m
-bool leak_valve_required
-string leak_valve_target
-uint32 leak_clean_attempt

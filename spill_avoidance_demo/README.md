@@ -1,0 +1,119 @@
+# ROKEY Final - CCTV 오염물 우회 주행 독립 데모
+
+기준: kjw2kmmmm-boop/A_2_Rokey / Final, 조회 tree 5d668700a3dbccf276c093753e2ca2c6dd085184.
+ROS 2 Jazzy, Isaac Sim 5.x. 테스트 코드만 저장소 루트의 spill_avoidance_demo/에 분리하였다. Final의 팀 소스/원본 YAML/RViz는 수정하지 않는다.
+**Isaac 테스트 전용. 실제 로봇에서 실행하지 말 것.** 실제 하드웨어/다른 ROS 그래프와 ROS_DOMAIN_ID를 분리한다.
+
+## 데모 순서
+
+1. 준비 위치 (3.1, 4.5, 0 rad)까지 기존 Nav2로 이동. 깨끗한 바닥에서 경로 계산.
+2. 목적지 (8.2, 4.5, 0 rad)로 이동. 최초 경로는 노란색으로 보존.
+3. N_3 탱크 앞 (6.5, 4.30) 2.9 m 이내에서 기존 /leak_scenario/inject 를 호출하여 실제 Isaac 유출을 발생시킨다.
+4. CCTV가 /leak_detector/spill 로 확인한 좌표만 가상 PointCloud2(빨간색)로 변환하고, Global/Local Costmap 양쪽의 독립 spill_demo_layer에 표시한다.
+5. CCTV 확인 또는 유출 위치에서 1.9m 이내로 접근했을 때 기존 FollowPath를 취소한다. 유출 진행 중이면 정지 상태에서 안정화 및 CCTV 범위 확정을 기다린다.
+6. 두 Costmap에서 치명 장애물(254) 반영 및 최초 경로와 오염 영역 간 충돌 여부를 확인한다. ComputePathToPose로 동일한 목적지까지 새 경로를 계산한다. 셀 여유를 포함한 보수적 차체 반경 검사에 통과할 때만 새 경로를 실행한다.
+7. 도착 검증 후 경로와 장애물이 RViz에 계속 남는다. 정지 상태에서 화면을 캡처한다.
+
+자동 재계획은 BT recovery에 맡기지 않고, ComputePathToPose + FollowPath 액션을 명시적으로 분리해 시연한다. 최초 경로/변경 경로를 비교하기 위함이다. 오염물이 CCTV에 확인되지 않거나 새 경로가 없으면 FAIL/STOP하고 성공으로 치지 않는다. 오염 탐지 실패를 GPS/Isaac 유출 실제 좌표로 대체하지 않는다. 예상 좌표는 누출 서비스 요청 타이밍과 지연 보호에만 쓴다.
+
+오염물이 자라면서 여러 CCTV 메시지를 받으면 event_id별 외곽을 합집합으로 유지한다. 임시 데모이므로 자동 해제/전체 costmap 초기화는 하지 않는다. 경로가 변경된 후 위험 범위가 경로를 침범하면 정지하며, 추가 재시도는 하지 않는다. 이 테스트는 하드웨어 안전 인증 시스템이 아니다.
+
+## 사전 준비
+
+- Final 브랜치를 빌드하고 Isaac에서 해당 창고 씬, Ridgeback/M0609, ROS 2 브리지(/clock, /odom, /tf, /scan, CCTV 영상 및 주행 명령 수신)를 실행 중이어야 한다.
+- Isaac 쪽에서 기존 leak_scenario.py 를 실행해야 한다: 창고+로봇 씬을 열고 Script Editor에서 `isaac_sim/scripts/leak_scenario.py` Run 후 Play. 이미 활성화되어 있으면 중복 실행하지 않는다.
+- 기존 주행 구동기/센서 브리지는 Final 브랜치의 dummy joint 방식이다. 물리 4륜 별도 브랜치용 구동기에 대해서는 이 launch를 그대로 사용해서는 안 된다.
+- 팀의 기존 `start_all.py`, `leak_response_isaac.launch.py`, Task Manager, 기존 Nav2/drive/vision/valve/cleaning 실행은 먼저 중지한다. 중복 노드 및 주행 명령을 금지한다.
+- 오염물이 없는 초기 씬에서 시작하며 팔을 접은 정지 상태로 두고 지게차를 구동하지 않는다.
+- ROS_DOMAIN_ID, DDS 설정은 Isaac과 ROS 측이 일치해야 한다. 다른 로봇과 분리된 시뮬레이션 도메인인지 확인한다.
+- RViz에서 AMCL 위치와 실제 Isaac 로봇 위치, 스캔/맵 정합 확인. 기본 초기 위치 1.0, 6.0, yaw 0은 Final 원래 launch와 동일하지만, **실제 현재 map pose가 다르면 명령에서 초기 위치를 수정해야 한다.** 이 테스트는 초기 위치에 odom을 더하지 않는다.
+
+## 실행
+
+이 브랜치는 Final 기반의 독립 데모 브랜치이며 ZIP을 별도로 풀 필요가 없다. 기존 작업 디렉터리를 덮어쓰지 않도록 새 폴더에 복제한다.
+
+```bash
+git clone --branch '김창균_packages' --single-branch https://github.com/kjw2kmmmm-boop/A_2_Rokey.git "$HOME/ROKEY_spill_demo"
+cd "$HOME/ROKEY_spill_demo"
+source /opt/ros/jazzy/setup.bash
+# 처음 빌드하거나 의존성이 변경된 경우 (필요 시 rosdep으로 누락 의존성 확인)
+colcon build --symlink-install --packages-select solvent_interfaces solvent
+source install/setup.bash
+```
+
+이미 이 브랜치를 별도 체크아웃했다면 저장소 루트에서 `git pull --ff-only` 후 위 빌드 명령을 실행한다. 다른 브랜치에서 만든 install을 재사용하지 않는다.
+
+아래 REPO는 실제 복제한 경로에 맞춘다.
+```bash
+source /opt/ros/jazzy/setup.bash
+export REPO="$HOME/ROKEY_spill_demo"
+source "$REPO/install/setup.bash"
+export DEMO="$REPO/spill_avoidance_demo"
+```
+
+터미널 1: 주행 시스템과 RViz만 실행
+```bash
+ros2 launch "$DEMO/spill_demo.launch.py" repo_dir:="$REPO" \
+  initial_x:=1.0 initial_y:=6.0 initial_yaw:=0.0 speed:=0.15
+```
+- 별도 임시 Nav2 YAML과 RViz 설정을 생성한다.
+- 기존 scan adapter, drive, Nav2, master_status, leak_detector, leak_scenario와 RViz만 실행.
+- 전체 프로젝트와 동시 실행하지 않는다.
+- RViz에서 지도, 로봇 위치, 라이다가 맞는지 먼저 확인한다.
+- CCTV 로그가 정상 배경을 학습하고 모니터링을 시작할 때까지 기다린다.
+- `ros2 topic echo /sim/leak_state --once` 에서 active:false 확인.
+
+터미널 2: 위 환경 setup 명령을 반복 실행하고 이동 데모 시작
+```bash
+python3 "$DEMO/run_demo.py" --repo "$REPO" --execute
+```
+기본값이 맵 또는 실제 로봇 위치에 맞지 않으면 다음처럼 조정한다 (각 yaw 단위 rad).
+```bash
+python3 "$DEMO/run_demo.py" --repo "$REPO" --execute \
+  --start 3.1 4.5 0.0 --goal 8.2 4.5 0.0 \
+  --tank N_3 --diameter 1.0 \
+  --trigger-distance 2.9 --guard-distance 1.9
+```
+기본 start/goal은 Final의 북쪽 순찰 라인에 맞춰 선정한 시연 후보 좌표이며 실제 지도에서 주행 가능성을 테스트해야 한다. 최초 경로에서 예상 유출 위치를 지나지 않으면 조건 변경 후 다시 실행한다. 시작 준비 이동은 실제 AMR이 시작점에 도달할 때까지 수행된다. 느린 시뮬레이션에서는 --motion-timeout, --detect-timeout을 늘린다.
+
+## RViz 화면
+
+| 표시 | 토픽 |
+|---|---|
+| 노란색 BEFORE (유출 전 전체 경로) | /spill_demo/before |
+| 초록색 AFTER (우회 경로) | /spill_demo/after |
+| 하늘색 ACTUAL (시연 구간 실제 map 위치 추적) | /spill_demo/actual |
+| 붉은 영역/반투명 안전 여유 (CCTV 검출) | /spill_demo/markers |
+| 가상 장애물 점구름 | /spill_demo/obstacle_cloud |
+| Global Costmap | /global_costmap/costmap |
+| Local Costmap | /local_costmap/costmap |
+| DWB local plan | /local_plan |
+
+확인 명령:
+```bash
+ros2 topic echo /leak_detector/spill --once
+ros2 topic info /spill_demo/obstacle_cloud
+ros2 topic info /global_costmap/costmap_raw
+ros2 topic info /local_costmap/costmap_raw
+```
+RViz에서 TopDownOrtho/Z축 상단 시점으로 보고, Global Costmap과 Local Costmap을 필요에 따라 토글한다. BEFORE와 AFTER를 동시에 켜면 같은 목적지로 우회한 것을 보여줄 수 있다. 기존 /plan은 새로 계산된 최근 Nav2 경로이며 저장된 경로와 겹칠 수 있어 화면 정리 시 끈다.
+
+## 종료 / 재시험
+
+1. PASS 또는 FAIL/STOP 로그 및 정지를 확인한다. 취소 실패 등 정지가 확인되지 않으면 즉시 Isaac을 Pause한다.
+2. 터미널 2에서 Ctrl+C. 오염물 가상 장애물은 데모용 Costmap에 남을 수 있으므로 새 주행을 시작하지 않는다.
+3. 실제 오염물 제거가 필요하면 주행이 완전히 정지하고 터미널 1이 살아 있는 상태에서 기존 시뮬레이션 서비스 사용:
+```bash
+ros2 service call /leak_scenario/clear std_srvs/srv/Trigger '{}'
+```
+4. 터미널 1 Ctrl+C로 모든 테스트 Nav2/감지 노드와 RViz를 종료한다. 깨끗한 초기 씬/위치에서 다시 시작한다. 팀 원본의 지도나 USD 씬에 저장하지 않는다.
+
+## 검증 / 제한
+
+- Python 구문 컴파일, 오프라인 기하 및 설정 테스트 5건 통과.
+- 실제 Final YAML 및 RViz 설정을 읽어 두 costmap에 spill_demo_layer를 추가하고 RViz 디스플레이가 9→14개로 생성됨을 확인했다.
+- ROS Jazzy 런타임, Isaac Sim, 실제 지도 주행 테스트는 이 작성 환경에 없어 아직 수행하지 못했다. action/QoS/장애물 송수신/유출 성장 시간/좌표 정합은 현장 시험이 필요하다.
+- 기존 AMCL/NAV/drive/vision을 재사용하고 팀의 GitHub 파일은 변경하지 않았다.
+- 0.10m 가상 장애물 여유, 0.15m/s 속도, 1.9m 가드 거리는 시뮬레이션 초기 튜닝값이며 실제 환경 안전거리 보증값이 아니다.
+- Costmap 반영 확인은 global의 각 오염 영역 중심 및 local에서 확인 가능한 영역 중심의 lethal 값 검사이다. 경로는 별도로 전체 구간과 패딩한 검출 영역 사이의 보수적인 원형 차체 간섭 검사를 수행한다.
+- NavFn과 DWB를 그대로 쓰며 계획 실패, 시야 가림, 위치 오차, 감지 지연으로 데모 실패 가능성이 있다. 실패 시 허용치 완화나 오염 장애물 해제 대신 먼저 원인을 확인한다.

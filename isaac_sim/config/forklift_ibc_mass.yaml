@@ -1,0 +1,5 @@
+# 지게차 풀사이클(forklift_full_cycle.attach)에서 IBC 질량 고정 (사용자 결정 2026-12-18: 리프트 힘으로
+# 60 kg 탱크를 못 들면, 차 있든 비었든 모든 IBC 를 60 kg 으로 고정해 시연한다).
+# null 이면 끈다 (에셋 질량 그대로). 실행 중 stage 의 session layer 에만 적용하고 에셋 파일은 저장하지 않는다.
+# 주입 표시와 DB 재고는 관측한 주입량을 그대로 쓴다 (질량 고정과 무관).
+fixed_ibc_mass_kg: null

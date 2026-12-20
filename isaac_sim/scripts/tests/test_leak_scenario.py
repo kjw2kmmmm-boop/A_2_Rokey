@@ -47,7 +47,9 @@ def test_physical_head_adapter_passes_rectangle_and_scenario_rate():
     controller = SimpleNamespace(floor=None, begin_head_cleaning=lambda *args: calls.append(args))
     spill = s.CleanerSpill(SimpleNamespace(controller=controller))
     spill.begin_head_cleaning(1.0, 2.0, .24, .07, .5, .004)
-    assert calls == [(1.0, 2.0, .24, .07, .5, s.CLEAN_DEPTH_RATE_MPS)]
+    assert calls == [(1.0, 2.0, .24, .07, .5, s.CLEAN_DEPTH_RATE_MPS, 0.0)]
+    spill.begin_head_cleaning(1.0, 2.0, .24, .07, .5, .004, leave_fraction=0.1)
+    assert calls[-1][-1] == 0.1
 
 
 def test_configure_jet_spill_model_ellipse_angle_and_clean():
@@ -76,7 +78,7 @@ def test_configure_jet_spill_model_ellipse_angle_and_clean():
         model.step()
     assert len(model.born) == 0
 
-    # -45 deg (inside -33..-90) emits droplets and fills the preset ellipse
+    # -45 deg (inside -33..-90) emits droplets and grows within ellipse
     model.lever_angle_deg = -45.0
     for _ in range(80):
         model.step()
@@ -96,180 +98,77 @@ def test_configure_jet_spill_model_ellipse_angle_and_clean():
     assert after < before
 
 
-def test_frozen_spill_advances_only_when_cleaning(monkeypatch):
-    """분출도 물 튀김도 없이 청소 헤드가 누출 일부를 닦을 수 있다."""
+def _stopped_puddle(depth_m=0.0005):
+    """밸브가 잠겨 새지 않고 방울도 없는, 다 퍼진 웅덩이."""
     import sys
-    from types import ModuleType, SimpleNamespace
-
-    import jet_spill_live as jet
-
-    pxr = ModuleType('pxr')
-    pxr.Gf = pxr.UsdGeom = None
-    monkeypatch.setitem(sys.modules, 'pxr', pxr)
-    controller = jet.JetSpillController.__new__(jet.JetSpillController)
-    controller.model = SimpleNamespace(born=[], splashes=[], tick=0)
-    controller.floor = SimpleNamespace(z=0.0)
-    controller.root = SimpleNamespace(GetAttribute=lambda _: SimpleNamespace(Get=lambda: False))
-    controller.bottom_handle = None
-    controller.accumulator = 0.0
-    controller.draw = lambda: None
-    s.configure_jet_spill_model(controller, (4.8, 2.7), 1.0, jet)
-    model = controller.model
-    model.frozen = True
-    model.h[model.wettable] = s.PUDDLE_DEPTH_M
-
-    before = s.wet_size(model, s.SPILL_THRESHOLD_M, s.SPILL_CELL_M)[1]
-    controller.advance(jet.STEP)
-    assert model.tick == 0
-    controller.begin_head_cleaning(4.8, 2.7, 0.25, 0.15, 0.0, s.CLEAN_DEPTH_RATE_MPS)
-    controller.advance(jet.STEP)
-    after = s.wet_size(model, s.SPILL_THRESHOLD_M, s.SPILL_CELL_M)[1]
-    assert 0.0 < after < before
-
-
-def test_gradual_spill_keeps_emitting_at_size_limit_until_valve_closes():
-    """고정 웅덩이를 만든 뒤에도 밸브가 잠길 때까지 분출한다."""
-    import math
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
-    scenario = s.LeakScenario.__new__(s.LeakScenario)
-    scenario.growing = True
-    scenario.valve_opened = False
-    scenario.valve_open_elapsed = 0.0
-    scenario.valve_open_deadline = math.inf
-    scenario.valve_id = 'IBC_South_2_Outlet'
-    scenario.jet_speed = 1.0
-    scenario.jet_spill_live = SimpleNamespace(STEP=0.01)
-    scenario.controller = Mock()
-    scenario.controller.model = SimpleNamespace(target_reached=False, born=[])
-    scenario._size = lambda: (0.495, 0.154)
-    scenario.controller.advance.side_effect = lambda _dt: setattr(
-        scenario.controller.model, "target_reached", True)
-    valve = SimpleNamespace(angle_rad=lambda _: math.radians(valve.degrees), degrees=10.0)
-    scenario._valve = lambda: (SimpleNamespace(_body_world=None), valve)
-
-    scenario._advance_leak(0.02)
-    scenario.controller.advance.assert_not_called()
-    valve.degrees = 90.0
-    scenario._advance_leak(0.02)
-    assert scenario.valve_opened and scenario.growing and scenario.controller.model.target_reached
-    scenario.controller.resolve.assert_not_called()
-    scenario._advance_leak(0.02)
-    assert scenario.controller.advance.call_count == 2
-    valve.degrees = 5.0
-    scenario._advance_leak(0.02)
-    assert not scenario.growing and scenario.stop_reason == 'valve_closed'
-    scenario.controller.resolve.assert_called_once()
-
-
-
-@pytest.mark.parametrize('seed,rate', [(0, 15), (410, 45), (313, 90)])
-def test_fixed_puddle_does_not_grow_or_refill_while_emitting(seed, rate):
     from types import SimpleNamespace
 
-    import jet_spill_live as jet
+    assets = str(Path(__file__).resolve().parents[2] / 'assets' / 'contamination')
+    if assets not in sys.path:
+        sys.path.insert(0, assets)
+    import jet_spill_live
 
     floor = SimpleNamespace(z=0.0, contains=lambda x, y: True)
-    model = jet.JetSpillModel(floor, seed=seed)
-    ctrl = SimpleNamespace(model=model, floor=floor)
-    s.configure_jet_spill_model(ctrl, (4.8, 2.7), s.FIXED_PUDDLE_LENGTH_M, jet)
-    model.emitter, model.lever_angle_deg, model.leaking = (4.8, 1.52, 0.462), -90, True
-    model.rate = rate
-    for _ in range(100):
-        model.step()
-    assert model.target_reached
-    assert np.array_equal(model.h, np.where(model.wettable, np.float32(s.PUDDLE_DEPTH_M), 0))
-    assert s.wet_size(model, s.SPILL_THRESHOLD_M, s.SPILL_CELL_M)[0] == pytest.approx(0.495)
+    model = SimpleNamespace(
+        rate=25, tick=0, lever_angle_deg=0.0, leaking=False, _amount=0.0,
+        emitter=(4.8, 1.52, 0.462), born=[], splashes=[], floor=floor,
+        rng=np.random.default_rng(0),
+        _fall_time=lambda z0: np.sqrt(2.0 * max(z0, 0.01) / jet_spill_live.GRAVITY),
+    )
+    drawn = []
+    ctrl = SimpleNamespace(model=model, floor=floor, draw=lambda: drawn.append(1))
+    s.configure_jet_spill_model(ctrl, (4.8, 2.7), 1.0, jet_spill_live)
+    model.h[model.wettable] = depth_m
+    model.frozen = True
+    return ctrl, jet_spill_live, drawn
 
-    puddle = model.h.copy()
+
+def test_cleaning_works_after_leak_stopped():
+    """누출이 멈춰 advance 가 step 을 안 돌려도 청소는 지워져야 한다 (예전엔 하나도 안 지워졌다)."""
+    from types import SimpleNamespace
+
+    ctrl, jet, drawn = _stopped_puddle()
+    scenario = SimpleNamespace(controller=ctrl, jet_spill_live=jet)
+    before = float(ctrl.model.h.sum())
+    ctrl.begin_head_cleaning(4.8, 2.7, 2.0, 2.0, 0.0, 0.05)
+    s.LeakScenario._step_cleaning(scenario, 0.5)
+    assert float(ctrl.model.h.sum()) < before * 0.5
+    assert drawn
+
+
+def test_extractor_leaves_tenth_and_mop_clears_it():
+    """흡입기는 젖은 넓이의 약 10% 를 얼룩으로 남기고, 대걸레가 그 얼룩을 닦는다."""
+    ctrl, jet, _ = _stopped_puddle()
+    model = ctrl.model
+    wet0 = np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M)
+    ctrl.begin_head_cleaning(4.8, 2.7, 2.0, 2.0, 0.0, 0.05, 0.10)
     for _ in range(400):
         model.step()
-    assert model.born and np.array_equal(model.h, puddle)
-
-    ctrl.begin_head_cleaning(4.8, 2.7, 0.20, 0.15, 0.0, 0.05)
-    model.step()
-    ctrl.end_cleaning()
-    cleaned = model.h.copy()
-    assert 0 < np.count_nonzero(cleaned) < np.count_nonzero(puddle)
+    left = np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M)
+    assert 0.07 * wet0 <= left <= 0.13 * wet0
+    # 가운데 한 덩어리: 남은 칸이 모두 누출 가운데 가까이 있다
+    rows, cols = np.nonzero(model.h >= s.SPILL_THRESHOLD_M)
+    wet_rows, wet_cols = np.nonzero(model.h_start > s.SPILL_THRESHOLD_M)
+    assert abs(rows.mean() - wet_rows.mean()) <= 1 and abs(cols.mean() - wet_cols.mean()) <= 1
+    disc = np.sqrt(left / np.pi) + 1.5            # 같은 칸 수의 원 반지름 (칸)
+    assert np.hypot(rows - rows.mean(), cols - cols.mean()).max() <= disc
+    for _ in range(100):           # 흡입기가 다시 지나가도 얼룩은 그대로
+        model.step()
+    assert np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M) == left
+    ctrl.begin_head_cleaning(4.8, 2.7, 2.0, 2.0, 0.0, 0.05, 0.0)
     for _ in range(100):
         model.step()
-    assert np.array_equal(model.h, cleaned)
+    assert np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M) == 0
 
 
-@pytest.mark.parametrize(
-    'severity, diameter_m, fixed_length, expected',
-    [('Medium', 1.0, None, 0.50), ('Strong', 0.2, 0.45, 0.45),
-     ('Instant', 1.0, 0.50, 1.0)],
-)
-def test_spawn_selects_fixed_size_only_for_gradual_mode(severity, diameter_m, fixed_length, expected):
-    import json
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
-    scenario = s.LeakScenario.__new__(s.LeakScenario)
-    scenario.controller = None
-    scenario._spawn, scenario._fill, scenario._publish = Mock(), Mock(), Mock()
-    command = {'id': 'test', 'action': 'spawn', 'x': 4.8, 'y': 2.7,
-               'diameter_m': diameter_m, 'tank_id': 'S_2', 'severity': severity}
-    if fixed_length is not None:
-        command['fixed_puddle_length_m'] = fixed_length
-    scenario._on_command(SimpleNamespace(data=json.dumps(command)))
-    scenario._spawn.assert_called_once_with(4.8, 2.7, expected, tank_id='S_2')
-    assert scenario._fill.called == (severity == 'Instant')
-    scenario._publish.assert_called_once_with('test', True, '')
-
-
-@pytest.mark.parametrize('jet_speed', [0.35, 1.0, 2.0])
-def test_puddle_expands_during_droplet_fall_at_a_fixed_simulation_rate(jet_speed):
+def test_finish_by_mop_clears_what_is_left():
+    """밀대 회차가 끝나면 줄 밖에 남은 칸까지 지운다."""
     from types import SimpleNamespace
 
-    import jet_spill_live as jet
-
-    floor = SimpleNamespace(z=0.0)
-    model = jet.JetSpillModel(floor)
-    ctrl = SimpleNamespace(model=model, floor=floor)
-    s.configure_jet_spill_model(ctrl, (4.8, 2.7), s.FIXED_PUDDLE_LENGTH_M, jet)
-    model.emitter, model.lever_angle_deg, model.leaking = (4.8, 1.52, 0.462), -90, True
-    model.puddle_step_sec = jet.STEP / jet_speed
-    wet_areas = []
-    first_droplet_tick = None
-    partially_wet_while_airborne = False
-
-    for _ in range(250):
-        model.step()
-        if model.born and first_droplet_tick is None:
-            first_droplet_tick = model.tick
-        if first_droplet_tick is not None:
-            wet_areas.append(np.count_nonzero(model.h))
-            # 첫 방울이 바닥에 닿기 전에도 중간 크기의 웅덩이가 보인다.
-            if (model.tick - first_droplet_tick) * jet.STEP < model._fall_time(model.emitter[2]):
-                partially_wet_while_airborne |= 0 < wet_areas[-1] < np.count_nonzero(model.wettable)
-        if model.target_reached:
-            break
-
-    assert partially_wet_while_airborne and model.target_reached
-    assert wet_areas == sorted(wet_areas)
-    assert len(set(wet_areas)) > 3
-    elapsed = len(wet_areas) * model.puddle_step_sec
-    assert s.PUDDLE_GROWTH_SEC - 1e-9 <= elapsed < s.PUDDLE_GROWTH_SEC + model.puddle_step_sec + 1e-9
-    assert wet_areas[-1] == np.count_nonzero(model.wettable)
-
-
-@pytest.mark.parametrize('angle_deg, emitting', [(25.0, False), (33.0, True), (60.0, True)])
-def test_leak_display_matches_emission_threshold(angle_deg, emitting):
-    import json
-    from types import SimpleNamespace
-
-    scenario = s.LeakScenario.__new__(s.LeakScenario)
-    scenario.controller = SimpleNamespace(model=SimpleNamespace(target_reached=True))
-    scenario.growing, scenario.valve_opened = True, True
-    scenario.valve_id, scenario.valve_angle_deg = 'IBC_North_2_Outlet', angle_deg
-    scenario.stop_reason, scenario.center = '', (4.8, 4.3)
-    scenario._size = lambda: (.495, .1557)
-    messages = []
-    scenario._string = lambda data: json.loads(data)
-    scenario.publisher = SimpleNamespace(publish=messages.append)
-    scenario._publish()
-    assert messages[0]['leaking'] is emitting
-    assert messages[0]['stop_reason'] == ''
+    ctrl, _jet, _ = _stopped_puddle()
+    cleared = []
+    scenario = SimpleNamespace(controller=ctrl, _clear=lambda: cleared.append(1))
+    s.LeakScenario.finish_by_mop(scenario)
+    assert cleared == [1]
+    s.LeakScenario.finish_by_mop(SimpleNamespace(controller=None, _clear=lambda: cleared.append(2)))
+    assert cleared == [1]

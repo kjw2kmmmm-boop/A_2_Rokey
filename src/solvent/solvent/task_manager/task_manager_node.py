@@ -32,6 +32,7 @@ task_manager_node: 1차 통합 중앙 지휘 노드.
   config/task_manager.yaml 의 값 전체 + tick_period_sec, frame_id, run_id,
   leak_region_half_size_m (JSON 이벤트의 점 위치를 사각형으로 바꿀 때 반경, m),
   clock_stall_timeout_sec(2.0), clock_rewind_tolerance_sec(1.0), fallback_repeat_sec(1.0)
+  trial_map_frame(false): n1_delivery_trial 에서 frame_id:=map 허용 (지게차 + 마스터 로봇 통합 실행)
 
 안전
   - 응답·액션 결과만으로 정지를 판단하지 않는다. 정지는 상태 토픽 관측으로 감독기가 확인한다.
@@ -183,12 +184,16 @@ class TaskManagerNode(Node):
         self._n1_delivery_trial = self.declare_parameter('n1_delivery_trial', False).value
         self._allow_empty_valve_target = bool(
             self.declare_parameter('allow_empty_valve_target', False).value)
-        self._require_master_return = self.declare_parameter('require_master_return', False).value
         slots_file = 'facility_slots_team_trial.yaml' if self._n1_delivery_trial else FACILITY_SLOTS_FILE
         self._slots = load_facility_slots(share / slots_file)
         default_frame = self._slots['A'].frame_id if self._n1_delivery_trial else 'map'
         self.frame_id = self.declare_parameter('frame_id', default_frame).value
-        if self._n1_delivery_trial and self.frame_id != default_frame:
+        # 지게차 + 마스터 로봇 통합 실행: 누출 위치·청소 영역이 map 으로 온다. 그 씬은 map 과 Isaac /World 의
+        # 원점·축이 같아서(로봇 시작 자리·누출 자리가 같은 수로 맞음) map 을 그대로 허용한다. 지게차 명령의
+        # 좌표계는 칸 설정 파일(facility_slots_team_trial.yaml)의 것을 그대로 쓴다.
+        trial_map_frame = bool(self.declare_parameter('trial_map_frame', False).value)
+        if (self._n1_delivery_trial and self.frame_id != default_frame
+                and not (trial_map_frame and self.frame_id == 'map')):
             raise ValueError('N_1 시험은 팀 Isaac 씬 좌표계와 일치해야 합니다.')
         self.half_size_m = float(self.declare_parameter('leak_region_half_size_m', 0.3).value)
         tick_sec = float(self.declare_parameter('tick_period_sec', 0.1).value)
@@ -269,8 +274,7 @@ class TaskManagerNode(Node):
             self.core = TaskManagerCore(
                 self.run_id, self._config, self._slots, now,
                 self.frame_id, n1_delivery_trial=self._n1_delivery_trial,
-                allow_empty_valve_target=self._allow_empty_valve_target,
-                require_master_return=self._require_master_return)
+                allow_empty_valve_target=self._allow_empty_valve_target)
         return self.core is not None
 
     def _now(self) -> float:
@@ -708,18 +712,7 @@ class TaskManagerNode(Node):
             leak_phase=status.leak_phase, incident_id=status.incident_id,
             dispatch_allowed=status.dispatch_allowed, safety_confirmed=status.safety_confirmed,
             tie_unresolved=status.tie_unresolved, recovery_blocker=status.recovery_blocker,
-            reason=status.reason,
-            leak_valve_required=status.leak_valve_required,
-            leak_valve_target=status.leak_valve_target,
-            leak_clean_attempt=status.leak_clean_attempt)
-        origin = status.leak_event
-        if origin is not None:
-            msg.leak_event_id = origin.event_id
-            msg.leak_event_source = origin.camera_id
-            msg.leak_event_zone = origin.zone
-            box = origin.regions[0]
-            msg.leak_x_m = (box.x_min_m + box.x_max_m) / 2.0
-            msg.leak_y_m = (box.y_min_m + box.y_max_m) / 2.0
+            reason=status.reason)
         msg.header.stamp = self.get_clock().now().to_msg()
         self.status_pub.publish(msg)
 

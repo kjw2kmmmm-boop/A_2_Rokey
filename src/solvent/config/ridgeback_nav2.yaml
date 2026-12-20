@@ -168,13 +168,13 @@ controller_server:
       plugin: dwb_core::DWBLocalPlanner
       debug_trajectory_details: false
       # 2026-12-17 0.2 → 0.35 m/s, 0.4 → 0.6 rad/s: 옆 정지점까지 120 s 안에 못 갔다
-      min_vel_x: -0.45
-      min_vel_y: -0.45
-      max_vel_x: 0.45
-      max_vel_y: 0.45
-      max_vel_theta: 0.65
+      min_vel_x: -0.35
+      min_vel_y: -0.35
+      max_vel_x: 0.35
+      max_vel_y: 0.35
+      max_vel_theta: 0.6
       min_speed_xy: 0.0
-      max_speed_xy: 0.45
+      max_speed_xy: 0.35
       min_speed_theta: 0.0
       acc_lim_x: 0.5
       acc_lim_y: 0.5
@@ -217,7 +217,7 @@ local_costmap:
   local_costmap:
     ros__parameters:
       use_sim_time: true
-      footprint_padding: 0.02
+      footprint_padding: 0.01
       update_frequency: 5.0
       publish_frequency: 2.0
       global_frame: odom
@@ -227,7 +227,7 @@ local_costmap:
       height: 6
       resolution: 0.05
       transform_tolerance: 0.3
-      footprint: '[[0.466, 0.395], [0.466, -0.395], [-0.466, -0.395], [-0.466, 0.395]]'
+      footprint: '[[0.50, 0.43], [0.50, -0.43], [-0.50, -0.43], [-0.50, 0.43]]'
       always_send_full_costmap: true
       plugins:
       - static_layer
@@ -262,12 +262,12 @@ global_costmap:
   global_costmap:
     ros__parameters:
       use_sim_time: true
-      footprint_padding: 0.02
+      footprint_padding: 0.01
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
-      footprint: '[[0.466, 0.395], [0.466, -0.395], [-0.466, -0.395], [-0.466, 0.395]]'
+      footprint: '[[0.50, 0.43], [0.50, -0.43], [-0.50, -0.43], [-0.50, 0.43]]'
       resolution: 0.05
       plugins:
       - static_layer

@@ -1,0 +1,31 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = """1차 통합 시연 최종 조립 씬 (2026-12-18 확정). 시연 시험은 이 씬만 연다.
+
+    구성 (기존 에셋 파일은 바꾸지 않고 참조만 한다):
+      - ridgeback_m0609_navigation.usda : 창고 v1 12 m x 7 m (solvent_warehouse.usda) + 마스터 로봇
+      - forklift_navigation_review.usda </World/Forklift> : 지게차 (NVIDIA ForkliftB 원격 참조, 인터넷 필요)
+    시연 전용 값:
+      - 지게차 시작 자세: 몸통 (2.4, 3.5) m, 서쪽 (isaac_sim/config/forklift_initial.yaml,
+        src/solvent/config/demo_sequence.yaml lift_initial_* 와 같아야 한다).
+        지게차 전방은 몸통 로컬 -X 라 서쪽은 rotateZ 0, 동쪽은 180 이다 (기존 씬의 -90 = 북쪽).
+        서쪽인 이유: 마스터 라이다가 낮은 포크를 못 봐서 포크를 마스터 통로 반대로 둔다 (12-18 Isaac, 성우님).
+    다른 씬(solvent_warehouse.usda, ridgeback_m0609_navigation.usda 등)은 시연 시험에 쓰지 않는다."""
+    metersPerUnit = 1
+    subLayers = [
+        @./ridgeback_m0609_navigation.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "World"
+{
+    def Xform "Forklift" (
+        prepend references = @./forklift_navigation_review.usda@</World/Forklift>
+    )
+    {
+        double3 xformOp:translate = (2.4, 3.5, 0.03)
+        float xformOp:rotateZ = 0
+    }
+}

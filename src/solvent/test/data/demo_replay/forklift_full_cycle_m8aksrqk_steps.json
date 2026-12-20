@@ -1,0 +1,128 @@
+{
+ "source": {
+  "path": "~/fd_trials/logs_108_1217/forklift_full_cycle_tmp/full-cycle-forklift-m8aksrqk.jsonl",
+  "sha256": "30770a9ab74a216eadc5259ee8004f8f61dd1d0072649f3ea5262eb49c6853d8",
+  "lines": 57,
+  "first_line_wall_time": 1797509932.159,
+  "last_sim_s": 188.12,
+  "machine": "108 (IsaacSim08), 2026-12-17 full-cycle run, sim/full-sequence forklift_full_cycle.py",
+  "extraction": "vehicle_still rows whose reason is a ForkliftStep action = that step completed; start = previous completion. Other fields dropped."
+ },
+ "notes": [
+  "첫 drive 의 시작은 로그 앞(34.4 s 이전)이라 start_sim_s 없음 -> 재생은 설정 기본 시간을 쓴다(합성).",
+  "N_2 insert_forks 이후는 로그가 188.1 s 에서 끝나 없음 -> 재생은 N_1 같은 동작 시간을 재사용한다(합성).",
+  "drive 의 소요에는 회전·차로 주행이 포함된다."
+ ],
+ "steps": [
+  {
+   "line": 3,
+   "action": "drive",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 35.13,
+   "start_sim_s": null,
+   "axle_xy_m": [
+    3.1,
+    4.15
+   ]
+  },
+  {
+   "line": 7,
+   "action": "align_pickup",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 39.17,
+   "start_sim_s": 35.13,
+   "axle_xy_m": [
+    3.1,
+    4.15
+   ]
+  },
+  {
+   "line": 12,
+   "action": "insert_forks",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 46.71,
+   "start_sim_s": 39.17,
+   "axle_xy_m": [
+    3.1,
+    5.259
+   ]
+  },
+  {
+   "line": 16,
+   "action": "lift",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 50.83,
+   "start_sim_s": 46.71,
+   "axle_xy_m": [
+    3.1,
+    5.259
+   ]
+  },
+  {
+   "line": 29,
+   "action": "drive",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 111.96,
+   "start_sim_s": 50.83,
+   "axle_xy_m": [
+    10.515,
+    3.466
+   ]
+  },
+  {
+   "line": 34,
+   "action": "align_dropoff",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 123.71,
+   "start_sim_s": 111.96,
+   "axle_xy_m": [
+    10.398,
+    5.261
+   ]
+  },
+  {
+   "line": 38,
+   "action": "lower",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 127.75,
+   "start_sim_s": 123.71,
+   "axle_xy_m": [
+    10.398,
+    5.26
+   ]
+  },
+  {
+   "line": 42,
+   "action": "withdraw_forks",
+   "ibc_prim": "/World/IBC/Storage/North_1/Base",
+   "done_sim_s": 134.08,
+   "start_sim_s": 127.75,
+   "axle_xy_m": [
+    10.388,
+    3.57
+   ]
+  },
+  {
+   "line": 52,
+   "action": "drive",
+   "ibc_prim": "/World/IBC/Storage/North_2/Base",
+   "done_sim_s": 184.04,
+   "start_sim_s": 134.08,
+   "axle_xy_m": [
+    4.559,
+    3.592
+   ]
+  },
+  {
+   "line": 56,
+   "action": "align_pickup",
+   "ibc_prim": "/World/IBC/Storage/North_2/Base",
+   "done_sim_s": 188.04,
+   "start_sim_s": 184.04,
+   "axle_xy_m": [
+    4.559,
+    3.593
+   ]
+  }
+ ]
+}

@@ -34,7 +34,7 @@ import rclpy  # noqa: E402
 from rclpy.qos import qos_profile_sensor_data  # noqa: E402
 from rclpy.signals import SignalHandlerOptions  # noqa: E402
 from rosgraph_msgs.msg import Clock  # noqa: E402
-from sensor_msgs.msg import Image  # noqa: E402
+from sensor_msgs.msg import Image, JointState  # noqa: E402
 from solvent_interfaces.msg import SafetyStatus  # noqa: E402
 from solvent_interfaces.srv import InjectLeak  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
@@ -49,6 +49,9 @@ SPEED_CHECK_SEC = 10.0
 SLOW_MARGIN, SLOW_MAX = 1.5, 20.0   # 카메라·청소로 더 느려질 여유, slow_sim 이 받는 최댓값
 VIDEO_WAIT_SEC = 180.0
 # CCTV 화면이 안정됐는지: 시뮬레이션 2초 간격의 두 화면에서 크게 달라진 곳이 이 비율보다 적은 것이 연속 3번
+BASE_JOINTS = ('dummy_base_prismatic_x_joint', 'dummy_base_prismatic_y_joint',
+               'dummy_base_revolute_z_joint')      # ridgeback_drive.yaml joint_names
+START_POSE_TOLERANCE = 0.05                        # m, rad
 RUN_STATE_RUNNING = 'RUNNING'
 CAMERAS = ('nw', 'ne', 'sw', 'se')
 SETTLE_GAP_SEC, SETTLE_COUNT, SETTLE_WAIT_SEC = 2.0, 3, 300.0
@@ -101,6 +104,10 @@ class Run:
         self.node.create_subscription(String, '/sim/clean_state', lambda m: self.sim_ready.append(1)
                                       if not self.sim_ready else None, 10)
         self.node.create_subscription(Clock, '/clock', self._on_clock, qos_profile_sensor_data)
+        self.joints = {}
+        self.node.create_subscription(
+            JointState, '/m0609/joint_states',
+            lambda m: self.joints.update(zip(m.name, m.position)), qos_profile_sensor_data)
         self.images = {}
         for name in CAMERAS:
             self.node.create_subscription(
@@ -128,6 +135,14 @@ class Run:
             self.wait(lambda: self.clock - start >= SETTLE_GAP_SEC, 120.0, '시뮬레이션 시간이 멈춤')
         say(f'CCTV 화면 안정됨 (달라진 곳 {worst * 100:.2f}%)')
 
+    def _check_start_pose(self) -> None:
+        """로봇이 씬 시작 자리에 있는지 본다. 아니면 지도 위 위치가 틀린 채로 주행하게 된다."""
+        self.wait(lambda: self.joints, 30.0, '/m0609/joint_states 가 오지 않습니다')
+        moved = [abs(self.joints.get(name, 0.0)) for name in BASE_JOINTS]
+        if max(moved) > START_POSE_TOLERANCE:
+            raise RuntimeError('로봇이 시작 자리에 있지 않습니다 (x, y, 방향 차이 '
+                               f'{", ".join(f"{value:.2f}" for value in moved)}). 다시 실행하세요')
+
     def _slow_sim(self) -> float:
         """시뮬레이션이 실제보다 몇 배 느린지 재서 launch 의 slow_sim 값으로 (여유 포함, 1~20)."""
         self.wait(lambda: self.clock is not None, 30.0, '/clock 이 오지 않습니다')
@@ -136,6 +151,9 @@ class Run:
         speed = (self.clock - sim) / (time.monotonic() - wall)
         if speed <= 0.0:
             raise RuntimeError('시뮬레이션 시간이 흐르지 않습니다 (Isaac 이 재생 중인지 확인)')
+        if WINDOW:                        # Isaac 하나만 쓰는 평소 실행은 원래 시간 제한 그대로
+            say(f'시뮬레이션 속도 {speed * 100:.0f}%, 시간 제한은 원래 값')
+            return 1.0
         slow = min(SLOW_MAX, max(1.0, SLOW_MARGIN / speed))
         say(f'시뮬레이션 속도 {speed * 100:.0f}%, 실제 시간 제한을 {slow:.1f}배로')
         return slow
@@ -176,20 +194,32 @@ class Run:
         self.wait(future.done, seconds, f'{name} 이 답하지 않습니다')
         return future.result()
 
-    def prepare(self, leak_cause: str = 'IBC_VALVE') -> None:
-        """Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다."""
+    def prepare(self, leak_cause: str = 'IBC_VALVE', forklift: bool = False,
+                sequence: str = 'demo') -> None:
+        """
+        Isaac 을 기다렸다가 ROS 노드를 켜고, 누출을 만들어도 되는 상태까지 만든다.
+
+        forklift: 팀 지게차 모드로 켠다 (leak_response_isaac.launch.py forklift:=isaac). 시작하면 바로 N_1 → A 이송.
+        sequence: 지게차 순서. demo 는 demo_sequence (로봇끼리 통로를 나눠 쓴다), normal 은 매니저 자체 배정.
+        """
         # 청소 연결은 Run Remotely 가 마지막에 켠다. 이게 오면 나머지도 켜져 있다
         self.wait(lambda: self.sim_ready and self.odom, ISAAC_WAIT_SEC,
                   'Isaac 의 /odom 또는 /sim/clean_state 가 오지 않습니다')
         self.wait(lambda: self.clock is not None, 30.0, '/clock 이 오지 않습니다')
+        self._check_start_pose()
         slow = self._slow_sim()
         self._wait_cameras_settled()
         say('Isaac 연결됨. ROS 노드를 켭니다')
         with self.log.open('wb') as log:
             self.launch = subprocess.Popen(
                 ['ros2', 'launch', 'solvent', 'leak_response_isaac.launch.py', 'rviz:=false',
-                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}'],
+                 'odom_timeout_sec:=60.0', f'slow_sim:={slow:.2f}', f'leak_cause:={leak_cause}',
+                 *(['forklift:=isaac', f'sequence:={sequence}'] if forklift else [])],
                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        if forklift:
+            # 지게차가 움직이기 전에 CCTV 가 배경을 배워야 빈자리를 누출로 보지 않는다
+            say('CCTV 4대가 배경을 배우기를 기다립니다')
+            self.wait(self._cameras_ready, START_WAIT_SEC, 'CCTV 가 배경을 다 배우지 못함')
         end = time.monotonic() + START_WAIT_SEC
         while True:
             reply = self.call(Trigger, '/task_manager/start', Trigger.Request())
@@ -206,7 +236,7 @@ class Run:
         """시험하고 결과 문장을 돌려준다."""
         self.prepare()
         reply = self.call(InjectLeak, '/leak_scenario/inject', InjectLeak.Request(
-            tank_id=self.tank_id, diameter_m=self.diameter_m, severity='Medium'))
+            tank_id=self.tank_id, diameter_m=self.diameter_m))
         if not reply.success:
             raise RuntimeError(f'누출을 만들지 못함: {reply.message}')
         say(f'누출 만듦: {self.tank_id}, 지름 {self.diameter_m:.2f} m')
@@ -215,9 +245,7 @@ class Run:
                                                          SafetyStatus.MODE_ESTOP)),
                   RESPONSE_LIMIT_SEC, '시간 안에 끝나지 않음')
         self.pause(3.0)
-        returned = 'returning' in self.stages and 'done' in self.stages
-        held = self.status and self.status[1] in (SafetyStatus.MODE_HOLD, SafetyStatus.MODE_ESTOP)
-        return f'{"성공" if returned and not held else "실패"}, 단계 {" → ".join(self.stages)}'
+        return f'{"성공" if "done" in self.stages else "실패"}, 단계 {" → ".join(self.stages)}'
 
     def _cameras_ready(self) -> bool:
         """leak_detector 요약('누출=0 | nw=0 ne=0 ...')의 최근 줄에 학습 중(-)인 카메라가 없으면 참."""

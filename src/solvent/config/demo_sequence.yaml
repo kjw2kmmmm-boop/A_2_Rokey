@@ -1,0 +1,39 @@
+# demo_sequence_node (시연 한 판 순서 조율). 시간은 시뮬레이션 s, 거리 m (map), 양 L
+# 순서와 HOLD 조건은 solvent/task_manager/demo_sequence.py 맨 위에 있다
+demo_sequence:
+  ros__parameters:
+    run_id: demo
+    tank_a: N_1                     # A 로 옮겨 채울 빈 통
+    tank_b: N_2                     # B 로 옮겨 채울 빈 통
+    target_fill_l: 900.0            # fake_fill_facility.FULL_L 과 같게
+    station_a_xy_m: [10.4, 6.0]     # facility_slots_team_trial.yaml A
+    station_b_xy_m: [10.4, 1.0]     # facility_slots_team_trial.yaml B
+    lift_clear_distance_m: 3.5      # fill_valve_coordinator.yaml 과 같은 값: 지게차가 이만큼 떠나야 배관 연결
+    # ⚠ 지게차 초기 지정 좌표는 아직 정해지지 않았다 (합성 값). Isaac 에서 지게차 시작 자리를 재서 바꾼다
+    # 서쪽을 볼 때 포크 끝(몸통 앞 1.72 m, 12-18 Isaac 측정)이 서쪽 벽에서 0.68 m. 씬 시작 (2.0, 3.5) 도 0.5 m 안
+    lift_initial_xy_m: [2.4, 3.5]   # 지게차 몸통 위치 (isaac_sim/config/forklift_initial.yaml 과 같게). 사용자 결정 12-18
+    # 서쪽(문 쪽). 라이다에 안 보이는 낮은 포크를 마스터 통로 반대로 둔다 (2026-12-18 동쪽일 때 마스터가 포크에 닿음).
+    # B 에서 서쪽으로 달려와 멈추므로 끝에 180° 회전도 없다. isaac_sim/config/forklift_initial.yaml 과 같게
+    lift_initial_yaw_rad: 3.141592653589793
+    lift_initial_tolerance_m: 0.5
+    master_home_xy_m: [1.0, 6.0]    # leak_response.launch.py home_x/home_y 기본값
+    master_home_yaw_rad: 0.0
+    command_timeout_sec: 300.0      # 지게차 한 단계·밸브 한 번·홈 주행 결과 기한
+    fill_timeout_sec: 300.0         # 시설 동작 결과·A 목표량 도달 기한
+    gate_timeout_sec: 120.0         # 선행 관측(지게차 정지·이탈)을 이만큼 못 보면 HOLD
+    confirm_timeout_sec: 30.0       # 결과 성공 뒤 실제 관측(배관 연결, 공급, 정지)을 이만큼 못 보면 HOLD
+    isolate_timeout_sec: 30.0       # 누출 감지 뒤 격리(배정 중지·두 공급 정지·두 로봇 정지) 관측 기한
+    leak_response_timeout_sec: 1800.0  # 누출 대응(접근·손목 CV·청소·재검사) DONE 관측 기한
+    approval_timeout_sec: 1800.0    # 운영자 복구 승인 기한
+    safety_max_age_sec: 3.0
+    station_max_age_sec: 3.0
+    robot_max_age_sec: 2.0
+    nav_retry_wait_sec: 10.0        # Nav2 안전 경로 실패 뒤 기다렸다가 다시 보낸다
+    nav_max_attempts: 3
+    empty_tank_max_l: 1.0           # 시작 조건: 이보다 적으면 빈 통
+    inventory_max_age_sec: 30.0     # DB 재고 조회 결과 유효 시간
+    finish_cycle: true             # B 차단·잠금·배관 분리·두 통 제자리 반납·초기점까지
+    valve_max_attempts: 3          # 위 밸브가 덜 돌면 다시 잡고 돌림 (첫 시도 포함)
+    lift_max_attempts: 2           # 짐 없는 지게차 단계 실패 시 다시 보냄 (첫 시도 포함, 짐 든 단계는 바로 HOLD)
+    resume_after_leak: true        # 누출 복구 승인 뒤 끊긴 정상 단계부터 이어서 (false: A·B 잠그고 끝)
+    nav_wait_codes: ['NAV_PATH_FAILED', 'NAV2_ABORTED', 'NO_SAFE_PATH']

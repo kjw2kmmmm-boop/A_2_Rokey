@@ -18,8 +18,7 @@
     planner_id: GridBased
     radius_m: 0.88 # fine target distance; not a verified tool reach
     max_reach_m: 0.90
-    body_half_m: [0.466, 0.395] # actual body half extents (m)
-    footprint_padding_m: 0.02 # same as Nav2, spill margin is separate
+    footprint_radius_m: 0.68 # conservative disk for current Nav2 footprint
     spill_margin_m: 0.10
     samples: 72
     fine_speed_mps: 0.08 # 2026-12-17 0.03 → 0.08: 너무 느려 찔끔찔끔 움직였다. 도착 허용치(fine_tolerance_m)는 그대로

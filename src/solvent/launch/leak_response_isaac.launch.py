@@ -17,6 +17,8 @@ rosbridge(9090), web_video_server(8080), 프론트엔드(http://localhost:8000/#
   rviz       true | false
   clean      physical(기본) 은 도구를 실제로 집어 닦는다. sweep 은 닦는 동작만 한다
   facility, leak_cause   leak_response.launch.py 로 그대로 넘긴다
+  forklift   none | isaac. isaac 이면 팀 지게차가 N_1 → A 를 옮기는 중에 누출 대응을 한다 (leak_response.launch.py).
+             대응이 끝난 로봇은 initial_x/y/yaw 로 돌아간다. Isaac 쪽은 start_all.py --forklift 로 켠다
 """
 import math
 import os
@@ -47,29 +49,20 @@ FRONTEND_SERVER = 'frontend/tools/serve.py'
 ODOM_TOPIC = '/odom'
 # Nav2 원본 값 20 ms 는 노트북이 잠깐 밀리기만 해도 넘어가, 도착 직전 이동을 실패로 끝냈다 (2026-12-14 Isaac)
 NAV_SERVER_TIMEOUT_MS = 1000
-NAV_SPEED_MPS = 0.45                               # 안전 범위 내 1.5배 상향 (기존 0.3)
+FORKLIFT_CLOUD_TOPIC = '/forklift_obstacle_cloud'   # nav/forklift_obstacle_node.CLOUD_TOPIC
+NAV_SPEED_MPS = 0.3                                # 원래 값 (0.45 로 올린 뒤 팔 복귀 실패, 2026-12-18 사용자 요청으로 되돌림)
 SLOW_DRIVE = ('cmd_timeout', 'odom_timeout')      # slow_sim:=N 이면 N 배로 늘린다 (이름에 단위가 없지만 초)
 
 
 def _pose_now(start: tuple, timeout_sec: float) -> tuple:
     """재생할 때 위치 start (x, y, yaw) 에 /odom 을 더한 지금 map 위치. 안 오면 RuntimeError."""
-    if not all(map(math.isfinite, start)):
-        raise RuntimeError('지도 시작 위치에 유효하지 않은 값이 있습니다')
     context = rclpy.Context()
     rclpy.init(context=context)
     node = rclpy.create_node('leak_response_start_pose', context=context)
     executor = SingleThreadedExecutor(context=context)
     executor.add_node(node)
     received = []
-
-    def on_odom(msg: Odometry) -> None:
-        pose = msg.pose.pose
-        q = pose.orientation
-        values = (pose.position.x, pose.position.y, q.x, q.y, q.z, q.w)
-        if all(map(math.isfinite, values)) and math.hypot(q.x, q.y, q.z, q.w) >= 1e-6:
-            received.append(pose)
-
-    node.create_subscription(Odometry, ODOM_TOPIC, on_odom, qos_profile_sensor_data)
+    node.create_subscription(Odometry, ODOM_TOPIC, received.append, qos_profile_sensor_data)
     deadline = time.monotonic() + timeout_sec
     try:
         while not received and time.monotonic() < deadline:
@@ -79,16 +72,35 @@ def _pose_now(start: tuple, timeout_sec: float) -> tuple:
         node.destroy_node()
         rclpy.shutdown(context=context)
     if not received:
-        raise RuntimeError(f'{timeout_sec:.0f}초 동안 유효한 {ODOM_TOPIC} 위치·방향을 받지 못했습니다. '
-                           'Isaac 재생 상태, odom 메시지, ROS_DOMAIN_ID를 확인하세요')
-    pose = received[-1]
+        raise RuntimeError(f'{ODOM_TOPIC} 이 {timeout_sec:.0f}초 동안 오지 않아 로봇 위치를 모릅니다. '
+                           'Isaac 이 재생 중인지, ROS_DOMAIN_ID 가 같은지 확인하세요')
+    pose = received[-1].pose.pose
     turn = pose.orientation
     dx, dy = rotate_2d(pose.position.x, pose.position.y, start[2])
     yaw = normalize_angle(start[2] + quaternion_to_yaw(turn.x, turn.y, turn.z, turn.w))
     return start[0] + dx, start[1] + dy, yaw
 
 
-def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
+def _add_forklift_source(params: dict) -> None:
+    """
+    두 costmap 장애물 층에 지게차 가상 장애물 점구름을 marking 전용 소스로 더한다.
+
+    라이다가 낮은 포크·지게차 뒤쪽을 못 봐 부딪혔다 (2026-12-18). 지나온 자리는 노드가 costmap 비우기로 지운다.
+    """
+    source = {'topic': FORKLIFT_CLOUD_TOPIC, 'data_type': 'PointCloud2', 'marking': True,
+              'clearing': False, 'min_obstacle_height': 0.0, 'max_obstacle_height': 2.0,
+              # 점구름 원점은 map 원점이라 창고 어디든 닿게 넉넉히 둔다
+              'obstacle_max_range': 30.0, 'obstacle_min_range': 0.0}
+    for costmap in ('local_costmap', 'global_costmap'):
+        layer = params[costmap][costmap]['ros__parameters']['obstacle_layer']
+        sources = layer['observation_sources'].split()
+        if 'forklift' not in sources:
+            layer['observation_sources'] = ' '.join(sources + ['forklift'])
+        layer['forklift'] = dict(source)
+
+
+def _nav2_params_with_start_pose(x: float, y: float, yaw: float,
+                                 forklift_obstacle: bool = False) -> str:
     """Nav2 설정에 시작 위치와 응답 제한을 넣은 임시 파일 (원본 yaml 은 네비 담당 파일이라 고치지 않는다)."""
     source = SHARE / 'config' / 'ridgeback_nav2_spill_test.yaml'
     params = yaml.safe_load(source.read_text(encoding='utf-8'))
@@ -101,6 +113,8 @@ def _nav2_params_with_start_pose(x: float, y: float, yaw: float) -> str:
     smoother = params['velocity_smoother']['ros__parameters']
     smoother['max_velocity'][:2] = [NAV_SPEED_MPS] * 2
     smoother['min_velocity'][:2] = [-NAV_SPEED_MPS] * 2
+    if forklift_obstacle:
+        _add_forklift_source(params)
     handle, path = tempfile.mkstemp(prefix='nav2_start_pose_', suffix='.yaml')
     with os.fdopen(handle, 'w', encoding='utf-8') as file:
         yaml.safe_dump(params, file)
@@ -126,7 +140,8 @@ def _actions(context) -> list:
     slow = parse_slow_sim(value('slow_sim'))
     drive = scaled_parameters(SHARE / 'config' / 'ridgeback_drive.yaml', SLOW_DRIVE, slow)
     x, y, yaw = _pose_now(start, float(value('odom_timeout_sec')))
-    nav2_params = _nav2_params_with_start_pose(x, y, yaw)
+    with_forklift = value('forklift') == 'isaac'
+    nav2_params = _nav2_params_with_start_pose(x, y, yaw, forklift_obstacle=with_forklift)
     sim_time = {'use_sim_time': True}
     actions = [
         LogInfo(msg=f'로봇 지금 위치 (map): x={x:.2f} y={y:.2f} m, 방향 {math.degrees(yaw):.0f}도'),
@@ -141,11 +156,13 @@ def _actions(context) -> list:
             'use_sim_time': 'true', 'autostart': 'true', 'slam': 'False'}),
         _include('solvent', 'leak_response.launch.py', {
             'robot': 'real', 'clean': value('clean'), 'facility': value('facility'),
-            'leak_cause': value('leak_cause'), 'slow_sim': str(slow),
-            'home_return': value('home_return'), 'home_x_m': str(start[0]),
-            'home_y_m': str(start[1]), 'home_yaw_rad': str(start[2]),
-            'guard_valve_path': value('guard_valve_path')}),
+            'leak_cause': value('leak_cause'), 'slow_sim': str(slow), 'forklift': value('forklift'),
+            'sequence': value('sequence'),
+            'home_x': str(start[0]), 'home_y': str(start[1]), 'home_yaw': str(start[2])}),
         _include('rosbridge_server', 'rosbridge_websocket_launch.xml', {}),
+        *([Node(package='solvent', executable='forklift_obstacle', output='screen',
+                parameters=[str(SHARE / 'config' / 'forklift_obstacle.yaml'), sim_time])]
+          if with_forklift else []),
         Node(package='web_video_server', executable='web_video_server', output='screen'),
         ExecuteProcess(cmd=['python3', '-u', str(repo / FRONTEND_SERVER)], output='screen'),
     ]
@@ -166,14 +183,14 @@ def generate_launch_description() -> LaunchDescription:
                               description='/odom 을 기다리는 시간 (s)'),
         DeclareLaunchArgument('repo_dir', default_value=str(SOURCE_REPO), description='저장소 폴더'),
         DeclareLaunchArgument('rviz', default_value='true', description='true | false'),
-        DeclareLaunchArgument('home_return', default_value='true', choices=['true', 'false']),
-        DeclareLaunchArgument('guard_valve_path', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('facility', default_value='mock', description='mock | none'),
         DeclareLaunchArgument('clean', default_value='physical', choices=['sweep', 'physical'],
                               description='청소 방식'),
-        DeclareLaunchArgument('leak_cause', default_value='IBC_VALVE',
+        DeclareLaunchArgument('leak_cause', default_value='UNKNOWN',
                               description='UNKNOWN | IBC_VALVE | SUPPLY_LINE | TRANSPORT'),
         DeclareLaunchArgument('slow_sim', default_value='1.0',
                               description='시뮬레이션이 실제보다 몇 배 느린지. 실제 시간 제한에 곱한다 (1 이상)'),
+        DeclareLaunchArgument('forklift', default_value='none', description='none | isaac'),
+        DeclareLaunchArgument('sequence', default_value='normal', description='normal | demo'),
         OpaqueFunction(function=_actions),
     ])

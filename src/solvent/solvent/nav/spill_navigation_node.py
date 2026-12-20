@@ -25,8 +25,8 @@ from . import spill_names as names
 from .navigation_client import wrap, yaw
 from .timing_policy import ClockMonitor, timestamp_valid, yaw_progress_ok
 from .spill_boundary import boundary_candidates, boundary_rotation, boundary_translation, edge_reference
-from .spill_geometry import (Disk, candidates, rotation_adjustment, longitudinal_adjustment, parse_disks)
-from .rectangular_footprint import BODY_HALF_M, PADDING_M, clear_costmap, clear_disks
+from .spill_geometry import (Disk, candidates, clear_segment, clear_spills, segment_distance,
+                             rotation_adjustment, longitudinal_adjustment, parse_disks)
 
 
 class ReadinessError(RuntimeError):
@@ -62,7 +62,7 @@ class SpillNavigationNode(Node):
         super().__init__('spill_navigation_node')
         defaults = dict(map_frame='map', base_frame='base_link', radius_m=.88, approach_radius_m=.95, approach_max_distance_m=1.0,
                         home_configured=False, home_pose=[0.,0.,0.],
-                        max_reach_m=.9, body_half_m=list(BODY_HALF_M), footprint_padding_m=PADDING_M, spill_margin_m=.10,
+                        max_reach_m=.9, footprint_radius_m=.68, spill_margin_m=.10,
                         samples=72, fine_speed_mps=.03, fine_clearance_buffer_m=.025, max_adjustment_m=.35,
                         max_rotation_rad=.785398, xy_tolerance_m=.04,
                         yaw_tolerance_rad=.087266, fine_tolerance_m=.02,
@@ -95,13 +95,21 @@ class SpillNavigationNode(Node):
         if (self.approach_radius_m+self.xy_tolerance_m>self.approach_max_distance_m
                 or self.approach_radius_m <= self.radius_m
                 or self.radius_m+self.fine_tolerance_m>self.max_reach_m+1e-9
-                or self.spill_margin_m<.1 or self.samples>360
-                or len(self.body_half_m)!=2 or not all(math.isfinite(v) and v>0 for v in self.body_half_m)
+                or self.spill_margin_m<.1 or self.samples>360 or self.footprint_radius_m<.674
                 or len(self.home_pose)!=3 or not all(map(math.isfinite,self.home_pose))
                 or len(self.target_xy)!=2 or not all(map(math.isfinite,self.target_xy))
                 or len(self.hazard_disks)%3 != 0
                 or not all(map(math.isfinite,self.hazard_disks))):
             raise ValueError('Invalid reach, footprint or target configuration')
+        # 접근(approach)에서 Nav2 가 마지막 몇 cm 를 못 좁혀 '진척 없음'으로 끝나도, 멈춤이 확인되고 목표에서
+        # 이 거리(m) 안이면 도착으로 본다. 청소 거리는 다음 ADJUST 가 다시 맞춘다 (2026-12-18 Isaac: 7 cm 앞에서 50 s 정체).
+        # 0 이면 끔 (예전처럼 실패).
+        self.nav_near_accept_m = float(self.declare_parameter('nav_near_accept_m', 0.0).value)
+        if not (math.isfinite(self.nav_near_accept_m) and 0.0 <= self.nav_near_accept_m <= 0.30):
+            raise ValueError('nav_near_accept_m must be within 0..0.30 m')
+        # 움직이다 실패해도 정지가 확인됐으면 실패를 잠그지 않아 다시 요청할 수 있다. false 면 예전처럼 잠근다.
+        self.retry_after_stopped_failure = bool(
+            self.declare_parameter('retry_after_stopped_failure', False).value)
         self.busy = False
         self.fault = False
         self.data = {}
@@ -306,16 +314,9 @@ class SpillNavigationNode(Node):
             # During any motion, stop before entering conservative spill clearance.
             if key!='plan':
                 p=self.pose()
-                v = self.fresh('odom').twist.twist
-                dt = 0.5
-                predicted = (p[0]+dt*(v.linear.x*math.cos(p[2])-v.linear.y*math.sin(p[2])),
-                             p[1]+dt*(v.linear.x*math.sin(p[2])+v.linear.y*math.cos(p[2])),
-                             p[2]+dt*v.angular.z)
-                if not all(map(math.isfinite, predicted)):
-                    raise RuntimeError('Invalid odometry velocity')
-                problem = self.clearance_problem(p,predicted)
+                problem = self.clearance_problem(p,p)
                 if problem:
-                    raise RuntimeError('Predicted footprint clearance violated: ' + problem)
+                    raise RuntimeError('Current footprint clearance violated: ' + problem)
             rclpy.spin_once(self, timeout_sec=.03)
         result=future.result()
         if result.status not in (GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED,
@@ -334,13 +335,14 @@ class SpillNavigationNode(Node):
         return result.result
 
     def clearance_problem(self, a, b, extra=0.0):
-        """Check oriented body including swept rotation."""
-        start = tuple(a) if len(a)==3 else (*a,self.pose()[2])
-        end = tuple(b) if len(b)==3 else (*b,start[2])
-        if not clear_costmap(self.grid(),start,end,self.body_half_m,self.footprint_padding_m+extra):
+        """Check hard clearance, or an expanded preflight envelope when requested."""
+        if not clear_segment(self.grid(), a, b, self.footprint_radius_m + extra):
             return 'Costmap obstacle/unknown/boundary'
-        if not clear_disks(start,end,self.disks,self.body_half_m,self.spill_margin_m+extra):
-            return 'Rectangular body/spill clearance'
+        for disk in self.disks:
+            if not clear_spills(a,b,self.footprint_radius_m,(disk,),self.spill_margin_m + extra):
+                d = segment_distance(disk.x,disk.y,a,b)
+                minimum = disk.radius+self.footprint_radius_m+self.spill_margin_m+extra
+                return f'spill clearance: center=({disk.x:.3f},{disk.y:.3f}), distance={d:.3f}m, required>{minimum:.3f}m'
         return None
 
     def clear(self,a,b):
@@ -359,11 +361,11 @@ class SpillNavigationNode(Node):
                 raise
             self.interlock()
             return False
-        points=[self.pose()]+[(v.pose.position.x,v.pose.position.y,yaw(v.pose.orientation)) for v in path.poses]
+        points=[self.pose()[:2]]+[(v.pose.position.x,v.pose.position.y) for v in path.poses]
         return (len(points)>1 and all(math.isfinite(v) for pnt in points for v in pnt)
                 and path.header.frame_id==self.map_frame
-                and math.dist(points[-1][:2],p[:2])<=self.xy_tolerance_m
-                and all(self.clear(a,b) for a,b in zip(points,points[1:]+[p])))
+                and math.dist(points[-1],p[:2])<=self.xy_tolerance_m
+                and all(self.clear(a,b) for a,b in zip(points,points[1:])))
 
     def rotate(self, heading, tolerance):
         """Bounded residual correction; no blind retries without progress."""
@@ -381,7 +383,7 @@ class SpillNavigationNode(Node):
                 break
             if previous is not None and not yaw_progress_ok(previous, error, self.yaw_min_progress_rad):
                 raise RuntimeError(f'Yaw correction not converging: residual={math.degrees(error):.2f} deg')
-            if not self.clear(p, (p[0],p[1],heading)):
+            if not self.clear(p, p):
                 raise RuntimeError('Rotation clearance unavailable')
             previous = error
             goal = Spin.Goal()
@@ -391,16 +393,35 @@ class SpillNavigationNode(Node):
         raise RuntimeError(f'Yaw tolerance exceeded: residual={math.degrees(error):.2f} deg, '
                            f'tolerance={math.degrees(tolerance):.2f} deg')
 
-    def navigate(self, p):
-        """Navigate with existing Nav2 controller and validate final pose."""
+    def navigate(self, p, near_accept: bool = False):
+        """Navigate with existing Nav2 controller and validate final pose.
+
+        near_accept: Nav2 가 시간·회복 한도로 끝나도 멈춘 자리가 nav_near_accept_m 안이면 도착으로 본다 (접근 전용).
+        """
         goal=NavigateToPose.Goal()
         goal.pose=self.pose_msg(p)
-        self.action('nav',goal)
+        tolerance = self.xy_tolerance_m
+        try:
+            self.action('nav',goal)
+        except RuntimeError as exc:
+            if not (near_accept and self.nav_near_accept_m > 0.0
+                    and str(exc) == 'nav timeout or recovery limit'):
+                raise
+            self.cancel_confirmed()
+            if not self.settle():
+                raise
+            actual = self.pose()
+            error = math.dist(actual[:2], p[:2])
+            if error > self.nav_near_accept_m or self.clearance_problem(actual, actual):
+                raise
+            self.get_logger().warn(f'Nav2 ended early ({exc}) but stopped {error:.3f} m from goal '
+                                   f'(<= {self.nav_near_accept_m:.2f} m): accepted as arrived')
+            tolerance = max(tolerance, self.nav_near_accept_m)
         actual = self.pose()
         error = math.dist(actual[:2], p[:2])
         self.get_logger().info(f'Position check: target={p}, actual={actual}, error={error:.4f}m')
-        if error > self.xy_tolerance_m:
-            raise RuntimeError(f'Position tolerance exceeded: {error:.4f}m > {self.xy_tolerance_m:.4f}m')
+        if error > tolerance:
+            raise RuntimeError(f'Position tolerance exceeded: {error:.4f}m > {tolerance:.4f}m')
 
     def perform(self, operation: str, target: tuple | None) -> None:
         """Execute one independent operation; no mission or Task state machine."""
@@ -431,9 +452,11 @@ class SpillNavigationNode(Node):
             for xy in points:
                 self.interlock()
                 p=(*xy,math.atan2(target[1]-xy[1],target[0]-xy[0]))
-                if self.clearance_problem(p,p,self.xy_tolerance_m) is None and self.plan(p):
+                if (clear_segment(self.grid(),p,p,self.footprint_radius_m+self.xy_tolerance_m)
+                        and clear_spills(p,p,self.footprint_radius_m+self.xy_tolerance_m,self.disks,self.spill_margin_m)
+                        and self.plan(p)):
                     self.get_logger().info(f'Selected approach pose: {p}')
-                    self.navigate(p)
+                    self.navigate(p, near_accept=True)
                     actual = self.pose()
                     self.rotate(math.atan2(target[1]-actual[1], target[0]-actual[0]),
                                 self.yaw_tolerance_rad)
@@ -453,10 +476,7 @@ class SpillNavigationNode(Node):
                 raise InputRejected(str(exc)) from exc
             predicted_end = (initial[0]+predicted_delta*math.cos(heading),
                              initial[1]+predicted_delta*math.sin(heading))
-            turned = (initial[0],initial[1],heading)
-            problem = (self.clearance_problem(initial,turned)
-                       or self.clearance_problem(turned,(*predicted_end,heading),
-                           self.fine_clearance_buffer_m if abs(predicted_delta)>self.min_translation_m else 0.0))
+            problem = self.clearance_problem(initial,predicted_end, self.fine_clearance_buffer_m if abs(predicted_delta)>self.min_translation_m else 0.0)
             if problem:
                 raise InputRejected('Fine translation blocked before rotation: '+problem)
             self.get_logger().info(f'Fine request: yaw={math.degrees(wrap(heading-initial[2])):.2f}deg, translation={predicted_delta:.3f}m')
@@ -492,6 +512,10 @@ class SpillNavigationNode(Node):
         tolerance=self.xy_tolerance_m if operation == 'approach' else self.fine_tolerance_m
         desired = self.approach_radius_m if operation == 'approach' else self.radius_m
         maximum = self.approach_max_distance_m if operation == 'approach' else self.max_reach_m
+        if operation == 'approach' and self.nav_near_accept_m > tolerance:
+            # 접근은 가까이 가는 단계다. 청소 거리는 다음 ADJUST 가 맞추므로 도착 인정 거리만큼 봐준다
+            maximum += self.nav_near_accept_m - tolerance
+            tolerance = self.nav_near_accept_m
         if self.spill_bounds is not None:
             ref = edge_reference(self.spill_bounds, p, desired)
             d, desired, maximum = ref.actual_m, ref.target_m, maximum - ref.extent_m
@@ -578,7 +602,9 @@ class SpillNavigationNode(Node):
             recoverable = (isinstance(exc, (ReadinessError, NoSafeApproach, InputRejected))
                            and not self.motion_issued and stopped
                            and not self.clock_monitor.reset_detected and not self.fault)
-            self.fault = not recoverable
+            # 정지가 확인된 실패는 (설정 시) 잠그지 않는다: 누출 대응이 다시 요청할 수 있게 (2026-12-18 재시도 즉시 거절)
+            self.fault = not (recoverable or (self.retry_after_stopped_failure and stopped
+                                              and not self.clock_monitor.reset_detected))
             if recoverable:
                 self.get_logger().warn('No motion issued and stop confirmed; retry only after prerequisites are fixed')
             return MotionResult(False, stopped, str(exc) or 'Interrupted', actual_pose)

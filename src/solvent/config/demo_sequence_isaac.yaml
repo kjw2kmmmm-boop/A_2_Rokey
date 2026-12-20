@@ -1,0 +1,15 @@
+# demo_sequence 를 Isaac 풀사이클(forklift_full_cycle.py)과 붙일 때 demo_sequence.yaml 뒤에 덧붙인다.
+#   ros2 run solvent demo_sequence --ros-args --params-file .../demo_sequence.yaml --params-file .../demo_sequence_isaac.yaml
+# Isaac 브리지(task_ros_bridge._check_run)는 run_id 가 자기 RUN_ID(full-cycle, leak_response.launch.py
+# FULL_CYCLE_RUN_ID 와 같음)인 명령만 받는다. 지게차 명령 프레임은 칸 파일 프레임(isaac_usd_world)을
+# 그대로 쓴다 (lift_goal_frame_id 를 비워 둠. 브리지 프레임 = scene.slots['A'].frame_id).
+demo_sequence:
+  ros__parameters:
+    run_id: full-cycle
+    use_sim_time: true
+    # Isaac 은 무거운 장면(청소 반납 등)에서 2초 넘게 멈출 때가 있다 (2026-12-18 10:46 관측 단절 HOLD).
+    # 시연에서만 관측 허용 시간을 늘리고, 사건 없는 관측 단절 HOLD 는 관측이 다시 이어지면 자동으로 푼다 (사용자 결정).
+    safety_max_age_sec: 5.0
+    station_max_age_sec: 5.0
+    auto_resume_max_attempts: 2
+    auto_resume_settle_sec: 3.0

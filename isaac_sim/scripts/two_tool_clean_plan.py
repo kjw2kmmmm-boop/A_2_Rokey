@@ -196,17 +196,21 @@ def grid_lanes(grid, tool: CleaningTool, p: 'TwoToolParams', keep: float = 1.0) 
     return up_down_lanes(grid, [(x0, y0, x1, y1)], np.eye(4), tool, p.area_margin_m)
 
 
-def plan_reachable(model: ArmModel, p: 'TwoToolParams', grid, start_q) -> tuple:
+def plan_reachable(model: ArmModel, p: 'TwoToolParams', grid, start_q, tools=None) -> tuple:
     """
     닦을 수 있는 만큼의 경로 (Plan, 검사 결과들, 닦는 비율).
+
+    tools: 쓸 도구 (기본 TOOL_ORDER 두 개, 하나만 주면 그 도구만 쓴다).
 
     전체가 안 되면 KEEP_STEPS 만큼 가운데만 남겨 다시 계산한다. 남은 자리는 카메라 재확인 뒤 다음 회차가 닦는다.
     """
     reason = None
     for keep in KEEP_STEPS:
-        lanes = {tool.name: grid_lanes(grid, tool, p, keep) for tool in TOOL_ORDER}
+        chosen = tuple(tools) if tools else TOOL_ORDER
+        lanes = {tool.name: grid_lanes(grid, tool, p, keep) for tool in chosen}
         try:
-            plan, reports = plan_two_tool_cleaning(model, p, lanes, start_q)
+            extra = (chosen,) if tools else ()       # 도구를 안 정했으면 예전 호출 그대로
+            plan, reports = plan_two_tool_cleaning(model, p, lanes, start_q, *extra)
             return plan, reports, keep
         except RuntimeError as error:
             reason = reason or error
@@ -778,11 +782,21 @@ def plan_tool(model: ArmModel, p: TwoToolParams, tool: CleaningTool, other: Clea
 
 def plan_two_tool_cleaning(model: ArmModel, p: TwoToolParams, lanes_by_tool: dict,
                            start_q=HOME_Q, tools: Sequence[CleaningTool] = TOOL_ORDER) -> tuple:
-    """오른쪽 도구 → 왼쪽 도구 전체 경로 (중간에 홈 자세를 거치지 않고 바로 다음 도구로 이동). 반환: (Plan, 검사 결과들)."""
-    if len(tools) != 2 or any(not lanes_by_tool.get(t.name) for t in tools):
-        raise ValueError('도구 두 개와 각 도구의 줄이 필요합니다')
+    """
+    오른쪽 도구 → 왼쪽 도구 전체 경로 (중간에 홈 자세를 거치지 않고 바로 다음 도구로 이동). 반환: (Plan, 검사 결과들).
+
+    tools 가 하나면 그 도구만 쓰고 처음 자세로 돌아온다 (다른 도구는 거치대에 서 있는 장애물).
+    """
+    if len(tools) not in (1, 2) or any(not lanes_by_tool.get(t.name) for t in tools):
+        raise ValueError('도구 한두 개와 각 도구의 줄이 필요합니다')
     segs, reports = [], []
     cur_q = np.asarray(start_q, float)
+    if len(tools) == 1:
+        tool = tools[0]
+        other = next(t for t in TOOL_ORDER if t.name != tool.name)
+        part, report = plan_tool(model, p, tool, other, lanes_by_tool[tool.name], cur_q,
+                                 return_home=True, end_q=start_q)
+        return TwoToolPlan(part, np.eye(4), np.eye(4)), [report]
     for idx, (tool, other) in enumerate((tuple(tools), tuple(tools)[::-1])):
         is_last = idx == 1
         part, report = plan_tool(model, p, tool, other, lanes_by_tool[tool.name], cur_q,

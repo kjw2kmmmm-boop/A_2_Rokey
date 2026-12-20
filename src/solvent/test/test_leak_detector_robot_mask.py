@@ -102,3 +102,47 @@ def test_starts_without_pose_after_timeout(scene):
         pytest.skip('가리기를 켠 경우만 본다')
     world.step(START, send_pose=False, count=80)
     assert world.step(START, leak=(4.8, 5.0), send_pose=False, count=14)
+
+
+def test_lift_mask_center_moves_forward_along_forks():
+    """지게차 가림 원 중심은 몸통 위치에서 포크 쪽(몸통 -X)으로 forward_offset_m 만큼 옮겨진다."""
+    rclpy.init(args=['--ros-args', '--params-file', str(CONFIG),
+                     '-p', "robot_mask.robot_ids:=['master','lift']",
+                     '-p', 'robot_mask.lift.radius_m:=2.0',
+                     '-p', 'robot_mask.lift.forward_offset_m:=0.6',
+                     '-p', 'robot_mask.lift.forward_yaw_offset_rad:=3.141592653589793'])
+    node = LeakDetectorNode()
+    try:
+        node.timer.cancel()
+        msg = PoseStamped()
+        msg.pose.position.x, msg.pose.position.y, msg.pose.orientation.w = 2.4, 3.5, 1.0
+        node._on_robot_pose('lift', msg)
+        x, y = node.robots['lift']['pose']
+        assert x == pytest.approx(1.8) and y == pytest.approx(3.5)
+        node._on_robot_pose('master', msg)              # 기본 0: 위치 그대로
+        assert node.robots['master']['pose'] == pytest.approx((2.4, 3.5))
+        # S_2 앞 누출 자리 (4.6, 2.7) 은 가림 원 밖이다 (예전 원점 중심 2.4 m 에서는 안쪽)
+        assert ((4.6 - x) ** 2 + (2.7 - y) ** 2) ** 0.5 > 2.0
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+def test_mask_without_start_wait_does_not_delay_monitoring():
+    """wait_at_start false 인 가림(시연 배관)은 첫 위치가 없어도 감시 시작을 늦추지 않는다."""
+    rclpy.init(args=['--ros-args', '--params-file', str(CONFIG),
+                     '-p', "robot_mask.robot_ids:=['master','pipe_a']",
+                     '-p', 'robot_mask.startup_wait_sec:=30.0',
+                     '-p', 'robot_mask.pipe_a.wait_at_start:=false'])
+    node = LeakDetectorNode()
+    try:
+        node.timer.cancel()
+        assert node._waiting_for_robot_pose(10.0)        # master 는 아직 기다린다
+        msg = PoseStamped()
+        msg.pose.orientation.w = 1.0
+        node._on_robot_pose('master', msg)
+        assert not node._waiting_for_robot_pose(10.5)    # pipe_a 위치가 없어도 시작
+        assert [b[:2] for b in node._robot_boxes(10.5)] == [(0.0, 0.0)]   # 안 보낸 배관은 가리지 않는다
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()

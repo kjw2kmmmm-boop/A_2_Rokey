@@ -18,17 +18,10 @@ def outlet_near(pivots: dict, x_m: float, y_m: float):
     return name if distance_m <= LEAK_VALVE_RANGE_M else None
 
 
-def open_leaking_valve(sim, x_m: float, y_m: float, *, tank_id: str = ""):
+def open_leaking_valve(sim, x_m: float, y_m: float):
     """누출 자리 앞 탱크의 아래 밸브를 연다 (열린 밸브에서 새는 상황). 반환: 밸브 ID. 밸브가 없으면 알리고 None."""
     pivots = {v.valve_id: sim._body_world(v.handle_path)[:3, 3] for v in sim.valves} if sim is not None else {}
     name = outlet_near(pivots, x_m, y_m)
-    if tank_id:
-        side, separator, index = tank_id.partition('_')
-        side_name = {'N': 'North', 'S': 'South'}.get(side)
-        expected = f'IBC_{side_name}_{index}_Outlet' if separator and side_name and index.isdigit() else ''
-        if name != expected:
-            print(f'[밸브] 선택한 탱크({tank_id})와 주변 하부 밸브({name})가 일치하지 않음')
-            return None
     if name is None:
         print(f'[밸브] ({x_m:.1f}, {y_m:.1f}) 근처에 아래 밸브가 없어 열지 않음')
         return None
@@ -36,10 +29,9 @@ def open_leaking_valve(sim, x_m: float, y_m: float, *, tank_id: str = ""):
     return name
 
 
-def turn_valves(sim, start_deg: dict, *, include_closed: bool = False) -> None:
+def turn_valves(sim, start_deg: dict) -> None:
     """
-    재생 중에 관절 힘으로 {밸브 ID: 각도 °} 까지 돌리고 힘을 뺀다.
-    include_closed를 켜면 0° 목표도 처리한다.
+    재생 중에 관절 힘으로 {밸브 ID: 각도 °} 까지 돌리고 힘을 뺀다 (0 이나 없는 밸브는 그대로 둔다).
 
     재생 전에 손잡이 강체만 돌려 놓으면 재생할 때 0° 로 돌아간다 (Isaac 5.1 에서 확인).
     """
@@ -47,12 +39,12 @@ def turn_valves(sim, start_deg: dict, *, include_closed: bool = False) -> None:
     from pxr import UsdPhysics
     waiting = {}
     for valve in sim.valves:
-        target_deg = start_deg.get(valve.valve_id)
-        if target_deg is not None and (target_deg != 0.0 or include_closed):
+        target_deg = start_deg.get(valve.valve_id, 0.0)
+        if target_deg:
             joint = valve.handle_path.rsplit('/', 1)[0] + '/Joint'
             drive = UsdPhysics.DriveAPI(sim.stage.GetPrimAtPath(joint), 'angular')
             waiting[valve.valve_id] = (valve, drive, target_deg, drive.GetDampingAttr().Get())
-            drive.CreateTargetPositionAttr().Set(float(target_deg))
+            drive.CreateTargetPositionAttr(float(target_deg))
             drive.GetDampingAttr().Set(START_DAMPING)
             drive.GetStiffnessAttr().Set(START_STIFFNESS)
     if not waiting:
@@ -60,9 +52,6 @@ def turn_valves(sim, start_deg: dict, *, include_closed: bool = False) -> None:
 
     def release_when_there(_dt: float) -> None:
         for name, (valve, drive, target_deg, damping) in list(waiting.items()):
-            if drive.GetTargetPositionAttr().Get() != target_deg:
-                del waiting[name]
-                continue
             if abs(math.degrees(valve.angle_rad(sim._body_world)) - target_deg) > START_TOLERANCE_DEG:
                 continue
             drive.GetStiffnessAttr().Set(0.0)

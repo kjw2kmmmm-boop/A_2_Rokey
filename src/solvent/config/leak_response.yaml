@@ -14,9 +14,6 @@ leak_response:
     max_back_offs: 2                # 물러나는 횟수 제한 (청소 회차마다)
     nav_action_name: navigate_to_pose   # 물러날 때 쓰는 Nav2 액션
     motion_retries: 1               # 이동·팔 자세가 실패하면 다시 하는 횟수
-    home_xy_tolerance_m: 0.05
-    home_yaw_tolerance_rad: 0.10
-    home_confirm_timeout_sec: 15.0
     # ── 비전 확인 ──
     min_region_m2: 0.006            # 이보다 작은 덩어리(약 8 x 8 cm)는 잡티로 보고 무시
     min_clean_coverage: 0.90        # 잡티만 남았을 때 이만큼 봤으면 깨끗한 것으로 본다

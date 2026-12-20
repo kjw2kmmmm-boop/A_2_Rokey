@@ -1,7 +1,6 @@
 # 시험용 누출 만들기 (프론트엔드 → leak_scenario → Isaac). 실제 로봇·밸브에는 쓰지 않는다
 string tank_id            # 누출을 만들 탱크 (config/leak_scenario.yaml 의 이름, 예: N_1)
 float64 diameter_m        # 웅덩이 지름 (m). 0 이면 기본값
-string severity           # Weak, Medium, Strong 또는 Instant. 빈 값이면 기존 설정
 ---
 bool success              # 시뮬레이터가 누출을 만들었다고 답했으면 true
 string message            # 실패 이유 또는 결과 설명

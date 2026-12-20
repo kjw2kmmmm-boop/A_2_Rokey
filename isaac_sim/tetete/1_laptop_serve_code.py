@@ -18,7 +18,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-PATHS = ['isaac_sim', 'src/solvent/config/valves.yaml', 'src/solvent/solvent/__init__.py', 'src/solvent/solvent/arm']
+PATHS = ['isaac_sim', 'src/solvent/config/valves.yaml', 'src/solvent/solvent/__init__.py', 'src/solvent/solvent/arm',
+         # 지게차 통합(forklift_full_cycle.py): 팀 지게차 연결이 Task Manager 모듈·칸 설정을 쓴다
+         'src/solvent/solvent/common', 'src/solvent/solvent/facility', 'src/solvent/solvent/task_manager',
+         'src/solvent/config/facility_slots_team_trial.yaml']
 MAX_REPORT_BYTES = 100_000
 MAX_VIDEO_BYTES = 1_000_000_000
 VIDEO_DIR = Path.home() / 'leak_clean_videos'

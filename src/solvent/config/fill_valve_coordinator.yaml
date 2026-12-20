@@ -1,0 +1,16 @@
+# fill_valve_coordinator_node (지게차 전체 사이클: 주입 앞뒤 위 밸브 열기·잠그기)
+# 시간은 실제 s. launch 가 slow_sim 배율을 곱한다
+fill_valve_coordinator:
+  ros__parameters:
+    valve_timeout_sec: 900.0        # 위 밸브 열기·잠그기 한 번 (이동 + 팔 동작 + 재시도)
+    fill_timeout_sec: 900.0         # isaac_bridge 시설 동작 한 번 (주입은 시뮬레이션 20 s)
+    home_timeout_sec: 600.0         # 잠근 뒤 복귀 주행
+    server_wait_sec: 5.0            # 액션 서버·목표 수락 대기
+    safety_max_age_sec: 3.0         # 매니저 안전 상태가 이보다 오래되면 정상으로 보지 않는다
+    stop_manager_on_failure: true   # 위 밸브 열기·잠그기 실패 때 매니저 정지 (사용자 결정 2026-12-17)
+    nav_action_name: navigate_to_pose
+    lift_clear_distance_m: 3.5      # 지게차(몸통 원점)가 작업장 가운데에서 이만큼 떠난 뒤 밸브를 열러 간다
+    lift_clear_timeout_sec: 600.0   # 이만큼 기다려도 안 떠나면 열기 실패로 본다
+    lift_pose_max_age_sec: 2.0      # 지게차 위치가 이보다 오래되면 위치 없음으로 보고 그냥 간다
+    home_frame_id: map
+    # home_x_m, home_y_m, home_yaw_rad 는 launch 가 로봇 시작 자리로 넣는다

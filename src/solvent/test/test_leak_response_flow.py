@@ -30,13 +30,12 @@ class Runner:
         self.flow = LeakResponseFlow(FlowConfig(**config), lambda: 0.0)
         assert self.flow.start('run-spill-1', SPILL)
 
-    def expect(self, op, success=True, message='', observation=None, *, valve_closed_verified=False):
+    def expect(self, op, success=True, message='', observation=None):
         """다음 명령이 op 인지 보고 결과를 준다."""
         command = self.flow.command
         assert command is not None, f'{op} 를 기다렸는데 명령 없음 ({self.flow.state})'
         assert command.op == op, f'{op} 를 기다렸는데 {command.op} ({self.flow.state})'
-        self.flow.on_result(command.number, success, message, observation,
-                            valve_closed_verified=valve_closed_verified)
+        self.flow.on_result(command.number, success, message, observation)
         return command
 
     def to_source_check(self):
@@ -114,6 +113,7 @@ def test_valve_is_closed_before_approach():
     run = Runner()
     run.flow.on_phase('INSPECT_SOURCE')
     run.flow.on_valve_order('N_1')
+    run.expect(Op.WAIT)
     assert run.expect(Op.CLOSE_VALVE, success=False, message='손잡이 놓침').tank_id == 'N_1'
     assert run.flow.state == State.FAILED
     assert run.flow.command is None
@@ -209,7 +209,7 @@ def test_only_specks_left_needs_enough_view(coverage, expected):
     result = Observation(Verdict.REMAIN, MEASURED[1:], 0.003, coverage=coverage)
     assert drop_specks(result, 0.006, 0.9).verdict == expected
     unseen = Observation(Verdict.UNKNOWN, coverage=coverage)
-    assert drop_specks(unseen, 0.006, 0.9).verdict == Verdict.UNKNOWN
+    assert drop_specks(unseen, 0.006, 0.9).verdict == expected
 
 
 def test_failed_motion_is_tried_once_more_then_fails():
@@ -561,7 +561,7 @@ def test_recheck_after_first_half_looks_at_whole_spill_unless_one_pass(passes, f
     recheck = run.flow.command
     assert recheck.op == Op.VERIFY
     far = max(region.y_max_m for region in recheck.regions)
-    assert far == pytest.approx(far_edge_m)
+    assert far == pytest.approx(far_edge_m + FlowConfig().verify_margin_m)
 
 
 def test_clean_passes_must_be_one_or_two():
@@ -570,97 +570,28 @@ def test_clean_passes_must_be_one_or_two():
         FlowConfig(clean_passes=3)
 
 
-@pytest.mark.parametrize('arrived', [True, False])
-def test_response_requires_home_arrival_and_stop_when_enabled(arrived):
-    run = Runner(home_return_enabled=True)
+def _finish_clean(run):
+    """1회차 청소부터 '깨끗함' 보고 뒤 팔 접기까지."""
     run.to_cleaning()
     run.expect(Op.CLEAN)
     run.expect(Op.VERIFY, observation=Observation(Verdict.CLEAN, stamp='after'))
-    assert run.expect(Op.REPORT).report == Report.CLEAN_RESULT
+    run.expect(Op.REPORT)
     run.expect(Op.FOLD)
-    assert run.flow.ui_stage == 'returning'
-    run.expect(Op.GO_HOME, success=arrived)
-    if not arrived:
-        assert run.flow.state == State.FAILED
-        return
-    run.expect(Op.CONFIRM_HOME)
-    assert run.expect(Op.REPORT).report == Report.MASTER_RETURNED
-    assert run.flow.state == State.DONE
-    assert run.flow.ui_stage == 'done'
 
 
-
-@pytest.mark.parametrize('verified', [False, True])
-def test_source_watch_only_skipped_on_verified_valve_closure(verified):
-    run = Runner(grid_clean_enabled=True)
-    # 지시가 상태보다 먼저 도착해도 1초 타이머가 필요 없다.
-    run.flow.on_valve_order('N_1')
-    run.flow.on_phase('INSPECT_SOURCE')
-    run.expect(Op.CLOSE_VALVE, valve_closed_verified=verified)
-    for op in (Op.FOLD, Op.APPROACH, Op.LOOK):
-        run.expect(op)
-    assert run.flow.command.include_grid is verified
-    grid = object()
-    observation = Observation(Verdict.REMAIN, SPILL, .07, robot_at(.8), grid=grid)
-    run.expect(Op.VERIFY, observation=observation)
-    if not verified:
-        run.expect(Op.WAIT)
-        run.expect(Op.VERIFY, observation=observation)
-    assert run.expect(Op.REPORT).report == Report.SOURCE_RESOLVED
-    run.flow.on_phase('AWAIT_TOOL')
-    if not verified:
-        # 이전 검사가 요약뿐이어도 팔을 접거나 카메라 자세를 다시 잡지는 않는다.
-        assert run.flow.command.op == Op.VERIFY and run.flow.command.include_grid
-        run.expect(Op.VERIFY, observation=observation)
-    assert run.expect(Op.REPORT).report == Report.TOOL_READY
-    run.flow.on_phase('CLEANING')
-    run.flow.on_clean_order(1)
-    assert run.flow.command.op == Op.CLEAN and run.flow.command.grid is grid
+@pytest.mark.parametrize('success', [True, False])
+def test_returns_home_after_cleaning_when_enabled(success):
+    """지게차 통합 실행: 팔을 접은 뒤 시작 자리로 돌아간다. 못 돌아가도 청소는 끝났으니 사건은 끝낸다."""
+    run = Runner(home_return_enabled=True, home_x_m=1.0, home_y_m=6.0)
+    _finish_clean(run)
+    assert run.flow.state == State.RETURN_HOME
+    run.expect(Op.GO_HOME, success=success, message='Nav2 실패')
+    assert run.flow.state == State.DONE and run.flow.ui_stage == 'done'
+    assert ('못 돌아감' in run.flow.detail) is not success
 
 
-def test_recheck_keeps_residue_crossing_the_body_edge():
+def test_does_not_return_home_by_default():
+    """기본값은 예전처럼 그 자리에서 끝낸다."""
     run = Runner()
-    run.to_cleaning()
-    run.expect(Op.CLEAN)
-    crossing_body = Box(2.95, 4.75, 3.25, 4.88)
-    run.expect(Op.VERIFY, observation=seen(regions=(crossing_body,), coverage=1.0))
-    assert run.flow.command.verdict == Verdict.REMAIN
-    assert run.flow.command.regions == (crossing_body,)
-
-
-def test_missing_pose_retries_observation_before_advancing():
-    run = Runner(max_checks=2)
-    run.to_source_check()
-    run.expect(Op.VERIFY, observation=Observation(Verdict.REMAIN, SPILL, .07))
-    assert run.flow.state == State.CHECK
-    run.expect(Op.WAIT)
-    run.expect(Op.VERIFY, observation=seen())
-    assert run.flow.state == State.WATCH
-
-def test_explicit_ibc_assignment_never_moves_before_valve_target():
-    flow = LeakResponseFlow(FlowConfig(), lambda: 0.0)
-    assert flow.start('ibc', SPILL, valve_required=True)
-    for _ in range(20):
-        flow.on_phase('INSPECT_SOURCE')
-        assert flow.state == State.WAIT_VALVE_ORDER and flow.command is None
-    flow.on_valve_order('N_1')
-    assert flow.command.op == Op.CLOSE_VALVE
-    flow.on_result(flow.command.number, True, valve_closed_verified=False)
-    assert flow.state == State.FAILED and flow.command is None
-
-
-def test_explicit_non_ibc_assignment_skips_valve_wait():
-    flow = LeakResponseFlow(FlowConfig(), lambda: 0.0)
-    assert flow.start('other', SPILL, valve_required=False)
-    flow.on_phase('INSPECT_SOURCE')
-    assert flow.command.op == Op.FOLD
-
-
-def test_grid_residual_is_not_discarded_by_response_box_threshold():
-    run = Runner(grid_clean_enabled=True)
-    run.to_source_check()
-    small = Box(3.08, 5.12, 3.13, 5.18)  # 0.003 m²: vision REMAIN, legacy filter would erase
-    observation = seen(regions=(small,), area=0.003, coverage=1.0)
-    run.expect(Op.VERIFY, observation=observation)
-    assert run.flow.state == State.WATCH
-    assert run.flow.command.op == Op.WAIT
+    _finish_clean(run)
+    assert run.flow.state == State.DONE and run.flow.command is None

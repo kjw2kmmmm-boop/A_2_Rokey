@@ -62,6 +62,9 @@ class PlanOptions:
     body_margin_m: float = 0.06
     floor_margin_m: float = 0.08
     self_margin_m: float = 0.01       # 팔 링크끼리(그리퍼·카메라 포함) 남겨야 하는 틈
+    # 윗면 위로 솟은 물체 (base_link 기준 상자): ((x_min, x_max, y_min, y_max, z_top), ...) m.
+    # 차체에 꽂은 청소 도구 손잡이 (윗면 위 약 0.21 m). 빼면 낮게 접다가 걸린다 (2026-12-18 Isaac 74°)
+    deck_obstacles_m: tuple = ()
 
 
 @dataclass
@@ -70,7 +73,6 @@ class ValvePlan:
 
     stages: list
     seed_index: int
-    requires_shift: bool = False  # final path requires a checked base shift
 
 
 def _unit(values: Sequence[float], name: str) -> np.ndarray:
@@ -171,7 +173,7 @@ def tcp_waypoints(spec: ValveSpec, options: PlanOptions) -> dict:
 def arm_collides(model: ArmModel, q: Sequence[float], floor_z_m: float,
                  options: PlanOptions) -> bool:
     """
-    팔이 로봇 몸체(윗면 아래 상자)나 바닥, 또는 팔 자신에 닿는지 (base_link 기준).
+    팔이 로봇 몸체(윗면 아래 상자)·윗면 위 물체(deck_obstacles_m)나 바닥, 또는 팔 자신에 닿는지 (base_link 기준).
 
     몸체·바닥은 팔 중심선으로 보고 링크 반경은 body_margin_m, 팔끼리는 캡슐 모양으로 보고 틈은 self_margin_m.
     """
@@ -181,6 +183,10 @@ def arm_collides(model: ArmModel, q: Sequence[float], floor_z_m: float,
         over_deck = abs(point[0]) < hx + margin and abs(point[1]) < hy + margin
         if over_deck and point[2] < options.deck_top_m + margin:
             return True
+        for x_min, x_max, y_min, y_max, z_top in options.deck_obstacles_m:
+            if (x_min - margin < point[0] < x_max + margin and y_min - margin < point[1] < y_max + margin
+                    and point[2] < z_top + margin):
+                return True
         if point[2] < floor_z_m + options.floor_margin_m:
             return True
     return self_clearance_m(model, q) < options.self_margin_m

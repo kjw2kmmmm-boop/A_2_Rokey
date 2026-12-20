@@ -276,6 +276,7 @@ class CleanBridge:
         self.cleaner.t = 0.0                  # 지난 청소의 시간이 남아 있으면 '동작 중'으로 잘못 본다
         self._lock_base()
         try:
+            # 한 번에 흡입기(가운데 약 10% 남김) → 밀대(마무리). 사이에 카메라 재확인 없음 (사용자 결정 2026-12-18)
             self.cleaner.begin(plan_lib.wet_grid(area, points), start_q, self.scenario.spill_for_cleaner())
         except (RuntimeError, ValueError) as error:
             self._fail(f'청소를 시작하지 못함: {error}')
@@ -334,6 +335,7 @@ class CleanBridge:
             elif self._reconnected():
                 self._unlock_base()
                 self.progress, self.cleaned = 1.0, True
+                self.scenario.finish_by_mop()      # 밀대까지 끝났다: 줄 밖에 남은 칸도 지운다
                 self._go(DONE, f'두 도구 청소·반납 완료 ({cleaner.plan.duration_sec:.0f}초 경로)')
 
     def _reconnected(self) -> bool:

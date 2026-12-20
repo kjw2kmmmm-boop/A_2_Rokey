@@ -106,6 +106,7 @@ def _bridge(stage_name, cleaner=None):
     bridge.safe_to_move, bridge.cleaner = True, cleaner
     bridge._publish = lambda: None
     bridge._unlock_base = lambda: bridge.calls.append('unlock')
+    bridge.scenario = SimpleNamespace(finish_by_mop=lambda: bridge.calls.append('finish'))
     bridge._reconnected = lambda: True
     return bridge
 
@@ -124,7 +125,7 @@ def _cleaner(**values):
 def test_base_is_released_only_after_tool_is_docked():
     bridge = _bridge(b.CLEANING, _cleaner())
     bridge._watch()
-    assert bridge.stage_name == b.DONE and bridge.calls == ['unlock'] and bridge.safe_to_move
+    assert bridge.stage_name == b.DONE and bridge.calls == ['unlock', 'finish'] and bridge.safe_to_move
 
 
 @pytest.mark.parametrize('values', [{'failed': True}, {'t': 30.0}, {'docked': False}])
@@ -161,7 +162,7 @@ def test_done_only_after_robot_connection_is_back(monkeypatch, joints, ok):
     bridge.renewed_sec -= b.RECONNECT_WAIT_SEC
     if ok:
         bridge._watch()
-        assert bridge.stage_name == b.DONE and bridge.calls == ['unlock']
+        assert bridge.stage_name == b.DONE and bridge.calls == ['unlock', 'finish']
     else:
         with pytest.raises(RuntimeError):
             bridge._watch()

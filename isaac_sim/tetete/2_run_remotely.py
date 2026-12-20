@@ -24,6 +24,8 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
     import urllib.request
 
     laptop = 'http://10.10.0.7:8765'
+    clean_tool = 'two_tool'     # 'vertical': main 의 세로 청소 (start_all.py --clean-tool 이 바꾼다)
+    forklift = False            # True: 팀 지게차를 붙여 Task Manager 가 N_1 → A 를 옮긴다 (start_all.py --forklift)
     base = Path.home() / 'leak_response_run'
     lines = []
     # 사내 프록시 설정이 있어도 유선으로 바로 간다
@@ -58,7 +60,8 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         return folder
 
     def stop_previous():
-        for name in ('_leak_clean_bridge', '_leak_cleaner', '_leak_scenario', '_leak_valve_sim', '_leak_base_brake'):
+        for name in ('_forklift_full_cycle', '_leak_clean_bridge', '_leak_cleaner', '_leak_scenario', '_leak_valve_sim',
+                     '_leak_base_brake', '_demo_pipe_visual'):
             previous = getattr(builtins, name, None)
             setattr(builtins, name, None)
             if previous is not None:
@@ -80,7 +83,9 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
     def open_scene(folder):
         import omni.timeline
         import omni.usd
-        scene = str(folder / 'isaac_sim/scenes/ridgeback_m0609_navigation.usda')
+        # 지게차 시연은 최종 조립 씬만 연다 (forklift_full_cycle._require_demo_scene)
+        scene = str(folder / ('isaac_sim/scenes/demo_final.usda' if forklift
+                              else 'isaac_sim/scenes/ridgeback_m0609_navigation.usda'))
         context = omni.usd.get_context()
         current = context.get_stage_url() or ''
         mine = current.startswith(str(base))
@@ -115,7 +120,9 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         sys.path[:] = [p for p in sys.path if not str(p).startswith(str(base))]
         sys.path[:0] = [str(scripts), str(assets)]
         # 전에 읽은 같은 이름의 코드가 남아 있으면 새 코드가 안 쓰인다
-        ours = {p.stem for p in (*scripts.glob('*.py'), *assets.glob('*.py'))} | {'isaac_common', 'solvent'}
+        team_forklift = folder / 'isaac_sim/robot/forklift'
+        ours = ({p.stem for p in (*scripts.glob('*.py'), *assets.glob('*.py'), *team_forklift.glob('*.py'))}
+                | {'isaac_common', 'solvent', 'isaac_sim'})
         for name in [n for n in sys.modules if n.split('.')[0] in ours]:
             del sys.modules[name]
         importlib.invalidate_caches()
@@ -137,8 +144,15 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
                     state.Set(deg)
         say('2-1) 로봇팔 기본 자세: 설정됨')
         # 재생(valve_sim_setup 이 한다) 전에 달아야 한다. 떨어져 있으면 도구의 관절이 로봇을 시작 자리에서 끌어낸다
-        importlib.import_module('two_tool_clean').prepare()
-        say('3) 청소 도구 2개: 로봇에 달림')
+        if clean_tool == 'vertical':
+            say('3) 세로 청소: 두 도구를 달지 않음 (청소할 때 도구 하나를 집는다)')
+        else:
+            importlib.import_module('two_tool_clean').prepare()
+            say('3) 청소 도구 2개: 로봇에 달림')
+        if forklift:    # 재생 전에 붙여야 물리에 들어간다
+            say('3-1) 팀 지게차: ' + importlib.import_module('forklift_full_cycle').add_forklift(stage, folder))
+            # 연결 자세 커플러가 탱크 위 밸브 손잡이를 막았다 (2026-12-18 108). 재생 전에 움직이는 배관 충돌을 끈다
+            say('3-2) 배관 충돌: ' + importlib.import_module('demo_pipe_visual').disable_moving_collision(stage))
         builtins._leak_valve_sim = importlib.import_module('valve_sim_setup').start()
         say('4) 로봇팔·밸브 연결: 켜짐')
         builtins._leak_base_brake = importlib.import_module('base_brake').start()   # 밸브를 돌릴 때 차체가 밀리지 않게
@@ -147,10 +161,20 @@ def run():  # 확장이 globals/locals 를 나눠 실행해도 되게 전부 함
         say('5) CCTV 4대: 켜짐')
         importlib.import_module('leak_scenario')        # import 하면 바로 시작한다
         say('6) 누출 만들기: 켜짐')
-        importlib.import_module('leak_clean_bridge')    # import 하면 바로 시작한다
-        say('7) 두 도구 청소 연결: 켜짐')
+        if clean_tool == 'vertical':
+            importlib.import_module('leak_clean_bridge_vertical')    # import 하면 바로 시작한다
+            say('7) 세로 청소 연결: 켜짐')
+        else:
+            importlib.import_module('leak_clean_bridge')    # import 하면 바로 시작한다
+            say('7) 두 도구 청소 연결: 켜짐')
         # 로봇 에셋에 같이 저장된 안 쓰는 렌더 통로(라이다·손목 카메라 중복)를 실행 중에만 끈다. 에셋 파일은 그대로
         say('8) ' + importlib.import_module('render_cleanup').start(stage))
+        if forklift:
+            importlib.import_module('forklift_full_cycle').start(folder)
+            say('9) 팀 지게차 Task 연결: 재생 뒤 붙이는 중 (결과는 Isaac 콘솔 [지게차])')
+            # 가짜 시설은 배관을 움직이지 않는다. 시설 상태대로 A/B 배관을 화면에서만 움직인다 (표시 전용)
+            importlib.import_module('demo_pipe_visual').start()
+            say('10) 배관 표시: A/B 스윙 배관이 연결·접기 상태를 따라 움직임')
 
     say(f'PC {socket.gethostname()}, ROS_DOMAIN_ID={os.environ.get("ROS_DOMAIN_ID", "0")}')
     try:

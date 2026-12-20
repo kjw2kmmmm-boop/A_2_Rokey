@@ -18,6 +18,7 @@ export function createLeakTestView(root, config, { run, publish }) {
   let scenario = null; // 마지막으로 받은 누출 시험 상태
   let scenarioMs = 0;
   let safetyMs = 0;
+  let notice = ''; // 마지막 시설 알림 (/facility/notice)
 
   // ── 작업 관리자 상태 + 복구 ──
   const safetyBadge = el('span', 'badge badge-stale', '데이터 없음');
@@ -40,12 +41,13 @@ export function createLeakTestView(root, config, { run, publish }) {
     el('option', { value: 'Strong' }, '강 (빠름)'),
   );
   severitySelect.value = 'Strong';
-  const puddleSize = el('span', 'mono', '고정 크기');
+  const diameter = el('input');
+  diameter.type = 'range';
+  const diameterText = el('span', 'mono');
   const now = el('p', 'muted');
-  const inject = el('button', 'btn btn-danger', '서서히 발생');
+  const inject = el('button', 'btn btn-danger', '누출 발생');
   inject.type = 'button';
-  const injectNow = el('button', 'btn btn-outline', '즉시 발생');
-  injectNow.type = 'button';
+  // 2026-12-18: 누출은 서서히 번지는 것 하나만 둔다 (탱크 앞 1.2 m, 앞뒤 1 m × 좌우 0.46 m)
   const clear = el('button', 'btn btn-outline', '치우기');
   clear.type = 'button';
   // 팔이 차체 밑까지 내려가지 않게 누출을 앞뒤 반씩 닦는다. 1번만: 로봇 쪽 반만 닦고 끝 (시험용)
@@ -72,16 +74,20 @@ export function createLeakTestView(root, config, { run, publish }) {
   }
 
   const tankName = (id) => scenario?.tanks.find((t) => t.id === id)?.name ?? id;
-  const injectWith = (severity) => {
+  const showDiameter = () => (diameterText.textContent = `${Math.round(diameter.value)} cm`);
+
+  diameter.addEventListener('input', showDiameter);
+  /** severity: 번지는 속도. 'Instant' 면 고른 지름으로 바로 깔린다 */
+  const injectWith = (severity, diameterCm = Number(diameter.value)) => {
+    publish?.(config.topics.leakSeverity, { data: severity });
     publish?.(config.topics.cleanPasses, { data: Number(passesSelect.value) });
     request(`누출 발생 (${tankName(tankSelect.value)})`, S.injectLeak, {
       tank_id: tankSelect.value,
-      diameter_m: severity === 'Instant' ? scenario.diameter.max : 0,
-      severity,
+      diameter_m: diameterCm / CM_PER_M,
     });
   };
-  inject.addEventListener('click', () => injectWith(severitySelect.value));
-  injectNow.addEventListener('click', () => injectWith('Instant'));
+  // 한 번에 깔리는 누출(Instant)은 뺐다: 서서히 번지게 하고 크기는 예전과 같은 최대(1 m)로 둔다
+  inject.addEventListener('click', () => injectWith(severitySelect.value, Number(diameter.max)));
   clear.addEventListener('click', () => request('누출 치우기', S.clearLeak));
 
   /** 신호 끊김 배지와 버튼 잠금을 다시 계산한다 */
@@ -92,7 +98,6 @@ export function createLeakTestView(root, config, { run, publish }) {
     renderLiveBadge(simBadge, { hasData: scenarioMs > 0, stale: simStale });
     const simReady = enabled && !busy && !simStale && !!scenario?.connected;
     inject.disabled = !simReady || !!scenario.active;
-    injectNow.disabled = inject.disabled;
     clear.disabled = !simReady || !scenario.active;
     recovery.forEach((b) => (b.disabled = !enabled || busy));
     if (simStale || !scenario) now.textContent = '누출 시험 노드(leak_scenario)의 신호가 없습니다.';
@@ -100,15 +105,7 @@ export function createLeakTestView(root, config, { run, publish }) {
     else if (!scenario.active) now.textContent = '지금은 누출이 없습니다.';
     else {
       const a = scenario.active;
-      const detail = a.waitingForValve ? '밸브 개방 대기'
-        : a.stopReason === 'valve_open_timeout' ? '밸브 개방 시간 초과'
-        : a.stopReason === 'valve_unavailable' ? '밸브 상태를 읽을 수 없음'
-        : a.stopReason === 'valve_closed' ? '밸브 폐쇄로 분출 중단'
-        : a.targetReached && a.leaking ? '고정 웅덩이 유지 · 분출 중'
-        : a.leaking ? '분출 중 · 웅덩이 확산 중'
-        : !a.stopReason ? '분출 없음 · 밸브 폐쇄 확인 대기' : '';
-      const size = a.diameterM === null ? '' : ` · 젖은 길이 ${Math.round(a.diameterM * CM_PER_M)} cm`;
-      now.textContent = `${tankName(a.tankId)} 앞 누출${size}${detail ? ` · ${detail}` : ''}`;
+      now.textContent = `${tankName(a.tankId)} 앞 누출${a.diameterM === null ? '' : ` · 지름 ${Math.round(a.diameterM * CM_PER_M)} cm`}${a.leaking ? ' · 번지는 중' : ''}`;
     }
   }
 
@@ -121,10 +118,9 @@ export function createLeakTestView(root, config, { run, publish }) {
       el('div', 'panel-head', el('h2', null, '누출 시험'), simBadge),
       el('div', 'filters',
         field('어느 탱크 앞에', tankSelect),
-        field('서서히 발생 크기', puddleSize),
-        field('분출 속도', severitySelect),
+        field('누출 크기', el('span', 'mono', '앞뒤 1 m × 좌우 46 cm (탱크 앞 1.2 m, 서서히 번짐)')),
         field('청소', passesSelect)),
-      now, el('div', 'button-row', inject, injectNow, clear)),
+      now, el('div', 'button-row', inject, clear)),
   );
   setInterval(refresh, STALE_CHECK_MS);
   refresh();
@@ -141,11 +137,17 @@ export function createLeakTestView(root, config, { run, publish }) {
       mode.className = `safety-mode mode-${s.mode}`;
       const rows = [['작업', s.runState], ['대응 단계', s.phaseLabel], ['이유', s.reason || '-']];
       if (s.blocker) rows.push(['승인 막힘', s.blocker]);
+      if (notice) rows.push(['시설 알림', notice]);
       detail.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', null, k), el('dd', null, v)]));
       refresh();
     },
+    /** 시설 알림 한 줄. 다음 작업 관리자 상태가 올 때 함께 보인다 */
+    setNotice(text) {
+      notice = text;
+    },
     /** adapters.toLeakScenario 결과 */
     setScenario(s) {
+      const first = !scenario;
       const ids = (x) => (x?.tanks ?? []).map((t) => `${t.id}:${t.name}`).join();
       if (ids(s) !== ids(scenario)) { // 목록이 바뀔 때만 다시 그린다 (고른 값이 풀리지 않게)
         const keep = tankSelect.value;
@@ -156,9 +158,12 @@ export function createLeakTestView(root, config, { run, publish }) {
         }));
         if (s.tanks.some((t) => t.id === keep)) tankSelect.value = keep;
       }
-      puddleSize.textContent = s.fixedPuddleLengthM === null
-        ? '고정 크기'
-        : `길이 ${Math.round(s.fixedPuddleLengthM * CM_PER_M)} cm`;
+      if (first) {
+        diameter.min = Math.round(s.diameter.min * CM_PER_M);
+        diameter.max = Math.round(s.diameter.max * CM_PER_M);
+        diameter.value = Math.round(s.diameter.default * CM_PER_M);
+        showDiameter();
+      }
       scenario = s;
       scenarioMs = Date.now();
       refresh();

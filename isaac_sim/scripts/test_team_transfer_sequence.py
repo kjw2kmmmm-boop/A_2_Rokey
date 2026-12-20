@@ -81,7 +81,7 @@ def make_drive():
     def select(tank_id):
         cycle.tank = tank_id
 
-    return cycle, _TeamDrive(cycle, SLOTS, lambda: True, select)
+    return cycle, _TeamDrive(cycle, SLOTS, lambda stations=('A', 'B'): True, select)
 
 
 def command(action, site, tank_id):
@@ -189,3 +189,24 @@ def test_failed_step_halts_further_commands():
             drive.execute(command('lift', 'N_1', 'N_1'), lambda *_: None)
 
     run(scenario())
+
+
+def test_interlock_checks_only_the_destination_station():
+    """A 배관이 연결 중이어도 N_2→B 이송은 진행하고, A 로 가는 이송은 거부한다."""
+    cycle = FakeCycle()
+    checked = []
+
+    def clear(stations=('A', 'B')):
+        checked.append(tuple(stations))
+        return 'A' not in stations      # A 만 펼쳐진 상태
+
+    def select(tank_id):
+        cycle.tank = tank_id
+
+    drive = _TeamDrive(cycle, SLOTS, clear, select)
+    run(run_steps(drive, transfer('N_2', 'B'), 'N_2'))
+    assert all('A' not in stations for stations in checked)
+    assert ('B',) in checked                         # 목적지 B 는 본다
+    run(run_steps(drive, transfer('N_1', 'A')[:4], 'N_1'))    # 인양까지는 A 를 보지 않는다
+    with pytest.raises(ValueError, match='정지된 시설'):
+        drive.execute(command('drive', 'A', 'N_1'), lambda ok, msg: None)

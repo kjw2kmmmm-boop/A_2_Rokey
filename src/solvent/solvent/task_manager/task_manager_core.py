@@ -78,7 +78,6 @@ class LeakReportKind(Enum):
     SOURCE_ONGOING = 2
     TOOL_READY = 3
     CLEAN_RESULT = 4
-    MASTER_RETURNED = 5
 
 
 @dataclass(frozen=True)
@@ -207,10 +206,6 @@ class CoreStatus:
     tie_unresolved: bool
     recovery_blocker: str
     reason: str
-    leak_event: Optional[Detection] = None
-    leak_valve_required: bool = False
-    leak_valve_target: str = ''
-    leak_clean_attempt: int = 0
 
 
 @dataclass
@@ -269,13 +264,11 @@ class TaskManagerCore:
     def __init__(self, run_id: str, config: TaskConfig,
                  slots: Mapping[str, SlotLocation], now_sec: float,
                  frame_id: str = 'map', *, n1_delivery_trial: bool = False,
-                 allow_empty_valve_target: bool = False,
-                 require_master_return: bool = False) -> None:
+                 allow_empty_valve_target: bool = False) -> None:
         """실행 ID, 검증된 설정, 시설 좌표와 시작 시각으로 부품을 만든다."""
         self.config = config
         self._n1_delivery_trial = n1_delivery_trial
         self._allow_empty_valve_target = allow_empty_valve_target
-        self._require_master_return = require_master_return
         self.slots = slots
         self.frame_id = frame_id
         self.events: list[str] = []
@@ -320,7 +313,6 @@ class TaskManagerCore:
         self._sent: dict[str, Command] = {}
         # 사건별 밸브 대상 IBC. 위치를 몰라 대상을 못 정하면 robot_report로 폐쇄를 인정하지 않는다.
         self._valve_targets: dict[str, str] = {}
-        self._master_returned_incident: Optional[str] = None
         # 배정이 멈춘 시각. 다시 돌면 멈춘 시간만큼 진행 중 명령의 기한을 늦춘다.
         self._paused_since: Optional[float] = None
         # 운영자가 사건을 닫은 실행은 중간 상태를 믿을 수 없으므로 재개 없이 리셋만 허용한다.
@@ -547,8 +539,6 @@ class TaskManagerCore:
                                'close_incident → reset')
             return False, (f'복구 불가: {reason}. 정지(HOLD)했습니다. 현장에서 IBC를 정리한 뒤 '
                            '사건 종료(close_incident) → 리셋을 쓰세요.')
-        if self._master_return_pending():
-            return False, '복구 불가: 마스터 로봇 복귀 미확인'
         plans = approve_recovery_with_tracker(self.tracker, self.supervisor, now_sec, True)
         if plans is None:
             blocker = self.supervisor.recovery_blocker(now_sec) or '추적기 청결 미확인'
@@ -665,11 +655,6 @@ class TaskManagerCore:
                 # 이미 끝난 사건의 재전송. 거절하면 보낸 쪽이 계속 다시 보낸다.
                 return True, f'이미 종료된 사건입니다: {incident_id}'
             return False, f'현재 사건이 아닙니다: {incident_id}'
-        if kind == LeakReportKind.MASTER_RETURNED:
-            if self.supervisor.mode != SafetyMode.RECOVERING or not self.tracker.is_clean(incident_id):
-                return False, '청결 확인 후 복귀만 기록할 수 있습니다.'
-            self._master_returned_incident = incident_id
-            return True, '마스터 로봇 복귀 확인'
         if self._already_applied(kind, attempt):
             return True, f'이미 반영됨: {kind.name}'
         if (self.supervisor.mode in (SafetyMode.HOLD, SafetyMode.ESTOP)
@@ -953,17 +938,11 @@ class TaskManagerCore:
                     and job.sent_key == command.key:
                 job.sent_key = None
 
-    def _master_return_pending(self) -> bool:
-        return (self._require_master_return and self.supervisor.mode == SafetyMode.RECOVERING
-                and self._master_returned_incident != self.supervisor.incident_id)
-
     def _recovery_blocker(self, now_sec: float) -> str:
         """상태 토픽에 보일 복구 차단 이유. 운반 중 내려놓은 IBC도 보여 준다(5차 동료 I-4)."""
         carried = self._carried_tanks()
         if carried:
             return f'운반 중이던 IBC {", ".join(carried)}가 경로 중간에 내려짐(사건 종료 후 리셋)'
-        if self._master_return_pending():
-            return '마스터 로봇 복귀 미확인'
         return self.supervisor.recovery_blocker(now_sec) or ''
 
     def status(self, now_sec: float) -> CoreStatus:
@@ -976,11 +955,7 @@ class TaskManagerCore:
             supervisor.incident_id or '', supervisor.dispatch_allowed(now_sec),
             supervisor.safety_confirmed(now_sec), supervisor.tie_unresolved,
             self._recovery_blocker(now_sec) if supervisor.mode == SafetyMode.RECOVERING else '',
-            supervisor.reason,
-            leak_event=self.tracker.origin_detection(supervisor.incident_id or ''),
-            leak_valve_required=supervisor.cause == LeakCause.IBC_VALVE,
-            leak_valve_target=self._valve_targets.get(supervisor.incident_id or '', ''),
-            leak_clean_attempt=supervisor.cleaning_attempts if supervisor.incident_id else 0)
+            supervisor.reason)
 
     # ---- 내부 ----------------------------------------------------------------
     def _start_job(self, assignment: Assignment, now_sec: float) -> None:

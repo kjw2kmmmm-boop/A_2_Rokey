@@ -337,8 +337,7 @@ class JetSpillController:
             if horiz_len > 1e-8:
                 self.model.direction_xy = (float(forward[0] / horiz_len), float(forward[1] / horiz_len))
 
-        if not (self.model.leaking or self.model.born or self.model.splashes
-                or getattr(self.model, "cleaning", None) is not None):
+        if not (self.model.leaking or self.model.born or self.model.splashes):
             return
 
         self.accumulator += dt

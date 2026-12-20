@@ -1,0 +1,14 @@
+# 지게차 가상 장애물 (nav/forklift_obstacle_node). 마스터 Nav2 costmap 에 지게차 사각형을 넣는다.
+# 크기는 Isaac 지게차 실측 (2026-12-18 bbox): 몸통 원점에서 포크 끝 1.72 m, 뒤 끝 0.71 m, 폭 0.90 m.
+forklift_obstacle:
+  ros__parameters:
+    use_sim_time: true
+    front_m: 1.72                    # 몸통 원점 → 포크 끝 (m)
+    rear_m: 0.71                     # 몸통 원점 → 뒤 끝 (m)
+    half_width_m: 0.46               # 옆 반폭 (m)
+    margin_m: 0.15                   # 사방 여유 (m). Nav2 inflation 이 그 밖으로 더 붙는다
+    spacing_m: 0.05                  # 둘레 점 간격 (m, costmap 해상도와 같게)
+    cloud_z_m: 0.3                   # 점 높이 (m, Nav2 obstacle 높이 범위 안)
+    publish_period_sec: 0.2
+    pose_timeout_sec: 2.0            # 넘으면 경고만 하고 마지막 자리를 계속 낸다
+    clear_while_moving_period_sec: 3.0   # 지게차가 움직이는 동안 지나온 자리를 지우는 주기

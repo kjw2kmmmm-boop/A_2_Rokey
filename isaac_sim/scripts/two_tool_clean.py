@@ -51,7 +51,7 @@ MESH_UNIT_M = 0.001                       # 도구 메시 좌표는 mm
 NECK_M = 0.020                            # 잡는 블록 밑 얇은 목 길이
 SHAFT_RADIUS_M = 0.016                    # 손잡이 대의 반지름. 거치대 걸이 홈(폭 약 46 mm)에 들어간다
 ALIGN_GAIN, ALIGN_LIMIT_M = 3.0, 0.02     # 홈 앞에서 맞추는 빠르기 1/s, 옮길 수 있는 최대 거리
-EXTRACTOR_LEAVES = 0.15                   # 청소기가 지나간 자리에 남는 얇은 막 (대걸레가 닦는다)
+EXTRACTOR_LEAVES = 0.10                   # 청소기가 지나간 자리에 남는 얇은 막 (대걸레가 닦는다, 사용자 결정 약 10%)
 TOOL_HALF_M = 0.10                        # 누출 끝보다 도구가 더 나가는 폭
 HEAD_CONTACT_M = 0.012                    # 헤드 밑면이 바닥에서 이 안쪽이면 닦는 중
 HEAD_YAW_LIMIT_DEG = 25.0                 # 헤드가 계획 방향에서 이보다 돌아가면 멈춘다
@@ -525,8 +525,13 @@ class TwoToolClean(base_demo.CleanFloorDemo):
         if self.spill is not None:
             world = self.base_world @ np.array([*center, 1.0])
             base_yaw = math.atan2(self.base_world[1, 0], self.base_world[0, 0])
-            self.spill.begin_head_cleaning(float(world[0]), float(world[1]), length, width, base_yaw + yaw,
-                                           base_demo.SUCTION_RATE_MPS)
+            leave = EXTRACTOR_LEAVES if seg.tool == 'wet_extractor' else 0.0
+            head = (float(world[0]), float(world[1]), length, width, base_yaw + yaw, base_demo.SUCTION_RATE_MPS)
+            try:
+                self.spill.begin_head_cleaning(*head, leave_fraction=leave)
+            except TypeError:
+                # 남길 막을 모르는 누출(팀 에셋 spill_live 등)은 예전처럼 다 지운다
+                self.spill.begin_head_cleaning(*head)
         self.cleaning_on = True
 
     def _end_spill(self):
@@ -570,11 +575,12 @@ class RequestedClean(TwoToolClean):
     def _after_motion(self):
         self._rest(lambda path: rigid(self._body_world(path)))
 
-    def begin(self, grid, start_q, spill=None):
+    def begin(self, grid, start_q, spill=None, tool_names=None):
         """
         요청 한 건을 시작한다. 재생 중이고 차체가 고정돼 있어야 한다. 바닥에 물체가 있으면 RuntimeError.
 
         grid: 닦을 격자 (base_link, plan_lib.wet_grid 결과), start_q: 지금 팔 관절 (rad 6개).
+        tool_names: 쓸 도구 이름 (None 이면 두 도구 모두, 예: ('wet_extractor',) 또는 ('mop',)).
         """
         if self.held or self.state in ('PLANNING', 'CLEANING'):
             raise RuntimeError('앞 청소가 끝나지 않았습니다')
@@ -582,10 +588,11 @@ class RequestedClean(TwoToolClean):
         self.t, self.bad_sec, self.segment_index = 0.0, 0.0, -1
         self.grip_closed_frac, self.failed, self.align_m = 0.0, False, np.zeros(3)
         self.base_world = self._body_world(self.base_path)
-        lanes = {name: plan_lib.grid_lanes(grid, tool, self.motion) for name, tool in self.tools.items()}
+        chosen = tuple(self.tools[name] for name in (tool_names or self.tools))
+        lanes = {tool.name: plan_lib.grid_lanes(grid, tool, self.motion) for tool in chosen}
         self.motion.floor_z_m = self._checked_floor(lanes)
         self.worker = ThreadPoolExecutor(max_workers=1)                # 멈춘 요청의 계산이 남아 있어도 기다리지 않는다
-        self.future = self.worker.submit(self._plan, grid, np.asarray(start_q, float))
+        self.future = self.worker.submit(self._plan, grid, np.asarray(start_q, float), chosen)
         self.plan_deadline = time.monotonic() + PLAN_TIMEOUT_SEC
         self._set_state('PLANNING')
         self.loop.start()
@@ -599,9 +606,9 @@ class RequestedClean(TwoToolClean):
                         for y, near, far in rows for x in (near - half, far + half)]
         return float(np.median(heights))
 
-    def _plan(self, grid, start_q):
+    def _plan(self, grid, start_q, tools=None):
         """다른 스레드: 경로 계산. 손이 안 닿아 줄였으면 남은 자리는 다음 회차가 닦는다."""
-        plan, reports, self.kept = plan_lib.plan_reachable(self.model, self.motion, grid, start_q)
+        plan, reports, self.kept = plan_lib.plan_reachable(self.model, self.motion, grid, start_q, tools)
         return plan, reports
 
     def _fail(self, reason: str):

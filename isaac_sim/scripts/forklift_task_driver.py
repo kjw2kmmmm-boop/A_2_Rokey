@@ -64,6 +64,10 @@ class ForkliftTaskDriver:
                     forks = 1 if lowered else 2
         except (IndexError, RuntimeError, TypeError, ValueError):
             pass
+        except Exception as error:   # noqa: BLE001 — 물리 뷰가 잠깐 무효인 동안 (청소 뒤 관절 재생성) 은 UNKNOWN
+            if 'from backend' not in str(error):
+                raise
+            motion, forks = 0, 0
         return {'motion': motion, 'forks': forks, 'load_tank_id': self._loaded_tank() or ''}
 
     def stop(self) -> None:

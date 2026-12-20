@@ -250,7 +250,8 @@ def align_to_measurement(spec: OperateSpec, center_m: np.ndarray, direction: np.
     if np.linalg.norm(shift) > options.max_shift_m:
         raise ValueError(f'[{spec.valve_id}] 손잡이가 예상 자리에서 {np.linalg.norm(shift) * 100:.0f} cm 떨어져 있습니다')
     moved = replace(spec, pivot_m=spec.pivot_m + shift, lever_center_m=spec.lever_center_m + shift,
-                    grip_m=spec.grip_m + shift, boxes_m=spec.boxes_m + shift)
+                    grip_m=spec.grip_m + shift, boxes_m=spec.boxes_m + shift,
+                   neighbor_boxes_m=spec.neighbor_boxes_m + shift)
     return moved, angle
 
 
@@ -393,8 +394,7 @@ def _backed(frame: np.ndarray, distance_m: float) -> np.ndarray:
 
 def plan_operate(model: ArmModel, spec: OperateSpec, base_in_map: np.ndarray, current_q: Sequence[float],
                  home_q: Sequence[float], start_rad: float, goal_rad: float, options: OperateOptions,
-                 checkpoint: Optional[Callable[[], None]] = None, *,
-                 fold_shift_m: float = 0.0, shift_clear: Optional[Callable] = None) -> ValvePlan:
+                 checkpoint: Optional[Callable[[], None]] = None) -> ValvePlan:
     """
     손잡이를 start_rad 에서 goal_rad 로 돌리고 home 으로 돌아오는 경로.
 
@@ -424,29 +424,9 @@ def plan_operate(model: ArmModel, spec: OperateSpec, base_in_map: np.ndarray, cu
                 if not (scene.clear(into) and scene.clear(turn, closed=True) and scene.clear(away)):
                     reason = '손잡이를 잡고 돌리는 동안 탱크나 몸체에 닿습니다'
                     continue
-                go = scene.travel(current, into[-1])
-                if go is None:
+                go, back = scene.travel(current, into[-1]), scene.travel(away[-1], home)
+                if go is None or back is None:
                     reason = '손잡이 앞까지 탱크에 닿지 않고 갈 수 없습니다'
-                    continue
-                back = scene.travel(away[-1], home)
-                if back is None and fold_shift_m > 0.0:
-                    try:
-                        moved, shifted_back = plan_shift_then_home(
-                            model, spec, base_in_map, away[-1], home, fold_shift_m,
-                            options, checkpoint)
-                        if shift_clear is not None:
-                            shift_clear(base_in_map, moved)
-                    except ValueError:
-                        pass
-                    else:
-                        # Final path is valid only after moving the base and replanning.
-                        return ValvePlan([(STAGE_APPROACHING, [*go, *into[-2::-1]], 'close'),
-                                          (STAGE_TURNING, turn, 'open'),
-                                          (STAGE_RETURNING, away, None),
-                                          (STAGE_RETURNING, shifted_back, None)],
-                                         index, requires_shift=True)
-                if back is None:
-                    reason = '제자리 또는 차체 이동 후 접기 경로가 없습니다'
                     continue
                 return ValvePlan([(STAGE_APPROACHING, [*go, *into[-2::-1]], 'close'), (STAGE_TURNING, turn, 'open'),
                                   (STAGE_RETURNING, away, None), (STAGE_RETURNING, back, None)], index)

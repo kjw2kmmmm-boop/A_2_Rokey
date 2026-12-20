@@ -2,10 +2,31 @@
 
 ROS 2 Jazzy + Isaac Sim 기반 유류창고 자율 관리 로봇 (모바일 매니퓰레이터 + 리프트 로봇)
 
+## 김창균_packages — CCTV 오염물 회피 주행 독립 테스트
+
+이 브랜치는 Final 기반에 오염물 회피 시연 전용 코드를 추가한 브랜치입니다. 기존 통합 시스템(청소/밸브/Task Manager)은 변경하거나 함께 실행하지 않습니다. **Isaac Sim 전용**이며 실제 로봇에는 실행하지 마세요.
+
+- **[오염물 회피 주행 실행 방법 및 검증 가이드](spill_avoidance_demo/README.md)**
+- 순서: 최초 경로로 이동 → 실제 Isaac 유출 발생 → CCTV 검출 → Global/Local Costmap 장애물 등록 → 동일 목적지 우회 경로 계산 → 도착
+- RViz에서는 최초 경로(노랑), 우회 경로(초록), 실제 궤적(하늘색), 검출된 오염 영역(빨강)을 비교할 수 있습니다.
+- 코드 배치는 `spill_avoidance_demo/`이며 원본 ROS 패키지 및 Nav2 YAML/RViz 설정은 Final 버전을 그대로 사용합니다.
+
+```bash
+git clone --branch '김창균_packages' --single-branch https://github.com/kjw2kmmmm-boop/A_2_Rokey.git "$HOME/ROKEY_spill_demo"
+cd "$HOME/ROKEY_spill_demo"
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --packages-select solvent_interfaces solvent
+source install/setup.bash
+```
+
+Isaac 씬·브리지·CCTV·유출 생성 스크립트를 실행하고, 가이드에 따라 초기 위치 정합을 확인한 뒤 별도의 두 터미널에서 시작합니다. (아래 기존 프로젝트 문서는 참고용입니다.)
+
+
 ## 구조
 
 ```
 A_2_Rokey/
+├── spill_avoidance_demo/    # 오염물 회피 독립 시연
 ├── src/                     # ROS 2 패키지 (colcon 빌드)
 │   ├── solvent_interfaces/  # msg / srv / action 정의
 │   └── solvent/             # 노드 (Python)

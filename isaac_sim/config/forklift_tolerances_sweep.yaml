@@ -1,0 +1,19 @@
+# 넓은 범위 시험용 설정 (기본 설정 forklift_tolerances.yaml 에 덮어 쓴다).
+# 시험용 단일 설정: 로봇 사이 정지거리 0.5 m (사용자 결정).
+# robot_clear_m 은 stop 보다 크게 둔다: 멈춘 뒤 clear 만큼 멀어져야 다시 가므로
+# 여유(0.8 - 0.5 = 0.3 m)를 유지해 멈춤·출발 반복을 막는다.
+robot_stop_m: 0.5
+robot_clear_m: 0.8
+
+# forklift_tolerance_sweep.py 가 쓰는 넓은 범위 목록 (한 번에 한 파라미터씩 바꾼다).
+# 값은 final <= recover <= abort 순서를 지키고, robot_clear_m > robot_stop_m 을 만족해야 한다.
+sweep:
+  repetitions: 5
+  timeout_sec: 1800
+  parameters:
+    turn_tolerance_deg: [2.0, 5.0, 10.0]
+    dock_final_lateral_m: [0.02, 0.05, 0.10]
+    dock_final_heading_deg: [1.0, 2.0, 5.0]
+    dock_recover_lateral_m: [0.05, 0.10, 0.15]
+    dock_abort_lateral_m: [0.15, 0.30, 0.50]
+    robot_stop_m: [0.5, 1.0, 1.8]

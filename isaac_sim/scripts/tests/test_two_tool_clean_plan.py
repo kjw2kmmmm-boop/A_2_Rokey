@@ -166,3 +166,18 @@ def test_out_of_reach_leak_is_refused():
 def test_joint_x_axis_points_up():
     """헤드 수평 유지 관절의 x 축이 위를 본다 (그 축으로만 돌 수 있다)."""
     np.testing.assert_allclose(runner.X_TO_Z[:3, 0], (0, 0, 1), atol=1e-9)
+
+
+
+@pytest.mark.parametrize('tool', t.TOOL_ORDER, ids=lambda tool: tool.name)
+def test_single_tool_plan_uses_only_that_tool(tool):
+    """흡입기 회차, 밀대 회차를 따로 계산할 수 있다 (가운데에 카메라 재확인)."""
+    params = t.TwoToolParams(floor_z_m=-0.026)
+    model = t.default_model(params)
+    grid = leak(t.stand_distance_m(0.5, params), 0.5)
+    start = np.radians([0.0, 0.0, 90.6, 0.0, 91.7, 0.0])
+    lanes = {tool.name: lanes_for(grid, params)[tool.name]}
+    plan, reports = t.plan_two_tool_cleaning(model, params, lanes, start, (tool,))
+    assert [r['tool'] for r in reports] == [tool.name]
+    assert {seg.tool for seg in plan.segments} == {tool.name}
+    assert any(seg.cleaning for seg in plan.segments)
