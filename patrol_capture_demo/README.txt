@@ -15,6 +15,11 @@ ROKEY 협동3 - SLAM / Navigation PPT 촬영 전용 테스트
   python3 patrol_capture_demo/test_fourwheel.py
   python3 patrol_capture_demo/run_play_test.py navigation --view patrol --four-wheel
 
+4륜 모드는 기존 Domain 108 대신 Domain 93 사용. 실행 전 5초 DDS
+검색으로 다른 노드가 발견되면 차단한다. 필요 시 --domain-id 94 사용.
+별도 terminal에서 ROS2 확인 시 export ROS_DOMAIN_ID=93 적용.
+Collision Monitor 출력 /patrol_fourwheel/cmd_vel만 물리 구동에 연결;
+/clock, /odom, /scan, /map 단일 publisher와 시간 역행 여부 검사.
 Isaac Scene ready 후 Play. 15초 이상 시뮬레이션 정착/정지 및 하중/IMU
 검사 후 센서/TF -> Nav2 readiness -> 원래 6지점 자동 순찰 순서.
 기존 dummy 조인트와 ROS ridgeback_drive를 사용하지 않는다. 전방향 이동
@@ -32,7 +37,7 @@ AMR 단독: 팔/그리퍼/D455 및 청소 도구 비활성화, 기존 LiDAR 유�
 four_wheel:=true로 실행하면 물리 씬/구동기가 준비되지 않으므로
 반드시 위 자동 실행 명령 사용. 다른 /cmd_vel 발행 실험 종료.
 log/patrol_play_*/isaac.log의 FOURWHEEL cmd/target/encoder/imu_wz 및
-preflight.log, ready.log, navigation.log, patrol.log 5개를 수집.
+domain.log, preflight.log, ready.log, navigation.log, patrol.log를 수집.
 순찰 성공은 6/6 실제 목표 판정 및 무중단 시에만 인정한다.
 이전 단독 테스트는 100mm 중심 이탈 guard에서 좌/우 회전 중단되었으며,
 이 모델은 통합 검증 후보일 뿐 90도 제자리 회전 합격 모델이 아니다.

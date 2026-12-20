@@ -14,10 +14,11 @@ from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import NavigateToPose, Spin
 from nav2_msgs.msg import Costmap
 from nav_msgs.msg import Odometry
+from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener, TransformException
 
-from play_config import initial_pose_ok
+from play_config import initial_pose_ok, PHYSICAL_CMD_TOPIC
 
 TOPICS = {"/scan_corrected": LaserScan, "/odom": Odometry,
           "/global_costmap/costmap_raw": Costmap, "/local_costmap/costmap_raw": Costmap}
@@ -34,11 +35,20 @@ def main():
     subs = [node.create_subscription(kind, topic,
             lambda msg, name=topic: seen.__setitem__(name, time.monotonic()),
             qos_profile_sensor_data) for topic, kind in TOPICS.items()]
+    clock_state = {"last": None, "backwards": False, "seen": 0.}
+    def clock_cb(msg):
+        value = msg.clock.sec * 1000000000 + msg.clock.nanosec
+        if clock_state["last"] is not None and value < clock_state["last"]:
+            clock_state["backwards"] = True
+        clock_state.update(last=value, seen=time.monotonic())
+    if args.four_wheel:
+        subs.append(node.create_subscription(Clock, "/clock", clock_cb, qos_profile_sensor_data))
     buf = Buffer(node=node)
     listener = TransformListener(buf, node)
     names = ["controller_server", "planner_server", "bt_navigator", "behavior_server"]
     if args.mode == "navigation":
         names += ["amcl", "map_server"]
+    if args.four_wheel: names += ["collision_monitor", "velocity_smoother"]
     clients = {name: node.create_client(GetState, f"/{name}/get_state") for name in names}
     actions = [ActionClient(node, NavigateToPose, "/navigate_to_pose"),
                ActionClient(node, Spin, "/spin")]
@@ -68,11 +78,22 @@ def main():
             if not all(a.server_is_ready() for a in actions):
                 missing.append("NavigateToPose/Spin")
             if args.four_wheel:
-                receivers = [q.node_name for q in node.get_subscriptions_info_by_topic("/cmd_vel")]
-                if receivers.count("patrol_fourwheel_drive") != 1 or "ridgeback_drive" in receivers:
-                    missing.append("single physical drive /cmd_vel subscriber (no dummy drive)")
-                if node.count_publishers("/cmd_vel") != 1:
-                    missing.append("single Nav2 /cmd_vel publisher")
+                receivers = [q.node_name for q in node.get_subscriptions_info_by_topic(PHYSICAL_CMD_TOPIC)]
+                publishers = [q.node_name for q in node.get_publishers_info_by_topic(PHYSICAL_CMD_TOPIC)]
+                if receivers.count("patrol_fourwheel_drive") != 1 or "ridgeback_drive" in node.get_node_names():
+                    missing.append(f"single physical subscriber on {PHYSICAL_CMD_TOPIC}: {receivers}")
+                if publishers != ["collision_monitor"]:
+                    missing.append(f"single Collision Monitor publisher on {PHYSICAL_CMD_TOPIC}: {publishers}")
+                for t in ("/clock", "/odom", "/scan", "/map"):
+                    endpoints = node.get_publishers_info_by_topic(t)
+                    if len(endpoints) != 1:
+                        missing.append(f"single {t} publisher: {[q.node_name for q in endpoints]}")
+                if clock_state["backwards"]:
+                    print("FAIL: /clock moved backwards; check for another simulation/domain conflict", flush=True)
+                    return 1
+                if now - clock_state["seen"] > 2.:
+                    missing.append("live /clock")
+
             sim_ns = node.get_clock().now().nanoseconds
             if sim_ns <= 0:
                 missing.append("clock")

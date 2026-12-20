@@ -3,6 +3,7 @@ import argparse
 import copy
 from pathlib import Path
 import yaml
+from play_config import PHYSICAL_CMD_TOPIC
 
 VIEWS = ('slam','amcl','planner','costmap','patrol')
 STATUS = '/patrol_capture/status'
@@ -43,6 +44,7 @@ def nav_params(source, initial, speed, mode, marker_lifetime, *, four_wheel=Fals
                         max_accel=[.05,.5,.15],max_decel=[-.05,-.5,-.15])
         p['controller_server']['ros__parameters']['progress_checker']['movement_time_allowance']=120.
         p['behavior_server']['ros__parameters'].update(max_rotational_vel=.04,min_rotational_vel=.025,rotational_acc_lim=.15)
+        p['collision_monitor']['ros__parameters']['cmd_vel_out_topic'] = PHYSICAL_CMD_TOPIC
     return p
 
 

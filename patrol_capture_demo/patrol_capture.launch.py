@@ -61,7 +61,7 @@ def actions(context):
         out.append(Node(package='solvent',executable='ridgeback_drive',parameters=[
             str(cfg/'ridgeback_drive.yaml'),sim,{'max_linear_speed':speed}],output='screen'))
     else:
-        out.append(LogInfo(msg='Physical AMR: dummy drive disabled; Isaac owns /cmd_vel subscription.'))
+        out.append(LogInfo(msg='Physical AMR: dummy drive disabled; Isaac owns /patrol_fourwheel/cmd_vel subscription (Collision Monitor output).'))
     if mode=='navigation':
         out.append(include('nav2_bringup','bringup_launch.py',dict(common,
             map=str(repo/'maps/solvent_facility/solvent_facility_v2.yaml'),slam='False')))

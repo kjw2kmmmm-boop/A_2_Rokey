@@ -1,4 +1,4 @@
-"""Isaac-only physical AMR driver. ROS /cmd_vel -> four angular velocities.
+"""Isaac-only physical AMR driver. ROS dedicated collision-filtered velocity topic -> four angular velocities.
 The existing scene's /odom, /scan and TF are retained for Nav2 preflight.
 No simulator pose or ground-truth velocity enters the wheel command law.
 """
@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from collections import deque
 
+from play_config import PHYSICAL_CMD_TOPIC
 from fourwheel_control import Drive, WHEELS
 
 ROOT='/ridgeback'
@@ -98,7 +99,7 @@ class Runtime:
         self.context=Context();rclpy.init(context=self.context)
         self.node=rclpy.create_node('patrol_fourwheel_drive',context=self.context)
         self.executor=SingleThreadedExecutor(context=self.context);self.executor.add_node(self.node)
-        self.sub=self.node.create_subscription(Twist,'/cmd_vel',self.command,10)
+        self.sub=self.node.create_subscription(Twist,PHYSICAL_CMD_TOPIC,self.command,10)
         self.cmd=(0.,0.,0.);self.last_cmd=None
         self.drive=Drive();self.ids=None;self.sus=None;self.subscription=None
         self.samples=deque(maxlen=120);self.t=0.;self.bias=0.;self.ready=False;self.error=None

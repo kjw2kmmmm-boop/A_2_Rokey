@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from play_config import VIEWS, resolve_view, patrol_command
+from play_config import VIEWS, resolve_view, patrol_command, resolve_domain
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -26,10 +26,12 @@ def main():
     parser.add_argument("--view", default="auto", choices=VIEWS)
     parser.add_argument("--isaac", help="Isaac Sim 5.1 directory or isaac-sim.sh")
     parser.add_argument("--four-wheel", action="store_true", help="AMR-only physical model with common bias; navigation only")
+    parser.add_argument("--domain-id", type=int, help="Dedicated ROS domain (four-wheel default 93, legacy default 108)")
     args = parser.parse_args()
     if args.four_wheel and args.mode != "navigation": parser.error("--four-wheel currently supports navigation only")
     try:
         view = resolve_view(args.mode, args.view)
+        domain = resolve_domain(args.four_wheel, args.domain_id)
         isaac = support.locate_isaac(args.isaac)
     except (ValueError, RuntimeError) as exc:
         parser.error(str(exc))
@@ -38,6 +40,7 @@ def main():
     logs = ROOT / "log" / ("patrol_play_" + time.strftime("%Y%m%d_%H%M%S"))
     logs.mkdir(parents=True, exist_ok=True)
     env = support.environment()
+    env["ROS_DOMAIN_ID"] = str(domain)
     # Same inter-process lock as spill: never run two demo stacks concurrently.
     lock_path = Path(tempfile.gettempdir()) / f"rokey_spill_play_{os.getuid()}.lock"
     with tempfile.TemporaryDirectory(prefix="rokey_patrol_play_") as tmp, open(lock_path, "w") as lock:
@@ -73,7 +76,12 @@ def main():
 
         result = 0
         try:
-            print(f"Mode={args.mode}; view={view}; logs={logs}", flush=True)
+            print(f"Mode={args.mode}; view={view}; ROS_DOMAIN_ID={domain}; logs={logs}", flush=True)
+            if args.four_wheel:
+                probe = launch_ros("domain", ["/usr/bin/python3", str(HERE / "domain_guard.py")])
+                if probe.wait(timeout=15) != 0:
+                    raise RuntimeError(f"ROS domain {domain} already occupied or discovery failed. See {logs}/domain.log; stop other simulations or choose --domain-id 94.")
+                probe = None
             isaac_log = open(logs / "isaac.log", "w")
             files.append(isaac_log)
             isaac_proc = subprocess.Popen([str(isaac), "--enable", "isaacsim.ros2.bridge",
@@ -159,7 +167,7 @@ def main():
         except KeyboardInterrupt:
             if runner is not None and runner.poll() is None:
                 result = 130
-        except RuntimeError as exc:
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
             print(str(exc), flush=True)
             result = 1
         finally:

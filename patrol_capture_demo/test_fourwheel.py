@@ -4,7 +4,7 @@ from pathlib import Path
 import yaml
 from fourwheel_control import Drive, RADIUS, TRACK, WHEEL_LIMIT, COMMON_BIAS
 from configure import nav_params
-from play_config import patrol_command
+from play_config import patrol_command, resolve_domain, PHYSICAL_CMD_TOPIC
 
 class Tests(unittest.TestCase):
     def turn(self, sign):
@@ -48,6 +48,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(original['controller_server']['ros__parameters']['FollowPath']['max_vel_y'],.2)
         self.assertEqual(p['controller_server']['ros__parameters']['general_goal_checker'],original['controller_server']['ros__parameters']['general_goal_checker'])
         self.assertEqual(p['global_costmap'],original['global_costmap'])
+        self.assertEqual(p['collision_monitor']['ros__parameters']['cmd_vel_out_topic'], PHYSICAL_CMD_TOPIC)
+        self.assertEqual(original['collision_monitor']['ros__parameters']['cmd_vel_out_topic'],'cmd_vel')
+    def test_isolated_domain(self):
+        self.assertEqual(resolve_domain(True),93)
+        self.assertEqual(resolve_domain(False),108)
+        self.assertEqual(resolve_domain(True,94),94)
+        with self.assertRaises(ValueError):resolve_domain(True,102)
     def test_patrol_six_and_timeout(self):
         c=patrol_command(Path('/repo'),'navigation',four_wheel=True)
         self.assertEqual(c[c.index('--limit')+1],'6')

@@ -1,6 +1,13 @@
 """Pure command construction and startup checks for the patrol capture launcher."""
 import math
 
+PHYSICAL_CMD_TOPIC = "/patrol_fourwheel/cmd_vel"
+
+def resolve_domain(four_wheel, override=None):
+    if override is not None and not 0 <= override <= 101:
+        raise ValueError("Choose domain 0–101")
+    return override if override is not None else (93 if four_wheel else 108)
+
 VIEWS = ("auto", "patrol", "amcl", "planner", "costmap", "slam")
 
 
