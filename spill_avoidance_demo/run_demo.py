@@ -28,7 +28,8 @@ from visualization_msgs.msg import Marker, MarkerArray
 from solvent_interfaces.msg import SpillDetection
 from solvent_interfaces.srv import InjectLeak
 from tf2_ros import Buffer, TransformListener
-from geometry import validated, distance, clearance, pad, union, cloud_points
+from geometry import (validated, distance, clearance, pad, union, cloud_points,
+                      bypass_candidates, visible_marking, box_probe_points, samples)
 from configure import LAYER, MODES
 
 LATCH = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -36,6 +37,14 @@ BODY_RADIUS = 0.68  # Final's conservative footprint radius
 MARGIN = 0.10
 CHECK_RADIUS = BODY_RADIUS + 0.025  # grid discretization allowance
 SUCCESS = GoalStatus.STATUS_SUCCEEDED
+
+
+class PlanUnavailable(RuntimeError):
+    """A completed or rejected planning action, eligible for bounded fallback."""
+
+
+class ControllerFailure(RuntimeError):
+    """A terminal FollowPath failure, eligible for a stopped replan."""
 
 
 def xy_path(path):
@@ -56,6 +65,7 @@ class Demo(Node):
         self.state = {}
         self.state_at = 0.0
         self.grids = {}
+        self.local_verified = False
         self.active = None
         self.result = None
         self.baseline = None
@@ -231,19 +241,24 @@ class Demo(Node):
             if self.boxes or self.spill_invalid:
                 raise RuntimeError('Unexpected pre-existing CCTV spill')
 
-    def compute(self,p):
+    def compute(self,p,start_pose=None):
         g=ComputePathToPose.Goal()
         g.goal=self.pose_msg(p)
         g.planner_id='GridBased'
-        g.use_start=False
+        g.use_start=start_pose is not None
+        if start_pose is not None:
+            g.start=self.pose_msg(start_pose)
         h=self.future(self.plan_client.send_goal_async(g),10,'planner goal')
         if not h.accepted:
-            raise RuntimeError('Planner rejected goal')
+            raise PlanUnavailable('Planner rejected goal')
         r=self.future(h.get_result_async(),30,'planner result')
         path=r.result.path
         if (r.status!=SUCCESS or path.header.frame_id!='map' or len(path.poses)<2
             or math.dist(xy_path(path)[-1],p[:2])>0.12):
-            raise RuntimeError('No valid global path to requested goal')
+            raise PlanUnavailable(
+                f'No valid path to {p[:2]}: status={r.status}, '
+                f'error={getattr(r.result,"error_code",None)}, '
+                f'message={getattr(r.result,"error_msg","")}, poses={len(path.poses)}')
         return path
 
     def start_follow(self,path):
@@ -263,7 +278,7 @@ class Demo(Node):
         result=self.result.result()
         self.active=None
         if result.status!=SUCCESS:
-            raise RuntimeError(f'FollowPath failed: status={result.status}, error={result.result.error_code}')
+            raise ControllerFailure(f'FollowPath failed: status={result.status}, error={result.result.error_code}, message={getattr(result.result,"error_msg","")}')
         return True
 
     def stopped(self):
@@ -293,6 +308,8 @@ class Demo(Node):
         self.start_follow(path)
         start=time.monotonic()
         planned=xy_path(path)
+        next_mark_check=0.0
+        marking_problem_since=None
         while not self.done():
             self.spin()
             if time.monotonic()-start>self.args.motion_timeout:
@@ -307,6 +324,20 @@ class Demo(Node):
                     raise RuntimeError('Spill state stale or growing after replan')
                 if clearance([cur],self.padded())<=CHECK_RADIUS:
                     raise RuntimeError('Robot approaching registered spill too closely')
+                now=time.monotonic()
+                if now>=next_mark_check:
+                    next_mark_check=now+0.5
+                    global_ok,local_ok,visible=self.marking_status()
+                    near=clearance([cur],self.padded())<1.4
+                    if not global_ok or not local_ok or (near and not visible):
+                        if marking_problem_since is None:
+                            marking_problem_since=now
+                        # Rolling-window edge changes may temporarily precede the
+                        # next costmap update; stop immediately near the spill.
+                        if near or now-marking_problem_since>=1.0:
+                            raise RuntimeError(f'Costmap marking lost: global={global_ok}, local={local_ok}, visible={visible}')
+                    else:
+                        marking_problem_since=None
                 # If the detected envelope expands into the remaining path, stop.
                 idx=min(range(len(planned)),key=lambda i:math.dist(cur,planned[i]))
                 if clearance([cur]+planned[idx:],self.padded())<=CHECK_RADIUS:
@@ -330,6 +361,93 @@ class Demo(Node):
         if not (0<=ix<m.size_x and 0<=iy<m.size_y):
             return None
         return int(msg.data[iy*m.size_x+ix])
+
+    def fresh_grids(self):
+        return all(name in self.grids and time.monotonic()-self.grids[name][1]<3
+                   for name in ('global','local'))
+
+    def marking_status(self):
+        if not self.fresh_grids():
+            return False, False, 0
+        global_ok=True
+        local_ok=True
+        visible_count=0
+        for box in self.padded():
+            points=box_probe_points(box)
+            gv=[self.grid_cell('global',p) for p in points]
+            lv=[self.grid_cell('local',p) for p in points]
+            global_ok &= 254 in gv
+            local_ok &= visible_marking(lv)
+            visible_count += sum(v is not None for v in lv)
+        if global_ok and local_ok and visible_count:
+            self.local_verified = True
+        return global_ok, local_ok, visible_count
+
+    def spill_ready(self):
+        return (not self.spill_invalid and self.observed_expected()
+                and time.monotonic()-self.state_at<3
+                and self.state.get('active') is True
+                and self.state.get('leaking') is False)
+
+    def check_detour(self,path):
+        if not self.spill_ready() or not self.fresh_grids():
+            raise RuntimeError('Spill state or costmap became invalid during replan')
+        points=[self.pose()[:2]]+xy_path(path)
+        gap=clearance(points,self.padded())
+        if gap<=CHECK_RADIUS:
+            raise PlanUnavailable(f'CCTV clearance {gap:.3f}m <= {CHECK_RADIUS:.3f}m')
+        for p in samples(points,0.05):
+            cell=self.grid_cell('global',p)
+            if cell is None or cell>=253:
+                raise PlanUnavailable(f'Global costmap rejects position {p}: cost={cell}')
+        return gap
+
+    def plan_via(self,vias):
+        # All segments are real Nav2 plans with explicit start poses; no manual
+        # straight-line driving or intermediate arrival at unverified targets.
+        start=self.pose()
+        combined=RosPath()
+        combined.header.frame_id='map'
+        targets=[(*p, self.args.goal[2]) for p in vias]+[self.args.goal]
+        for target in targets:
+            waypoint_cost=self.grid_cell('global',target[:2])
+            if waypoint_cost is None or waypoint_cost>=253:
+                raise PlanUnavailable(f'Waypoint {target[:2]} unavailable: cost={waypoint_cost}')
+            segment=self.compute(target,start_pose=start)
+            points=xy_path(segment)
+            if math.dist(start[:2],points[0])>0.15:
+                raise PlanUnavailable('Non-contiguous planner segment')
+            if combined.poses and math.dist(xy_path(combined)[-1],points[0])>0.15:
+                raise PlanUnavailable('Non-contiguous bypass path')
+            combined.poses.extend(segment.poses)
+            # Continue from the actual planned segment endpoint, not an assumed target.
+            start=(*points[-1],target[2])
+        combined.header.stamp=self.get_clock().now().to_msg()
+        return combined
+
+    def replan(self,prefer_bypass=False):
+        current=self.pose()[:2]
+        if clearance([current],self.padded())<=CHECK_RADIUS:
+            raise RuntimeError('Robot too close to spill; no blind escape')
+        bypass=bypass_candidates(current,self.args.goal[:2],self.padded(),CHECK_RADIUS)
+        candidates=bypass+[[]] if prefer_bypass else [[]]+bypass
+        failures=[]
+        for index,vias in enumerate(candidates):
+            if not self.spill_ready():
+                raise RuntimeError('Spill state invalid during replan')
+            self.get_logger().info(f'REPLAN {index+1}/{len(candidates)}: via={vias}, goal={self.args.goal[:2]}')
+            try:
+                global_ok,local_ok,_=self.marking_status()
+                if not global_ok or not local_ok:
+                    raise RuntimeError('Costmap marking lost before replan')
+                path=self.plan_via(vias) if vias else self.compute(self.args.goal)
+                gap=self.check_detour(path)
+                self.get_logger().info(f'REPLAN ACCEPTED: clearance={gap:.3f}m, poses={len(path.poses)}')
+                return path
+            except PlanUnavailable as exc:
+                failures.append(str(exc))
+                self.get_logger().warn(f'REPLAN REJECTED: {exc}')
+        raise RuntimeError('No safe detour candidate: '+'; '.join(failures))
 
     def observed_expected(self):
         return any(distance(self.center,b)<=0.7 for b in self.boxes.values())
@@ -418,33 +536,60 @@ class Demo(Node):
             if not reply.success or math.dist((reply.x_m,reply.y_m),self.center)>0.10:
                 raise RuntimeError('Isaac inject failed: '+reply.message)
         # Wait until the physical test spill stops growing. Only CCTV geometry is marked.
+        stable_report=0.0
         def stable():
+            nonlocal stable_report
             now=time.monotonic()
             if self.spill_invalid:
                 raise RuntimeError('Invalid CCTV data')
-            return (self.observed_expected() and now-self.last_seen<4.0
-                    and now-self.last_expand>=2.0 and now-self.state_at<3
-                    and self.state.get('active') is True and self.state.get('leaking') is False)
+            if now-stable_report>=3:
+                stable_report=now
+                self.get_logger().info(
+                    f'SPILL CHECK: detected={self.observed_expected()}, '
+                    f'camera_age={now-self.last_seen:.1f}s, expansion_age={now-self.last_expand:.1f}s, '
+                    f'active={self.state.get("active")}, leaking={self.state.get("leaking")}, '
+                    f'state_age={now-self.state_at:.1f}s')
+            # Once confirmed during this injection, keep the observed envelope
+            # even if the stopped robot temporarily masks the CCTV view. The
+            # Isaac spill state must still be fresh and confirm growth stopped.
+            return self.spill_ready() and now-self.last_expand>=2.0
+        self.get_logger().info('WAIT: confirmed CCTV envelope and stopped spill growth')
         self.wait(stable,self.args.detect_timeout,'confirmed CCTV spill / stable physical spread')
+        self.get_logger().info(f'SPILL STABLE: raw={list(self.boxes.values())}, padded={self.padded()}')
         if clearance(pts,self.padded())>CHECK_RADIUS:
             raise RuntimeError('Detected spill did not actually obstruct baseline')
         if clearance([self.pose()[:2]],self.padded())<=CHECK_RADIUS:
             raise RuntimeError('Robot too close to spill; no blind escape')
+        # The local costmap is a rolling window: the fixed stop guard may
+        # leave the spill entirely outside it. Verify global now, local when visible.
+        self.get_logger().info('WAIT: lethal CCTV cells in global and visible local costmap')
+        last_report=0.0
         def marked():
-            centers=[((b[0]+b[2])/2,(b[1]+b[3])/2) for b in self.boxes.values()]
+            nonlocal last_report
+            global_ok,local_ok,visible=self.marking_status()
+            now=time.monotonic()
+            if now-last_report>=3:
+                last_report=now
+                self.get_logger().info(f'COSTMAP CHECK: global={global_ok}, local={local_ok}, visible={visible}')
+            return global_ok and local_ok
+        self.wait(marked,30,'lethal CCTV marking (global and visible local)')
+        self.get_logger().info('COSTMAP CONFIRMED: lethal CCTV obstacle; local verified wherever visible')
+        for attempt in range(2):
+            detour=self.replan(prefer_bypass=attempt>0)
+            self.paths['after'].publish(detour)
+            self.get_logger().info(f'DETOUR: green path; same destination (attempt {attempt+1}/2)')
             try:
-                return (all(self.grid_cell('global',p)==254 for p in centers)
-                        and any(self.grid_cell('local',p)==254 for p in centers))
-            except Exception:
-                return False
-        self.wait(marked,20,'lethal 254 in global and visible local costmaps')
-        self.get_logger().info('COSTMAP CONFIRMED: lethal CCTV obstacle')
-        detour=self.compute(self.args.goal)
-        if clearance([self.pose()[:2]]+xy_path(detour),self.padded())<=CHECK_RADIUS:
-            raise RuntimeError('New plan does not meet conservative clearance; no unsafe execution')
-        self.paths['after'].publish(detour)
-        self.get_logger().info('DETOUR: green path; same destination')
-        self.travel(detour,allow_spill=True)
+                self.travel(detour,allow_spill=True)
+                break
+            except ControllerFailure as exc:
+                self.stopped()
+                if attempt:
+                    raise
+                self.get_logger().warn(f'Controller ended with failure; stopped, replanning once: {exc}')
+        if not self.spill_ready():
+            raise RuntimeError('Spill state invalid at arrival')
+        if not self.local_verified:
+            raise RuntimeError('Reached goal but local spill registration was never observed')
         if math.dist(self.pose()[:2],self.args.goal[:2])>0.12:
             raise RuntimeError('Final pose outside goal tolerance')
         self.get_logger().info('PASS: detected spill, both costmaps, replanned and reached goal')

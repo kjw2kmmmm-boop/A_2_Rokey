@@ -1,5 +1,6 @@
 import unittest
-from geometry import clearance, pad, union, cloud_points, validated
+from geometry import (clearance, pad, union, cloud_points, validated,
+                      bypass_candidates, visible_marking, box_probe_points)
 from configure import nav_params, rviz_params, LAYER
 
 class TestGeometry(unittest.TestCase):
@@ -15,6 +16,31 @@ class TestGeometry(unittest.TestCase):
         self.assertEqual(len(pts),25)
         self.assertEqual(pts[0],(0,0,.15))
         self.assertEqual(pts[-1],(.1,.1,.15))
+    def test_bypass_south_corridor(self):
+        boxes=[pad((6.3,3.8,6.7,4.8),.1)]
+        candidates=bypass_candidates((3.8,4.5),(8.2,4.5),boxes,.705)
+        self.assertEqual(len(candidates),4)
+        self.assertTrue(any(all(y<3.0 for x,y in path) for path in candidates))
+        for path in candidates:
+            self.assertGreater(clearance(path,boxes),.705)
+
+    def test_bypass_reverse_and_vertical(self):
+        boxes=[(2,2,3,3)]
+        self.assertTrue(all(p[0][0]>p[1][0] for p in
+                            bypass_candidates((5,2.5),(0,2.5),boxes,.705)))
+        self.assertTrue(all(p[0][1]<p[1][1] for p in
+                            bypass_candidates((2.5,0),(2.5,5),boxes,.705)))
+
+    def test_rolling_window_visibility(self):
+        self.assertTrue(visible_marking([None,None]))
+        self.assertFalse(visible_marking([None,0,200]))
+        self.assertTrue(visible_marking([None,254,200]))
+
+    def test_probe_points_inside_box(self):
+        points=box_probe_points((0,0,1,2))
+        self.assertIn((.5,1),points)
+        self.assertTrue(all(0<x<1 and 0<y<2 for x,y in points))
+
     def test_invalid(self):
         with self.assertRaises(ValueError): validated((0,0,0,1))
 
