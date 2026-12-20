@@ -4,12 +4,60 @@ ROKEY 협동3 - SLAM / Navigation PPT 촬영 전용 테스트
 환경: Ubuntu 24.04 / ROS 2 Jazzy / Isaac Sim 5.x
 대상: 모의 환경 전용. 실제 로봇에서는 실행하지 말 것.
 
+0. 빠른 실행 — Isaac Play 자동 테스트 (권장)
+------------------------------------------------
+기존 spill_avoidance_demo 와 같은 실행 방식이다. 다른 Isaac Sim/ROS
+테스트를 종료한 후 2절의 Git 갱신 및 빌드를 먼저 한 번 수행한다.
+
+  cd ~/ROKEY_spill_demo
+  python3 patrol_capture_demo/run_play_test.py navigation --view patrol
+
+Isaac Sim이 자동으로 열리고 ridgeback_m0609_navigation.usda 씬을
+로드한다. 터미널에 Scene ready 메시지가 나타나면 Isaac의 Play만
+누른다. 청소 도구 및 연결 조인트 비활성화, 팔 홈 자세, ROS Bridge,
+DDS 환경(Domain 108 / Fast DDS / 기존 whitelist 자동 적용), /clock을
+자동 준비한다. 원본 USD는 저장하지 않는다. CCTV, 누출 시나리오,
+청소 제어는 순찰 모드에서 시작하지 않는다.
+
+Play 이후 순서:
+  센서(/scan, /odom, /clock) 및 odom -> base_link TF 검사
+  -> 기존 Nav2 / AMCL / RViz 시작
+  -> map TF, 보정 스캔, 두 costmap, lifecycle 및 action 준비 검사
+  -> 기존 6지점 순찰 자동 실행 (별도 터미널 명령 불필요).
+초기 위치는 저장 지도 설정 (1.0, 6.0, 0 rad) 기준이며 TF 위치가
+해당 설정 근처인지 확인한다. 이는 위치 추정 정확도의 실측 검증은
+아니다. 실제 씬 시작 위치를 바꾸지 말고, 지도/스캔 정합을 확인한다.
+준비 검사 실패 시 자동 목표를 보내지 않는다. RViz가 열려 있다면
+상태를 확인하고 종료 후 다시 실행한다.
+
+촬영 목적에 따라 아래 중 하나를 실행한다 (동시에 실행 금지):
+  python3 patrol_capture_demo/run_play_test.py navigation --view amcl
+  python3 patrol_capture_demo/run_play_test.py navigation --view planner
+  python3 patrol_capture_demo/run_play_test.py navigation --view costmap
+  python3 patrol_capture_demo/run_play_test.py navigation --view patrol
+  python3 patrol_capture_demo/run_play_test.py slam --view slam
+
+SLAM은 Play 후 SLAM Toolbox, Nav2, RViz를 자동 시작한다. 단, 새 지도
+원점은 저장 지도와 다를 수 있으므로 기존 6지점 목표는 자동 발행하지
+않는다. 준비 완료 후 RViz Nav2 Goal을 확인된 free-space에 지정한다.
+
+--isaac /absolute/path/to/isaac-sim.sh 로 Isaac 설치 위치 지정 가능.
+순찰 완료 또는 일부 스킵 시 RViz가 유지된다. 비정상 종료 시에는
+자동 주행 스택을 종료한다. 완료 화면 촬영 후 Isaac Pause/Stop 또는
+실행 터미널 Ctrl+C로 모두 종료한다. 재시험은 실행 명령부터 반복한다.
+로그: log/patrol_play_YYYYMMDD_HHMMSS/
+  preflight.log  : 센서 및 odom TF 검사
+  navigation.log : Nav2/SLAM/RViz 및 임시 RViz 프리셋 경로
+  ready.log      : Nav2 활성/scan/costmap/map TF 준비 검사
+  patrol.log     : 순찰 성공/스킵/실패 (navigation 모드)
+4~8절은 수동 실행 및 상세 촬영 방법으로, 자동 실행과 병행하지 않는다.
+
 1. 변경 목적
 -------------
 기존 6지점 순찰 코드 (ridgeback_patrol)를 그대로 실행하면서 실제 RViz
 화면을 발표 자료로 촬영한다. 5개의 RViz 프리셋(slam, amcl, planner,
-costmap, patrol)을 제공한다. 기존 오염물 회피 테스트(spill_avoidance_demo),
-원본 Nav2 YAML, SLAM Toolbox YAML, 순찰 목표 YAML, navigation_client.py,
+costmap, patrol)을 제공한다. 기존 오염물 회피 테스트의 구동 방식은 유지하고 공통 준비 스크립트에
+순찰 전용 프로필만 추가했다. 원본 Nav2 YAML, SLAM Toolbox YAML, 순찰 목표 YAML, navigation_client.py,
 Drive 및 Scan Adapter 코드는 변경하지 않았다.
 
 patrol_manager.py에는 --capture-status 옵션으로 사용할 수 있는 관측용
@@ -39,7 +87,7 @@ patrol_manager.py에는 --capture-status 옵션으로 사용할 수 있는 관�
 반드시 업데이트 이후 다시 빌드한다. 기존 install 만 사용하면 새
 --capture-status 옵션이 인식되지 않을 수 있다.
 
-3. Isaac Sim 사전 준비
+3. Isaac Sim 사전 준비 (수동 실행 시)
 ----------------------
 - 창고 및 Ridgeback M0609 로봇 씬, 기존 ROS 브리지, LiDAR, Odometry,
   /clock, /tf를 활성화하고 Play한다. ROS_DOMAIN_ID / DDS 설정을 맞춘다.
@@ -245,7 +293,7 @@ Path와 Markers는 Visualizer가 종료되지 않는 동안 transient-local로
 
 - 상태 발생 및 순찰 완료/스킵/중단 분류, 좌표 검증, 궤적 샘플링,
   기존 6점, 원본 설정 비변경, SLAM/AMCL 설정 분리와 5개 RViz 프리셋
-  생성·일치 테스트 10건을 통과했다.
+  생성·일치 테스트 10건 및 자동 실행 설정 테스트 5건을 통과했다.
 - 기존 오염물 회피 테스트는 별도로 유지된다.
 - 작성 환경에는 ROS 2 Jazzy / Isaac Sim 실행 환경이 없어 실제
   colcon build, 노드 기동, SLAM 지도 정합, Nav2 주행 및 RViz 렌더링은

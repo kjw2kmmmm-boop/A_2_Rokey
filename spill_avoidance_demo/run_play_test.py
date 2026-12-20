@@ -96,7 +96,7 @@ def main():
         except BlockingIOError:
             parser.error("Another play test is running")
         state = Path(tmp) / "state"
-        env.update(ROKEY_PLAY_REPO=str(ROOT), ROKEY_PLAY_STATE=str(state))
+        env.update(ROKEY_PLAY_REPO=str(ROOT), ROKEY_PLAY_STATE=str(state), ROKEY_PLAY_PROFILE="spill")
         isaac_proc = nav = runner = probe = None
         files = []
 

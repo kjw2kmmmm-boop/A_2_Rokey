@@ -15,6 +15,7 @@ from pxr import Sdf, Usd, UsdPhysics
 REPO = Path(os.environ["ROKEY_PLAY_REPO"])
 STATE = Path(os.environ["ROKEY_PLAY_STATE"])
 DOMAIN = int(os.environ["ROS_DOMAIN_ID"])
+PROFILE = os.environ.get("ROKEY_PLAY_PROFILE", "spill")
 TOOLS = ("/World/wet_extractor", "/World/mop")
 
 
@@ -22,7 +23,7 @@ def state(value):
     temp = STATE.with_suffix(".tmp")
     temp.write_text(value)
     temp.replace(STATE)
-    print(f"[spill play] {value}", flush=True)
+    print(f"[{PROFILE} play] {value}", flush=True)
 
 
 def prepare_tools(stage):
@@ -37,7 +38,7 @@ def prepare_tools(stage):
             prim = stage.GetPrimAtPath(path)
             if prim.IsValid():
                 prim.SetActive(False)
-                print(f"[spill play] Disabled {path}")
+                print(f"[{PROFILE} play] Disabled {path}")
         robot = stage.GetPrimAtPath("/ridgeback")
         if not robot.IsValid():
             raise RuntimeError("Missing /ridgeback")
@@ -76,7 +77,7 @@ def configure_contexts(stage):
                 if graph_attr.is_valid():
                     og.Controller.set(graph_attr, value)
             count += 1
-            print(f"[spill play] ROS context {prim.GetPath()} domain={DOMAIN}")
+            print(f"[{PROFILE} play] ROS context {prim.GetPath()} domain={DOMAIN}")
         if not count:
             raise RuntimeError("No ROS2Context nodes found in the stage")
 
@@ -104,26 +105,36 @@ async def run():
         configure_contexts(stage)
         # Do not save the source USD; runtime prims live in this test session.
         stage.SetEditTarget(stage.GetSessionLayer())
-        camera_topics = set()
-        for prim in stage.Traverse():
-            attr = prim.GetAttribute("inputs:topicName")
-            if attr.IsValid():
-                camera_topics.add(str(attr.Get()).lstrip("/"))
-        wanted = {f"cctv/{name}/image_raw" for name in ("nw", "ne", "sw", "se")}
-        existing = camera_topics & wanted
-        if not existing:
-            import cctv_ros2_bridge
-        elif existing != wanted:
-            raise RuntimeError(f"Partial existing CCTV feeds: {existing}; refusing duplicate graph")
-        import leak_scenario
-        scenario = builtins._leak_scenario
-        scenario.external_cleaner = True
-        # Same instant, real rendered puddle in both comparison runs.
-        scenario.instant = True
+        if PROFILE == "spill":
+            camera_topics = set()
+            for prim in stage.Traverse():
+                attr = prim.GetAttribute("inputs:topicName")
+                if attr.IsValid():
+                    camera_topics.add(str(attr.Get()).lstrip("/"))
+            wanted = {f"cctv/{name}/image_raw" for name in ("nw", "ne", "sw", "se")}
+            existing = camera_topics & wanted
+            if not existing:
+                import cctv_ros2_bridge
+            elif existing != wanted:
+                raise RuntimeError(f"Partial existing CCTV feeds: {existing}; refusing duplicate graph")
+            import leak_scenario
+            scenario = builtins._leak_scenario
+            scenario.external_cleaner = True
+            # Same instant, real rendered puddle in both comparison runs.
+            scenario.instant = True
+        elif PROFILE == "patrol":
+            # No leak scenario, CCTV render products or cleaning workflow.
+            from isaac_common.ros2_bridge import (
+                clock_already_published, base_edits, add_clock_publisher, apply_graph_edits)
+            if not clock_already_published(stage):
+                apply_graph_edits(stage, "/World/PatrolCaptureClock",
+                                  add_clock_publisher(base_edits()))
+        else:
+            raise RuntimeError(f"Unknown play profile: {PROFILE}")
         configure_contexts(stage)
         timeline.stop()
         state("ready")
-        print("[spill play] Press Play in Isaac Sim. Do not open another stage.")
+        print(f"[{PROFILE} play] Press Play in Isaac Sim. Do not open another stage.")
         while not timeline.is_playing():
             await app.next_update_async()
         state("playing")
