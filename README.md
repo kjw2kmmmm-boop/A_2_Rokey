@@ -22,11 +22,19 @@ source install/setup.bash
 Isaac 씬·브리지·CCTV·유출 생성 스크립트를 실행하고, 가이드에 따라 초기 위치 정합을 확인한 뒤 별도의 두 터미널에서 시작합니다. (아래 기존 프로젝트 문서는 참고용입니다.)
 
 
+## SLAM / Navigation PPT 촬영 전용 독립 테스트
+
+- **[6지점 순찰 및 RViz 촬영 실행 방법 (README.txt)](patrol_capture_demo/README.txt)**
+- 새 `patrol_capture_demo/`는 SLAM과 AMCL Navigation을 분리하고, 5개 RViz 프리셋과 도착 상태 및 map TF 기반 누적 이동 궤적 시각화를 제공합니다.
+- 기존 순찰 코드에서는 선택적 `--capture-status` 옵션만 추가했습니다. 원본 주행 알고리즘 및 오염물 회피 데모는 유지됩니다.
+- Isaac Sim 전용이며, 기존 통합/오염물 테스트 Launch와 중복 실행하지 않습니다. ROS 패키지를 다시 빌드한 뒤 가이드대로 실행합니다.
+
 ## 구조
 
 ```
 A_2_Rokey/
 ├── spill_avoidance_demo/    # 오염물 회피 독립 시연
+├── patrol_capture_demo/    # SLAM / Navigation PPT 촬영
 ├── src/                     # ROS 2 패키지 (colcon 빌드)
 │   ├── solvent_interfaces/  # msg / srv / action 정의
 │   └── solvent/             # 노드 (Python)

@@ -1,0 +1,8 @@
+# Isaac Sim only, visualization settings; original navigation config is untouched.
+speed_mps: 0.15
+sample_hz: 10.0
+min_translation_m: 0.02
+stale_tf_sec: 1.0
+max_points: 15000
+# Display candidate DWB markers and local plan only; motion scoring is unchanged.
+marker_lifetime_sec: 0.2
