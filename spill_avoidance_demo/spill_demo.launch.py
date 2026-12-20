@@ -12,7 +12,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from configure import nav_params, rviz_params
+from configure import MODES, nav_params, rviz_params
 
 
 def actions(context):
@@ -21,13 +21,16 @@ def actions(context):
     cfg = repo / 'src/solvent/config'
     initial = tuple(float(v(n)) for n in ('initial_x','initial_y','initial_yaw'))
     speed = float(v('speed'))
+    mode = v('mode')
+    if mode not in MODES:
+        raise ValueError(f'Invalid comparison mode: {mode}')
     if not all(map(math.isfinite, initial)) or not 0.03 <= speed <= 0.20:
         raise ValueError('invalid initial pose or demo speed (0.03–0.20 m/s)')
     maps = repo / 'maps/solvent_facility/solvent_facility_v2.yaml'
     tmp = Path(tempfile.mkdtemp(prefix='rokey_spill_demo_'))
     for name, src, transform in (
-        ('nav2.yaml',cfg/'ridgeback_nav2_spill_test.yaml',lambda p:nav_params(p,initial,speed)),
-        ('demo.rviz',repo/'rviz/ridgeback_navigation.rviz',rviz_params)):
+        ('nav2.yaml',cfg/'ridgeback_nav2_spill_test.yaml',lambda p:nav_params(p,initial,speed,mode)),
+        ('demo.rviz',repo/'rviz/ridgeback_navigation.rviz',lambda p:rviz_params(p,mode))):
         (tmp/name).write_text(yaml.safe_dump(transform(yaml.safe_load(src.read_text())),sort_keys=False))
     nav = Path(get_package_share_directory('nav2_bringup'))/'launch/bringup_launch.py'
     sim = {'use_sim_time':True}
@@ -55,4 +58,5 @@ def generate_launch_description():
         DeclareLaunchArgument('initial_y',default_value='6.0'),
         DeclareLaunchArgument('initial_yaw',default_value='0.0'),
         DeclareLaunchArgument('speed',default_value='0.15'),
+        DeclareLaunchArgument('mode',default_value='avoidance',choices=list(MODES)),
         OpaqueFunction(function=actions)])

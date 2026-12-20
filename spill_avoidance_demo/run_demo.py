@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated Isaac-only demo: baseline -> actual leak -> CCTV -> costmaps -> detour."""
+"""Isaac-only comparison: CCTV spill avoidance or unmodified Nav2 traversal."""
 import argparse
 import json
 import math
@@ -14,6 +14,8 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
+from rcl_interfaces.srv import GetParameters
+from rcl_interfaces.msg import ParameterType
 from rclpy.signals import SignalHandlerOptions
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped
@@ -27,6 +29,7 @@ from solvent_interfaces.msg import SpillDetection
 from solvent_interfaces.srv import InjectLeak
 from tf2_ros import Buffer, TransformListener
 from geometry import validated, distance, clearance, pad, union, cloud_points
+from configure import LAYER, MODES
 
 LATCH = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 BODY_RADIUS = 0.68  # Final's conservative footprint radius
@@ -70,7 +73,12 @@ class Demo(Node):
         for name in ('global','local'):
             self.create_subscription(Costmap,f'/{name}_costmap/costmap_raw',
                 lambda m,n=name:self.grids.__setitem__(n,(m,time.monotonic())),10)
-        self.cloud = self.create_publisher(PointCloud2,'/spill_demo/obstacle_cloud',10)
+        self.cloud = (self.create_publisher(PointCloud2,'/spill_demo/obstacle_cloud',10)
+                      if args.mode == 'avoidance' else None)
+        self.layer_clients = {
+            name: self.create_client(GetParameters, f'/{name}_costmap/{name}_costmap/get_parameters')
+            for name in ('global','local')
+        }
         self.markers = self.create_publisher(MarkerArray,'/spill_demo/markers',LATCH)
         self.paths = {n:self.create_publisher(RosPath,'/spill_demo/'+n,LATCH)
                       for n in ('before','after','actual')}
@@ -130,7 +138,7 @@ class Demo(Node):
 
     def publish_scene(self):
         header = Header(frame_id='map',stamp=self.get_clock().now().to_msg())
-        if self.boxes:
+        if self.boxes and self.cloud is not None:
             data = b''.join(struct.pack('<fff',*p) for p in cloud_points(self.padded()))
             cloud = PointCloud2(header=header,height=1,width=len(data)//12,
                 fields=[PointField(name=n,offset=i*4,datatype=PointField.FLOAT32,count=1)
@@ -150,7 +158,8 @@ class Demo(Node):
             q.color.r,q.color.g,q.color.b,q.color.a=color
             arr.markers.append(q)
         for i,b in enumerate(self.boxes.values()):
-            marker(i,pad(b,MARGIN),(1.,0.15,0.15,0.35),0.035,'safety_margin')
+            if self.args.mode == 'avoidance':
+                marker(i,pad(b,MARGIN),(1.,0.15,0.15,0.35),0.035,'safety_margin')
             marker(i,b,(1.,0.06,0.06,0.85),0.065,'cctv_spill')
         gx,gy,_=self.args.goal
         marker(0,(gx-.12,gy-.12,gx+.12,gy+.12),(0.1,1.,0.3,1.),0.08,'goal')
@@ -186,6 +195,18 @@ class Demo(Node):
         self.wait(f.done,sec,label)
         return f.result()
 
+    def verify_costmap_mode(self):
+        # Reject mismatched launch/runner modes before sending any motion goal.
+        for name, client in self.layer_clients.items():
+            self.wait(client.service_is_ready, 15, f'{name} costmap parameter service')
+            request = GetParameters.Request(names=['plugins'])
+            reply = self.future(client.call_async(request), 10, f'{name} costmap plugins')
+            if len(reply.values) != 1 or reply.values[0].type != ParameterType.PARAMETER_STRING_ARRAY:
+                raise RuntimeError(f'Cannot verify {name} costmap plugins')
+            present = LAYER in reply.values[0].string_array_value
+            if present != (self.args.mode == 'avoidance'):
+                raise RuntimeError(f'{name} costmap mode mismatch: restart launch with mode:={self.args.mode}')
+
     def ready(self):
         def check():
             try:
@@ -198,6 +219,7 @@ class Demo(Node):
                 and self.inject.service_is_ready() and len(self.grids)==2
                 and time.monotonic()-self.state_at<3.0)
         self.wait(check,90,'Nav2/TF/Isaac leak service')
+        self.verify_costmap_mode()
         if self.state.get('active') is not False:
             raise RuntimeError('Existing spill: clear & restart clean demo')
         if self.boxes or self.spill_invalid:
@@ -312,6 +334,15 @@ class Demo(Node):
     def observed_expected(self):
         return any(distance(self.center,b)<=0.7 for b in self.boxes.values())
 
+    def finish_baseline(self, injection_ack, crossed):
+        self.stopped()
+        self.track_enabled=False
+        if math.dist(self.pose()[:2],self.args.goal[:2])>0.12:
+            raise RuntimeError('Final pose outside goal tolerance')
+        if not injection_ack or not crossed:
+            raise RuntimeError('Baseline reached goal but live CCTV spill crossing was not verified')
+        self.get_logger().info('PASS BASELINE: CCTV spill crossed, original path completed, goal reached')
+
     def run(self):
         self.ready()
         self.get_logger().info('STAGE: Go to start waypoint')
@@ -331,6 +362,7 @@ class Demo(Node):
         injected=None
         injection_ack=False
         paused=False
+        crossed=False
         while True:
             self.spin()
             if time.monotonic()-start>self.args.motion_timeout:
@@ -339,7 +371,8 @@ class Demo(Node):
                 raise RuntimeError('Odometry stale')
             if self.spill_invalid:
                 raise RuntimeError('Invalid CCTV region')
-            d=math.dist(self.pose()[:2],self.center)
+            current=self.pose()[:2]
+            d=math.dist(current,self.center)
             if injected is None and self.boxes:
                 raise RuntimeError('CCTV detected unrelated spill before injection')
             if injected is None and d<=self.args.trigger_distance:
@@ -357,12 +390,26 @@ class Demo(Node):
                     raise RuntimeError('Isaac injection acknowledgement timeout')
             if self.boxes and (not self.observed_expected() or any(distance(self.center,b)>0.7 for b in self.boxes.values())):
                 raise RuntimeError('CCTV reported another spill; stop')
-            if injected is not None and (self.boxes or d<=self.args.guard_distance):
+            if (self.args.mode == 'avoidance' and injected is not None
+                    and (self.boxes or d<=self.args.guard_distance)):
                 self.get_logger().info('PAUSE: CCTV detection or latency guard; cancel old path')
                 self.cancel()
                 paused=True
                 break
+            if self.args.mode == 'baseline' and injection_ack:
+                if time.monotonic()-self.state_at>3:
+                    raise RuntimeError('Isaac leak state stale')
+                # Count only a live map estimate inside an actually detected region.
+                # The full original path remains in FollowPath; no spill replan/cancel.
+                if (not crossed and self.state.get('active') is True and self.observed_expected()
+                        and time.monotonic()-self.last_seen<4.0
+                        and clearance([current],self.boxes.values()) == 0.0):
+                    crossed=True
+                    self.get_logger().info('BASELINE CROSSING: AMR map center inside CCTV spill bounds')
             if self.done():
+                if self.args.mode == 'baseline':
+                    self.finish_baseline(injection_ack,crossed)
+                    return
                 raise RuntimeError('Arrived without observed spill and avoidance')
         if not paused:
             raise RuntimeError('Baseline never paused')
@@ -407,6 +454,8 @@ class Demo(Node):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--repo',required=True)
+    ap.add_argument('--mode',choices=MODES,default='avoidance',
+                    help='Isaac-only: avoidance (default) or baseline without CCTV obstacle registration')
     ap.add_argument('--start',type=float,nargs=3,default=(3.1,4.5,0.0))
     ap.add_argument('--goal',type=float,nargs=3,default=(8.2,4.5,0.0))
     ap.add_argument('--tank',default='N_3')

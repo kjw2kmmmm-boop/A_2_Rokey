@@ -1,10 +1,28 @@
-# ROKEY Final - CCTV 오염물 우회 주행 독립 데모
+# ROKEY Final - CCTV 오염물 회피 적용/미적용 비교 데모
 
 기준: kjw2kmmmm-boop/A_2_Rokey / Final, 조회 tree 5d668700a3dbccf276c093753e2ca2c6dd085184.
 ROS 2 Jazzy, Isaac Sim 5.x. 테스트 코드만 저장소 루트의 spill_avoidance_demo/에 분리하였다. Final의 팀 소스/원본 YAML/RViz는 수정하지 않는다.
 **Isaac 테스트 전용. 실제 로봇에서 실행하지 말 것.** 실제 하드웨어/다른 ROS 그래프와 ROS_DOMAIN_ID를 분리한다.
 
-## 데모 순서
+## 비교 시험 (동일한 조건으로 2회 실행)
+
+| 항목 | 미적용 (baseline) | 적용 (avoidance, 기본값) |
+|---|---|---|
+| 출발/목적지, 속도, 유출 탱크/크기/시점 | 동일 | 동일 |
+| 실제 Isaac 유출 및 CCTV 검출 | 사용 | 사용 |
+| RViz 붉은 CCTV 검출 영역 | 표시 | 표시 |
+| 기존 LiDAR 장애물/정적 지도/팽창 레이어 | 유지 | 유지 |
+| CCTV 오염물 장애물 레이어/가상 PointCloud2 | 미등록/미발행 | Global·Local 등록 |
+| 검출 후 주행 | 최초 FollowPath 유지 | 정지 → 재계획 → 우회 |
+| PASS 기준 | 실시간 CCTV 검출 범위에 map 추정 로봇 중심 진입 + 목적지 도착 | 기존 회피 검증 PASS |
+
+baseline은 실제 로봇용 설정이 아니며 오염물 전용 장애물 등록 및
+오염물로 인한 정지/재계획만 제외한 시뮬레이션 대조군이다.
+일반적인 장애물 회피와 액션 실패/타임아웃/취소/odom stale 검사는
+유지한다. LiDAR가 유출 영역을 장애물로 직접 인식하면 기존 Nav2도
+회피하거나 실패할 수 있다. 이 경우 억지로 통과시키지 않는다.
+
+## 회피 적용 데모 순서
 
 1. 준비 위치 (3.1, 4.5, 0 rad)까지 기존 Nav2로 이동. 깨끗한 바닥에서 경로 계산.
 2. 목적지 (8.2, 4.5, 0 rad)로 이동. 최초 경로는 노란색으로 보존.
@@ -76,6 +94,74 @@ python3 "$DEMO/run_demo.py" --repo "$REPO" --execute \
 ```
 기본 start/goal은 Final의 북쪽 순찰 라인에 맞춰 선정한 시연 후보 좌표이며 실제 지도에서 주행 가능성을 테스트해야 한다. 최초 경로에서 예상 유출 위치를 지나지 않으면 조건 변경 후 다시 실행한다. 시작 준비 이동은 실제 AMR이 시작점에 도달할 때까지 수행된다. 느린 시뮬레이션에서는 --motion-timeout, --detect-timeout을 늘린다.
 
+## 적용 전후 비교 실행 및 촬영
+
+브랜치에서 실행 시 압축 해제 대신 다음 경로를 사용한다.
+```bash
+cd ~/ROKEY_spill_demo
+git switch 김창균_packages
+git pull --ff-only
+source /opt/ros/jazzy/setup.bash
+export REPO="$PWD"
+source "$REPO/install/setup.bash"
+export DEMO="$REPO/spill_avoidance_demo"
+```
+각 터미널에서 위 환경 설정을 반복한다. 이번 비교 기능은 독립 Python/
+Launch 파일만 수정했으므로 이미 최신 ROS 패키지를 빌드했다면 재빌드는
+필요 없다.
+
+### A. 미적용 (baseline)
+
+터미널 1:
+```bash
+ros2 launch "$DEMO/spill_demo.launch.py" repo_dir:="$REPO" mode:=baseline \
+  initial_x:=1.0 initial_y:=6.0 initial_yaw:=0.0 speed:=0.15
+```
+터미널 2 (정합, 정지, 정상 CCTV 배경 확인 후):
+```bash
+python3 "$DEMO/run_demo.py" --repo "$REPO" --mode baseline --execute
+```
+
+실제 유출 시 CCTV 검출 영역은 빨간색, 기존 경로는 노란색, 실제 map
+추정 궤적은 하늘색으로 표시된다. 가상 장애물이나 초록색 우회 경로는
+표시되지 않는다. 검출 후 경로를 취소하지 않고 최초 FollowPath를 유지한다.
+주행 중 살아 있는 CCTV 검출 영역에 추정 AMR 중심이 들어갈 때
+BASELINE CROSSING 로그가 출력된다. 목적지 도착까지 확인했을 때만
+PASS BASELINE이 출력된다. 검출 전에 지나가거나 오염물을 지나지 않은
+경우 완료 로그가 아니라 FAIL/STOP이 발생한다. 이는 로봇 중심의 map
+추정치와 CCTV 검출 외곽 기준이며 실제 타이어 접촉을 검증한 것은 아니다.
+
+### B. 적용 (avoidance)
+
+A를 종료하고 아래 '종료 / 재시험' 절차로 오염물을 완전히 제거한 뒤
+Isaac을 같은 최초 위치로 재설정한다. 두 터미널을 새로 실행한다.
+
+터미널 1:
+```bash
+ros2 launch "$DEMO/spill_demo.launch.py" repo_dir:="$REPO" mode:=avoidance \
+  initial_x:=1.0 initial_y:=6.0 initial_yaw:=0.0 speed:=0.15
+```
+터미널 2:
+```bash
+python3 "$DEMO/run_demo.py" --repo "$REPO" --mode avoidance --execute
+```
+
+Launch와 run_demo.py에서 같은 mode를 지정한다. 실행 전 양쪽 Costmap의
+plugins 파라미터를 읽어 모드 불일치 시 주행하지 않는다. 모드를
+생략하면 기존과 동일한 avoidance가 적용된다. 확인 명령:
+```bash
+ros2 param get /global_costmap/global_costmap plugins
+ros2 param get /local_costmap/local_costmap plugins
+```
+baseline에는 spill_demo_layer가 없고 avoidance에는 있어야 한다.
+
+촬영 권장: 동일한 TopDownOrtho 시점, 줌, 지도 표시 및 출발/목표 위치를
+사용한다. A에서 CCTV 검출 및 최초 경로 유지, 오염물 통과, 최종 도착을
+촬영한다. B에서 CCTV 검출 및 Costmap 장애물 등록, 초록색 우회 경로
+생성, 최종 도착을 촬영한다. 두 시험에서 출발점/목적점/탱크/유출 크기/
+trigger-distance/속도를 동일하게 맞춘다. 유출 성장 및 CCTV 지연은
+매 시험 달라질 수 있으므로 실제 검출 및 도착 로그를 함께 확인한다.
+
 ## RViz 화면
 
 | 표시 | 토픽 |
@@ -83,8 +169,8 @@ python3 "$DEMO/run_demo.py" --repo "$REPO" --execute \
 | 노란색 BEFORE (유출 전 전체 경로) | /spill_demo/before |
 | 초록색 AFTER (우회 경로) | /spill_demo/after |
 | 하늘색 ACTUAL (시연 구간 실제 map 위치 추적) | /spill_demo/actual |
-| 붉은 영역/반투명 안전 여유 (CCTV 검출) | /spill_demo/markers |
-| 가상 장애물 점구름 | /spill_demo/obstacle_cloud |
+| 붉은 영역 (CCTV 검출), 회피 모드에서만 안전 여유 | /spill_demo/markers |
+| 가상 장애물 점구름 (avoidance만) | /spill_demo/obstacle_cloud |
 | Global Costmap | /global_costmap/costmap |
 | Local Costmap | /local_costmap/costmap |
 | DWB local plan | /local_plan |
@@ -110,7 +196,7 @@ ros2 service call /leak_scenario/clear std_srvs/srv/Trigger '{}'
 
 ## 검증 / 제한
 
-- Python 구문 컴파일, 오프라인 기하 및 설정 테스트 5건 통과.
+- Python 구문 컴파일, 오프라인 기하 및 비교 설정 테스트 8건 통과.
 - 실제 Final YAML 및 RViz 설정을 읽어 두 costmap에 spill_demo_layer를 추가하고 RViz 디스플레이가 9→14개로 생성됨을 확인했다.
 - ROS Jazzy 런타임, Isaac Sim, 실제 지도 주행 테스트는 이 작성 환경에 없어 아직 수행하지 못했다. action/QoS/장애물 송수신/유출 성장 시간/좌표 정합은 현장 시험이 필요하다.
 - 기존 AMCL/NAV/drive/vision을 재사용하고 팀의 GitHub 파일은 변경하지 않았다.

@@ -5,9 +5,12 @@ import yaml
 
 CLOUD = '/spill_demo/obstacle_cloud'
 LAYER = 'spill_demo_layer'
+MODES = ('avoidance', 'baseline')
 
 
-def nav_params(source, initial, speed):
+def nav_params(source, initial, speed, mode='avoidance'):
+    if mode not in MODES:
+        raise ValueError(f'Invalid comparison mode: {mode}')
     p = copy.deepcopy(source)
     p['amcl']['ros__parameters'].update(set_initial_pose=True, initial_pose=dict(
         zip(('x','y','yaw'), initial), z=0.0))
@@ -20,6 +23,11 @@ def nav_params(source, initial, speed):
     sm['min_velocity'][:2] = [-speed]*2
     for name in ('global_costmap', 'local_costmap'):
         cfg = p[name][name]['ros__parameters']
+        if mode == 'baseline':
+            # Retain normal map/LiDAR obstacles and inflation; omit CCTV only.
+            cfg['plugins'] = [name for name in cfg['plugins'] if name != LAYER]
+            cfg.pop(LAYER, None)
+            continue
         cfg['plugins'].insert(cfg['plugins'].index('inflation_layer'), LAYER)
         cfg[LAYER] = dict(plugin='nav2_costmap_2d::ObstacleLayer', enabled=True,
             footprint_clearing_enabled=False, combination_method=2,
@@ -30,16 +38,22 @@ def nav_params(source, initial, speed):
     return p
 
 
-def rviz_params(source):
+def rviz_params(source, mode='avoidance'):
+    if mode not in MODES:
+        raise ValueError(f'Invalid comparison mode: {mode}')
     p = copy.deepcopy(source)
     displays = p['Visualization Manager']['Displays']
     def topic(name):
         return {'Value':name, 'Depth':5, 'History Policy':'Keep Last',
                 'Durability Policy':'Transient Local', 'Reliability Policy':'Reliable'}
-    for name, suffix, color, z in [
-            ('BEFORE - baseline','before','255; 180; 0',0.09),
-            ('AFTER - detour','after','0; 255; 80',0.12),
-            ('ACTUAL - robot track','actual','0; 190; 255',0.15)]:
+    paths = [
+        ('BEFORE - baseline','before','255; 180; 0',0.09),
+        ('ACTUAL - avoidance' if mode == 'avoidance' else 'ACTUAL - no spill avoidance',
+         'actual','0; 190; 255',0.15),
+    ]
+    if mode == 'avoidance':
+        paths.insert(1, ('AFTER - detour','after','0; 255; 80',0.12))
+    for name, suffix, color, z in paths:
         displays.append({'Class':'rviz_default_plugins/Path','Name':name,
             'Enabled':True,'Value':True,'Topic':topic('/spill_demo/'+suffix),
             'Color':color,'Alpha':1,'Line Style':'Billboards','Line Width':0.055,
@@ -47,6 +61,8 @@ def rviz_params(source):
     displays.append({'Class':'rviz_default_plugins/MarkerArray',
         'Name':'CCTV spill / goal','Enabled':True,'Value':True,
         'Topic':topic('/spill_demo/markers')})
+    if mode == 'baseline':
+        return p
     displays.append({'Class':'rviz_default_plugins/PointCloud2','Name':'Virtual spill cloud',
         'Enabled':True,'Value':True,'Topic':dict(topic(CLOUD), **{'Durability Policy':'Volatile'}),
         'Style':'Points','Size (Pixels)':3,'Color Transformer':'FlatColor',
