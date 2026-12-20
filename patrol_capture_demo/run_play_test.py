@@ -25,7 +25,9 @@ def main():
     parser.add_argument("mode", nargs="?", choices=("navigation", "slam"), default="navigation")
     parser.add_argument("--view", default="auto", choices=VIEWS)
     parser.add_argument("--isaac", help="Isaac Sim 5.1 directory or isaac-sim.sh")
+    parser.add_argument("--four-wheel", action="store_true", help="AMR-only physical model with common bias; navigation only")
     args = parser.parse_args()
+    if args.four_wheel and args.mode != "navigation": parser.error("--four-wheel currently supports navigation only")
     try:
         view = resolve_view(args.mode, args.view)
         isaac = support.locate_isaac(args.isaac)
@@ -44,7 +46,7 @@ def main():
         except BlockingIOError:
             parser.error("Another play test is running")
         state = Path(tmp) / "state"
-        env.update(ROKEY_PLAY_REPO=str(ROOT), ROKEY_PLAY_STATE=str(state), ROKEY_PLAY_PROFILE="patrol")
+        env.update(ROKEY_PLAY_REPO=str(ROOT), ROKEY_PLAY_STATE=str(state), ROKEY_PLAY_PROFILE="patrol", ROKEY_FOUR_WHEEL="1" if args.four_wheel else "0")
         isaac_proc = nav = runner = probe = None
         files = []
 
@@ -72,11 +74,15 @@ def main():
         result = 0
         try:
             print(f"Mode={args.mode}; view={view}; logs={logs}", flush=True)
+            isaac_log = open(logs / "isaac.log", "w")
+            files.append(isaac_log)
             isaac_proc = subprocess.Popen([str(isaac), "--enable", "isaacsim.ros2.bridge",
                                           "--exec", str(SPILL / "isaac_play_setup.py")],
-                                         cwd=isaac.parent, env=env, start_new_session=True)
+                                         cwd=isaac.parent, env=env, start_new_session=True, stdout=isaac_log, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 300
             printed = False
+            settling_printed = False
+            settling_deadline = None
             while isaac_proc.poll() is None:
                 current = support.read_state(state)
                 if current.startswith("failed"):
@@ -84,6 +90,12 @@ def main():
                 if current == "ready" and not printed:
                     print("Scene ready. Press Play in Isaac Sim.", flush=True)
                     printed = True
+                if current == "settling" and not settling_printed:
+                    print("Four-wheel stationary check running; do not move the robot.", flush=True)
+                    settling_printed = True
+                    settling_deadline = time.monotonic() + 300
+                if settling_deadline and time.monotonic() > settling_deadline:
+                    raise RuntimeError("Four-wheel stationary check wall timeout")
                 if current == "playing":
                     break
                 if not printed and time.monotonic() > deadline:
@@ -98,8 +110,9 @@ def main():
                 raise RuntimeError(f"Sensor/TF preflight failed or playback stopped. See {logs}/preflight.log")
             print("TF and sensors OK; starting RViz and Nav2.", flush=True)
             nav = launch_ros("navigation", ["ros2", "launch", str(HERE / "patrol_capture.launch.py"),
-                                           f"repo_dir:={ROOT}", f"mode:={args.mode}", f"view:={view}"])
-            probe = launch_ros("ready", ["/usr/bin/python3", str(HERE / "navigation_ready.py"), args.mode])
+                                           f"repo_dir:={ROOT}", f"mode:={args.mode}", f"view:={view}",
+                                           f"four_wheel:={str(args.four_wheel).lower()}"])
+            probe = launch_ros("ready", ["/usr/bin/python3", str(HERE / "navigation_ready.py"), args.mode] + (["--four-wheel"] if args.four_wheel else []))
             ready = wait_probe(probe, "ready", require_nav=True)
             if not playing():
                 raise RuntimeError("Playback stopped")
@@ -110,7 +123,7 @@ def main():
                 print(f"FAIL: readiness; NO automatic patrol. See {logs}/ready.log", flush=True)
                 result = 1
             elif args.mode == "navigation":
-                runner = launch_ros("patrol", patrol_command(ROOT, args.mode))
+                runner = launch_ros("patrol", patrol_command(ROOT, args.mode, four_wheel=args.four_wheel))
                 print("Starting six-point patrol; RViz stays open after completion.", flush=True)
             else:
                 print("SLAM ready. Set a Nav2 Goal in known free space in RViz; no fixed map patrol.", flush=True)
@@ -138,6 +151,8 @@ def main():
                             raise RuntimeError("Patrol aborted; shutting down the simulation and Nav2.")
                         print("Capture RViz now; Stop/Pause or Ctrl+C when finished.", flush=True)
                 time.sleep(.5)
+            if support.read_state(state).startswith("failed"):
+                raise RuntimeError(support.read_state(state))
             if runner is not None and not finished:
                 print("Patrol stopped before completion.", flush=True)
                 result = 130
@@ -158,3 +173,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

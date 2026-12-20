@@ -1,0 +1,524 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./ridgeback_m0609_navigation.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "ridgeback" (
+    prepend apiSchemas = ["PhysxArticulationAPI"]
+)
+{
+    rel isaac:physics:robotJoints = [
+        </ridgeback/front_left_v0547_suspension_joint>,
+        </ridgeback/front_left_wheel_joint>,
+        </ridgeback/front_right_v0547_suspension_joint>,
+        </ridgeback/front_right_wheel_joint>,
+        </ridgeback/rear_left_v0547_suspension_joint>,
+        </ridgeback/rear_left_wheel_joint>,
+        </ridgeback/rear_right_v0547_suspension_joint>,
+        </ridgeback/rear_right_wheel_joint>,
+    ]
+    rel isaac:physics:robotLinks = [
+        </ridgeback/base_link>,
+        </ridgeback/front_left_wheel>,
+        </ridgeback/front_left_v0547_carrier>,
+        </ridgeback/front_right_wheel>,
+        </ridgeback/front_right_v0547_carrier>,
+        </ridgeback/rear_left_wheel>,
+        </ridgeback/rear_left_v0547_carrier>,
+        </ridgeback/rear_right_wheel>,
+        </ridgeback/rear_right_v0547_carrier>,
+    ]
+    float physxArticulation:sleepThreshold = 0
+    int physxArticulation:solverPositionIterationCount = 32
+    int physxArticulation:solverVelocityIterationCount = 16
+
+    over "base_link"
+    {
+        float physics:mass = 165.8
+        point3f physics:centerOfMass = (-0.00056870584, 0.011913193, 0.34540063)
+        rel physics:filteredPairs = None
+
+        over "collisions"
+        {
+            over "mesh_1"
+            {
+                bool physics:collisionEnabled = 0
+            }
+
+            over "mesh_2"
+            {
+                bool physics:collisionEnabled = 0
+            }
+
+            over "mesh_3"
+            {
+                bool physics:collisionEnabled = 0
+            }
+
+            over "mesh_4"
+            {
+                bool physics:collisionEnabled = 0
+            }
+        }
+    }
+
+    over "FixedJoint_Base_M0609" (active = false) {}
+    over "m0609_rg2_d455" (active = false) {}
+
+    over "world" (
+        active = false
+    )
+    {
+    }
+
+    over "dummy_base_x" (
+        active = false
+    )
+    {
+    }
+
+    over "dummy_base_y" (
+        active = false
+    )
+    {
+    }
+
+    def Material "V0600WheelMaterial" (
+        prepend apiSchemas = ["PhysicsMaterialAPI", "PhysxMaterialAPI"]
+    )
+    {
+        float physics:dynamicFriction = 0.1375
+        float physics:restitution = 0
+        float physics:staticFriction = 0.15
+        float physxMaterial:compliantContactDamping = 0
+        float physxMaterial:compliantContactStiffness = 0
+        uniform token physxMaterial:frictionCombineMode = "average"
+    }
+
+    def Xform "front_left_wheel" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0039205714, 0.00576081, 0.0039205714)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 2
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (0.31457272542186354, 0.27532109142863104, 0.050000009680223056, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+        def Cylinder "tire"
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            double height = 0.079
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.12)]
+            double radius = 0.0759
+        }
+
+        def Mesh "tire_convex_diag" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            int[] faceVertexCounts = [32, 32, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 0, 32, 33, 1, 1, 33, 34, 2, 2, 34, 35, 3, 3, 35, 36, 4, 4, 36, 37, 5, 5, 37, 38, 6, 6, 38, 39, 7, 7, 39, 40, 8, 8, 40, 41, 9, 9, 41, 42, 10, 10, 42, 43, 11, 11, 43, 44, 12, 12, 44, 45, 13, 13, 45, 46, 14, 14, 46, 47, 15, 15, 47, 48, 16, 16, 48, 49, 17, 17, 49, 50, 18, 18, 50, 51, 19, 19, 51, 52, 20, 20, 52, 53, 21, 21, 53, 54, 22, 22, 54, 55, 23, 23, 55, 56, 24, 24, 56, 57, 25, 25, 57, 58, 26, 26, 58, 59, 27, 27, 59, 60, 28, 28, 60, 61, 29, 29, 61, 62, 30, 30, 62, 63, 31, 31, 63, 32, 0]
+            rel material:binding:physics = </ridgeback/V0600WheelMaterial>
+            uniform token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            point3f[] points = [(0.0759, -0.0395, 0), (0.074441604, -0.0395, 0.014807356), (0.07012246, -0.0395, 0.029045673), (0.06310854, -0.0395, 0.04216778), (0.053669404, -0.0395, 0.053669404), (0.04216778, -0.0395, 0.06310854), (0.029045673, -0.0395, 0.07012246), (0.014807356, -0.0395, 0.074441604), (4.6475345e-18, -0.0395, 0.0759), (-0.014807356, -0.0395, 0.074441604), (-0.029045673, -0.0395, 0.07012246), (-0.04216778, -0.0395, 0.06310854), (-0.053669404, -0.0395, 0.053669404), (-0.06310854, -0.0395, 0.04216778), (-0.07012246, -0.0395, 0.029045673), (-0.074441604, -0.0395, 0.014807356), (-0.0759, -0.0395, 9.295069e-18), (-0.074441604, -0.0395, -0.014807356), (-0.07012246, -0.0395, -0.029045673), (-0.06310854, -0.0395, -0.04216778), (-0.053669404, -0.0395, -0.053669404), (-0.04216778, -0.0395, -0.06310854), (-0.029045673, -0.0395, -0.07012246), (-0.014807356, -0.0395, -0.074441604), (-1.3942604e-17, -0.0395, -0.0759), (0.014807356, -0.0395, -0.074441604), (0.029045673, -0.0395, -0.07012246), (0.04216778, -0.0395, -0.06310854), (0.053669404, -0.0395, -0.053669404), (0.06310854, -0.0395, -0.04216778), (0.07012246, -0.0395, -0.029045673), (0.074441604, -0.0395, -0.014807356), (0.0759, 0.0395, 0), (0.074441604, 0.0395, 0.014807356), (0.07012246, 0.0395, 0.029045673), (0.06310854, 0.0395, 0.04216778), (0.053669404, 0.0395, 0.053669404), (0.04216778, 0.0395, 0.06310854), (0.029045673, 0.0395, 0.07012246), (0.014807356, 0.0395, 0.074441604), (4.6475345e-18, 0.0395, 0.0759), (-0.014807356, 0.0395, 0.074441604), (-0.029045673, 0.0395, 0.07012246), (-0.04216778, 0.0395, 0.06310854), (-0.053669404, 0.0395, 0.053669404), (-0.06310854, 0.0395, 0.04216778), (-0.07012246, 0.0395, 0.029045673), (-0.074441604, 0.0395, 0.014807356), (-0.0759, 0.0395, 9.295069e-18), (-0.074441604, 0.0395, -0.014807356), (-0.07012246, 0.0395, -0.029045673), (-0.06310854, 0.0395, -0.04216778), (-0.053669404, 0.0395, -0.053669404), (-0.04216778, 0.0395, -0.06310854), (-0.029045673, 0.0395, -0.07012246), (-0.014807356, 0.0395, -0.074441604), (-1.3942604e-17, 0.0395, -0.0759), (0.014807356, 0.0395, -0.074441604), (0.029045673, 0.0395, -0.07012246), (0.04216778, 0.0395, -0.06310854), (0.053669404, 0.0395, -0.053669404), (0.06310854, 0.0395, -0.04216778), (0.07012246, 0.0395, -0.029045673), (0.074441604, 0.0395, -0.014807356)]
+            uniform token subdivisionScheme = "none"
+            token visibility = "invisible"
+        }
+    }
+
+    def Xform "front_left_v0547_carrier" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.00058808574, 0.0008641215, 0.00058808574)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 0.3
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (0.31457272542186354, 0.27532109142863104, 0.050000009680223056, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def PhysicsPrismaticJoint "front_left_v0547_suspension_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        float drive:linear:physics:damping = 3000
+        float drive:linear:physics:maxForce = 2000
+        float drive:linear:physics:stiffness = 100000
+        float drive:linear:physics:targetPosition = -0.0047633015
+        float drive:linear:physics:targetVelocity = 0
+        uniform token drive:linear:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </ridgeback/base_link>
+        rel physics:body1 = </ridgeback/front_left_v0547_carrier>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (0.319, 0.2755, 0.05)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -0.008
+        float physics:upperLimit = 0.008
+    }
+
+    def PhysicsRevoluteJoint "front_left_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 0.8
+        float drive:angular:physics:maxForce = 30
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </ridgeback/front_left_v0547_carrier>
+        rel physics:body1 = </ridgeback/front_left_wheel>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+    }
+
+    def Xform "front_right_wheel" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0039205714, 0.00576081, 0.0039205714)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 2
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (0.3146104271298483, -0.27567890728151534, 0.05000000967475017, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+        def Cylinder "tire"
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            double height = 0.079
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.12)]
+            double radius = 0.0759
+        }
+
+        def Mesh "tire_convex_diag" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            int[] faceVertexCounts = [32, 32, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 0, 32, 33, 1, 1, 33, 34, 2, 2, 34, 35, 3, 3, 35, 36, 4, 4, 36, 37, 5, 5, 37, 38, 6, 6, 38, 39, 7, 7, 39, 40, 8, 8, 40, 41, 9, 9, 41, 42, 10, 10, 42, 43, 11, 11, 43, 44, 12, 12, 44, 45, 13, 13, 45, 46, 14, 14, 46, 47, 15, 15, 47, 48, 16, 16, 48, 49, 17, 17, 49, 50, 18, 18, 50, 51, 19, 19, 51, 52, 20, 20, 52, 53, 21, 21, 53, 54, 22, 22, 54, 55, 23, 23, 55, 56, 24, 24, 56, 57, 25, 25, 57, 58, 26, 26, 58, 59, 27, 27, 59, 60, 28, 28, 60, 61, 29, 29, 61, 62, 30, 30, 62, 63, 31, 31, 63, 32, 0]
+            rel material:binding:physics = </ridgeback/V0600WheelMaterial>
+            uniform token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            point3f[] points = [(0.0759, -0.0395, 0), (0.074441604, -0.0395, 0.014807356), (0.07012246, -0.0395, 0.029045673), (0.06310854, -0.0395, 0.04216778), (0.053669404, -0.0395, 0.053669404), (0.04216778, -0.0395, 0.06310854), (0.029045673, -0.0395, 0.07012246), (0.014807356, -0.0395, 0.074441604), (4.6475345e-18, -0.0395, 0.0759), (-0.014807356, -0.0395, 0.074441604), (-0.029045673, -0.0395, 0.07012246), (-0.04216778, -0.0395, 0.06310854), (-0.053669404, -0.0395, 0.053669404), (-0.06310854, -0.0395, 0.04216778), (-0.07012246, -0.0395, 0.029045673), (-0.074441604, -0.0395, 0.014807356), (-0.0759, -0.0395, 9.295069e-18), (-0.074441604, -0.0395, -0.014807356), (-0.07012246, -0.0395, -0.029045673), (-0.06310854, -0.0395, -0.04216778), (-0.053669404, -0.0395, -0.053669404), (-0.04216778, -0.0395, -0.06310854), (-0.029045673, -0.0395, -0.07012246), (-0.014807356, -0.0395, -0.074441604), (-1.3942604e-17, -0.0395, -0.0759), (0.014807356, -0.0395, -0.074441604), (0.029045673, -0.0395, -0.07012246), (0.04216778, -0.0395, -0.06310854), (0.053669404, -0.0395, -0.053669404), (0.06310854, -0.0395, -0.04216778), (0.07012246, -0.0395, -0.029045673), (0.074441604, -0.0395, -0.014807356), (0.0759, 0.0395, 0), (0.074441604, 0.0395, 0.014807356), (0.07012246, 0.0395, 0.029045673), (0.06310854, 0.0395, 0.04216778), (0.053669404, 0.0395, 0.053669404), (0.04216778, 0.0395, 0.06310854), (0.029045673, 0.0395, 0.07012246), (0.014807356, 0.0395, 0.074441604), (4.6475345e-18, 0.0395, 0.0759), (-0.014807356, 0.0395, 0.074441604), (-0.029045673, 0.0395, 0.07012246), (-0.04216778, 0.0395, 0.06310854), (-0.053669404, 0.0395, 0.053669404), (-0.06310854, 0.0395, 0.04216778), (-0.07012246, 0.0395, 0.029045673), (-0.074441604, 0.0395, 0.014807356), (-0.0759, 0.0395, 9.295069e-18), (-0.074441604, 0.0395, -0.014807356), (-0.07012246, 0.0395, -0.029045673), (-0.06310854, 0.0395, -0.04216778), (-0.053669404, 0.0395, -0.053669404), (-0.04216778, 0.0395, -0.06310854), (-0.029045673, 0.0395, -0.07012246), (-0.014807356, 0.0395, -0.074441604), (-1.3942604e-17, 0.0395, -0.0759), (0.014807356, 0.0395, -0.074441604), (0.029045673, 0.0395, -0.07012246), (0.04216778, 0.0395, -0.06310854), (0.053669404, 0.0395, -0.053669404), (0.06310854, 0.0395, -0.04216778), (0.07012246, 0.0395, -0.029045673), (0.074441604, 0.0395, -0.014807356)]
+            uniform token subdivisionScheme = "none"
+            token visibility = "invisible"
+        }
+    }
+
+    def Xform "front_right_v0547_carrier" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.00058808574, 0.0008641215, 0.00058808574)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 0.3
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (0.3146104271298483, -0.27567890728151534, 0.05000000967475017, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def PhysicsPrismaticJoint "front_right_v0547_suspension_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        float drive:linear:physics:damping = 3000
+        float drive:linear:physics:maxForce = 2000
+        float drive:linear:physics:stiffness = 100000
+        float drive:linear:physics:targetPosition = -0.0047633015
+        float drive:linear:physics:targetVelocity = 0
+        uniform token drive:linear:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </ridgeback/base_link>
+        rel physics:body1 = </ridgeback/front_right_v0547_carrier>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (0.319, -0.2755, 0.05)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -0.008
+        float physics:upperLimit = 0.008
+    }
+
+    def PhysicsRevoluteJoint "front_right_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 0.8
+        float drive:angular:physics:maxForce = 30
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </ridgeback/front_right_v0547_carrier>
+        rel physics:body1 = </ridgeback/front_right_wheel>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+    }
+
+    def Xform "rear_left_wheel" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0039205714, 0.00576081, 0.0039205714)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 2
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (-0.3234272730846214, 0.27527743681938555, 0.049999990325249793, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+        def Cylinder "tire"
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            double height = 0.079
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.12)]
+            double radius = 0.0759
+        }
+
+        def Mesh "tire_convex_diag" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            int[] faceVertexCounts = [32, 32, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 0, 32, 33, 1, 1, 33, 34, 2, 2, 34, 35, 3, 3, 35, 36, 4, 4, 36, 37, 5, 5, 37, 38, 6, 6, 38, 39, 7, 7, 39, 40, 8, 8, 40, 41, 9, 9, 41, 42, 10, 10, 42, 43, 11, 11, 43, 44, 12, 12, 44, 45, 13, 13, 45, 46, 14, 14, 46, 47, 15, 15, 47, 48, 16, 16, 48, 49, 17, 17, 49, 50, 18, 18, 50, 51, 19, 19, 51, 52, 20, 20, 52, 53, 21, 21, 53, 54, 22, 22, 54, 55, 23, 23, 55, 56, 24, 24, 56, 57, 25, 25, 57, 58, 26, 26, 58, 59, 27, 27, 59, 60, 28, 28, 60, 61, 29, 29, 61, 62, 30, 30, 62, 63, 31, 31, 63, 32, 0]
+            rel material:binding:physics = </ridgeback/V0600WheelMaterial>
+            uniform token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            point3f[] points = [(0.0759, -0.0395, 0), (0.074441604, -0.0395, 0.014807356), (0.07012246, -0.0395, 0.029045673), (0.06310854, -0.0395, 0.04216778), (0.053669404, -0.0395, 0.053669404), (0.04216778, -0.0395, 0.06310854), (0.029045673, -0.0395, 0.07012246), (0.014807356, -0.0395, 0.074441604), (4.6475345e-18, -0.0395, 0.0759), (-0.014807356, -0.0395, 0.074441604), (-0.029045673, -0.0395, 0.07012246), (-0.04216778, -0.0395, 0.06310854), (-0.053669404, -0.0395, 0.053669404), (-0.06310854, -0.0395, 0.04216778), (-0.07012246, -0.0395, 0.029045673), (-0.074441604, -0.0395, 0.014807356), (-0.0759, -0.0395, 9.295069e-18), (-0.074441604, -0.0395, -0.014807356), (-0.07012246, -0.0395, -0.029045673), (-0.06310854, -0.0395, -0.04216778), (-0.053669404, -0.0395, -0.053669404), (-0.04216778, -0.0395, -0.06310854), (-0.029045673, -0.0395, -0.07012246), (-0.014807356, -0.0395, -0.074441604), (-1.3942604e-17, -0.0395, -0.0759), (0.014807356, -0.0395, -0.074441604), (0.029045673, -0.0395, -0.07012246), (0.04216778, -0.0395, -0.06310854), (0.053669404, -0.0395, -0.053669404), (0.06310854, -0.0395, -0.04216778), (0.07012246, -0.0395, -0.029045673), (0.074441604, -0.0395, -0.014807356), (0.0759, 0.0395, 0), (0.074441604, 0.0395, 0.014807356), (0.07012246, 0.0395, 0.029045673), (0.06310854, 0.0395, 0.04216778), (0.053669404, 0.0395, 0.053669404), (0.04216778, 0.0395, 0.06310854), (0.029045673, 0.0395, 0.07012246), (0.014807356, 0.0395, 0.074441604), (4.6475345e-18, 0.0395, 0.0759), (-0.014807356, 0.0395, 0.074441604), (-0.029045673, 0.0395, 0.07012246), (-0.04216778, 0.0395, 0.06310854), (-0.053669404, 0.0395, 0.053669404), (-0.06310854, 0.0395, 0.04216778), (-0.07012246, 0.0395, 0.029045673), (-0.074441604, 0.0395, 0.014807356), (-0.0759, 0.0395, 9.295069e-18), (-0.074441604, 0.0395, -0.014807356), (-0.07012246, 0.0395, -0.029045673), (-0.06310854, 0.0395, -0.04216778), (-0.053669404, 0.0395, -0.053669404), (-0.04216778, 0.0395, -0.06310854), (-0.029045673, 0.0395, -0.07012246), (-0.014807356, 0.0395, -0.074441604), (-1.3942604e-17, 0.0395, -0.0759), (0.014807356, 0.0395, -0.074441604), (0.029045673, 0.0395, -0.07012246), (0.04216778, 0.0395, -0.06310854), (0.053669404, 0.0395, -0.053669404), (0.06310854, 0.0395, -0.04216778), (0.07012246, 0.0395, -0.029045673), (0.074441604, 0.0395, -0.014807356)]
+            uniform token subdivisionScheme = "none"
+            token visibility = "invisible"
+        }
+    }
+
+    def Xform "rear_left_v0547_carrier" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.00058808574, 0.0008641215, 0.00058808574)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 0.3
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (-0.3234272730846214, 0.27527743681938555, 0.049999990325249793, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def PhysicsPrismaticJoint "rear_left_v0547_suspension_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        float drive:linear:physics:damping = 3000
+        float drive:linear:physics:maxForce = 2000
+        float drive:linear:physics:stiffness = 100000
+        float drive:linear:physics:targetPosition = -0.0047633015
+        float drive:linear:physics:targetVelocity = 0
+        uniform token drive:linear:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </ridgeback/base_link>
+        rel physics:body1 = </ridgeback/rear_left_v0547_carrier>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (-0.319, 0.2755, 0.05)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -0.008
+        float physics:upperLimit = 0.008
+    }
+
+    def PhysicsRevoluteJoint "rear_left_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 0.8
+        float drive:angular:physics:maxForce = 30
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </ridgeback/rear_left_v0547_carrier>
+        rel physics:body1 = </ridgeback/rear_left_wheel>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+    }
+
+    def Xform "rear_right_wheel" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.0039205714, 0.00576081, 0.0039205714)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 2
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (-0.3233895713766366, -0.27572256189076083, 0.04999999031977692, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+        def Cylinder "tire"
+        {
+            uniform token axis = "Y"
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            double height = 0.079
+            color3f[] primvars:displayColor = [(0.12, 0.12, 0.12)]
+            double radius = 0.0759
+        }
+
+        def Mesh "tire_convex_diag" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.0759, -0.0395, -0.0759), (0.0759, 0.0395, 0.0759)]
+            int[] faceVertexCounts = [32, 32, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 0, 32, 33, 1, 1, 33, 34, 2, 2, 34, 35, 3, 3, 35, 36, 4, 4, 36, 37, 5, 5, 37, 38, 6, 6, 38, 39, 7, 7, 39, 40, 8, 8, 40, 41, 9, 9, 41, 42, 10, 10, 42, 43, 11, 11, 43, 44, 12, 12, 44, 45, 13, 13, 45, 46, 14, 14, 46, 47, 15, 15, 47, 48, 16, 16, 48, 49, 17, 17, 49, 50, 18, 18, 50, 51, 19, 19, 51, 52, 20, 20, 52, 53, 21, 21, 53, 54, 22, 22, 54, 55, 23, 23, 55, 56, 24, 24, 56, 57, 25, 25, 57, 58, 26, 26, 58, 59, 27, 27, 59, 60, 28, 28, 60, 61, 29, 29, 61, 62, 30, 30, 62, 63, 31, 31, 63, 32, 0]
+            rel material:binding:physics = </ridgeback/V0600WheelMaterial>
+            uniform token physics:approximation = "convexHull"
+            bool physics:collisionEnabled = 1
+            point3f[] points = [(0.0759, -0.0395, 0), (0.074441604, -0.0395, 0.014807356), (0.07012246, -0.0395, 0.029045673), (0.06310854, -0.0395, 0.04216778), (0.053669404, -0.0395, 0.053669404), (0.04216778, -0.0395, 0.06310854), (0.029045673, -0.0395, 0.07012246), (0.014807356, -0.0395, 0.074441604), (4.6475345e-18, -0.0395, 0.0759), (-0.014807356, -0.0395, 0.074441604), (-0.029045673, -0.0395, 0.07012246), (-0.04216778, -0.0395, 0.06310854), (-0.053669404, -0.0395, 0.053669404), (-0.06310854, -0.0395, 0.04216778), (-0.07012246, -0.0395, 0.029045673), (-0.074441604, -0.0395, 0.014807356), (-0.0759, -0.0395, 9.295069e-18), (-0.074441604, -0.0395, -0.014807356), (-0.07012246, -0.0395, -0.029045673), (-0.06310854, -0.0395, -0.04216778), (-0.053669404, -0.0395, -0.053669404), (-0.04216778, -0.0395, -0.06310854), (-0.029045673, -0.0395, -0.07012246), (-0.014807356, -0.0395, -0.074441604), (-1.3942604e-17, -0.0395, -0.0759), (0.014807356, -0.0395, -0.074441604), (0.029045673, -0.0395, -0.07012246), (0.04216778, -0.0395, -0.06310854), (0.053669404, -0.0395, -0.053669404), (0.06310854, -0.0395, -0.04216778), (0.07012246, -0.0395, -0.029045673), (0.074441604, -0.0395, -0.014807356), (0.0759, 0.0395, 0), (0.074441604, 0.0395, 0.014807356), (0.07012246, 0.0395, 0.029045673), (0.06310854, 0.0395, 0.04216778), (0.053669404, 0.0395, 0.053669404), (0.04216778, 0.0395, 0.06310854), (0.029045673, 0.0395, 0.07012246), (0.014807356, 0.0395, 0.074441604), (4.6475345e-18, 0.0395, 0.0759), (-0.014807356, 0.0395, 0.074441604), (-0.029045673, 0.0395, 0.07012246), (-0.04216778, 0.0395, 0.06310854), (-0.053669404, 0.0395, 0.053669404), (-0.06310854, 0.0395, 0.04216778), (-0.07012246, 0.0395, 0.029045673), (-0.074441604, 0.0395, 0.014807356), (-0.0759, 0.0395, 9.295069e-18), (-0.074441604, 0.0395, -0.014807356), (-0.07012246, 0.0395, -0.029045673), (-0.06310854, 0.0395, -0.04216778), (-0.053669404, 0.0395, -0.053669404), (-0.04216778, 0.0395, -0.06310854), (-0.029045673, 0.0395, -0.07012246), (-0.014807356, 0.0395, -0.074441604), (-1.3942604e-17, 0.0395, -0.0759), (0.014807356, 0.0395, -0.074441604), (0.029045673, 0.0395, -0.07012246), (0.04216778, 0.0395, -0.06310854), (0.053669404, 0.0395, -0.053669404), (0.06310854, 0.0395, -0.04216778), (0.07012246, 0.0395, -0.029045673), (0.074441604, 0.0395, -0.014807356)]
+            uniform token subdivisionScheme = "none"
+            token visibility = "invisible"
+        }
+    }
+
+    def Xform "rear_right_v0547_carrier" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.00058808574, 0.0008641215, 0.00058808574)
+        bool physics:kinematicEnabled = 0
+        float physics:mass = 0.3
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        bool physics:rigidBodyEnabled = 1
+        matrix4d xformOp:transform = ( (0.9999999976590672, 0.00006842415242241423, 3.033694868256516e-8, 0), (-0.00006842415242241455, 0.9999999976590677, 9.932630697225332e-12, 0), (-3.033694793191658e-8, -1.2008410674660518e-11, 0.9999999999999996, 0), (-0.3233895713766366, -0.27572256189076083, 0.04999999031977692, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def PhysicsPrismaticJoint "rear_right_v0547_suspension_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        float drive:linear:physics:damping = 3000
+        float drive:linear:physics:maxForce = 2000
+        float drive:linear:physics:stiffness = 100000
+        float drive:linear:physics:targetPosition = -0.0047633015
+        float drive:linear:physics:targetVelocity = 0
+        uniform token drive:linear:physics:type = "force"
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </ridgeback/base_link>
+        rel physics:body1 = </ridgeback/rear_right_v0547_carrier>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (-0.319, -0.2755, 0.05)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+        float physics:lowerLimit = -0.008
+        float physics:upperLimit = 0.008
+    }
+
+    def PhysicsRevoluteJoint "rear_right_wheel_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
+    )
+    {
+        float drive:angular:physics:damping = 0.8
+        float drive:angular:physics:maxForce = 30
+        float drive:angular:physics:stiffness = 0
+        float drive:angular:physics:targetVelocity = 0
+        uniform token drive:angular:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </ridgeback/rear_right_v0547_carrier>
+        rel physics:body1 = </ridgeback/rear_right_wheel>
+        bool physics:collisionEnabled = 0
+        uniform bool physics:excludeFromArticulation = 0
+        bool physics:jointEnabled = 1
+        point3f physics:localPos0 = (0, 0, 0)
+        point3f physics:localPos1 = (0, 0, 0)
+        quatf physics:localRot0 = (1, 0, 0, 0)
+        quatf physics:localRot1 = (1, 0, 0, 0)
+    }
+}
+
+over "ROS2"
+{
+    over "ridgeback_drive" (
+        active = false
+    )
+    {
+    }
+}
+
+over "physicsScene" (
+    prepend apiSchemas = ["PhysxSceneAPI"]
+)
+{
+    uniform token physxScene:solverType = "PGS"
+    uint physxScene:timeStepsPerSecond = 120
+}
+
+over "World"
+{
+    over "mop" (active = false) {}
+    over "wet_extractor" (active = false) {}
+    over "Graph"
+    {
+        over "camera_graph" (active = false) {}
+    }
+    over "Floor"
+    {
+        over "Slab"
+        {
+            rel material:binding:physics = </ridgeback/V0600WheelMaterial>
+        }
+    }
+}

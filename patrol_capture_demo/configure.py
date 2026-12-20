@@ -11,7 +11,7 @@ ACTUAL = '/patrol_capture/actual_path'
 TARGET = '/patrol_capture/target'
 
 
-def nav_params(source, initial, speed, mode, marker_lifetime):
+def nav_params(source, initial, speed, mode, marker_lifetime, *, four_wheel=False):
     """Create temporary settings; keep original planner/controller/critics."""
     p = copy.deepcopy(source)
     if mode == 'navigation':
@@ -27,6 +27,22 @@ def nav_params(source, initial, speed, mode, marker_lifetime):
     smoother = p['velocity_smoother']['ros__parameters']
     smoother['max_velocity'][:2] = [speed]*2
     smoother['min_velocity'][:2] = [-speed]*2
+    if four_wheel:
+        # Skid-steer cannot strafe; retain the original map, footprint, critics
+        # and goal tolerances. Only the speed envelope and timeout change.
+        if mode != 'navigation':
+            raise ValueError('Four-wheel capture is navigation-only')
+        speed = min(speed, .05)
+        p['amcl']['ros__parameters']['robot_model_type'] = 'nav2_amcl::DifferentialMotionModel'
+        p['amcl']['ros__parameters']['update_min_a'] = .04
+        follow.update(min_vel_x=-speed,max_vel_x=speed,min_vel_y=0.,max_vel_y=0.,
+                      vy_samples=1,max_speed_xy=speed,max_vel_theta=.04,
+                      acc_lim_x=.05,decel_lim_x=-.05,
+                      acc_lim_theta=.15,decel_lim_theta=-.15)
+        smoother.update(max_velocity=[speed,0.,.04],min_velocity=[-speed,0.,-.04],
+                        max_accel=[.05,.5,.15],max_decel=[-.05,-.5,-.15])
+        p['controller_server']['ros__parameters']['progress_checker']['movement_time_allowance']=120.
+        p['behavior_server']['ros__parameters'].update(max_rotational_vel=.04,min_rotational_vel=.025,rotational_acc_lim=.15)
     return p
 
 
@@ -101,3 +117,4 @@ if __name__ == '__main__':
     ap.add_argument('--out',type=Path,default=Path(__file__).parent/'rviz')
     a = ap.parse_args()
     generate_presets(a.repo.resolve(),a.out)
+

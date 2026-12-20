@@ -176,7 +176,7 @@ class Mission(Node):
         if abs(error)>math.radians(3):
             goal=Spin.Goal()
             goal.target_yaw=float(error)
-            goal.time_allowance.sec=30
+            goal.time_allowance.sec=getattr(self.args, "spin_timeout", 30)
             self.action(self.spin,goal,f'Spin {math.degrees(error):.1f} deg')
         self.settle()
         error = wrap(target-self.pose()[2])
@@ -220,3 +220,4 @@ class Mission(Node):
             if start is None: start=time.monotonic()
             return time.monotonic()-start>=2.0
         self.wait(settled,15,'stationary robot')
+

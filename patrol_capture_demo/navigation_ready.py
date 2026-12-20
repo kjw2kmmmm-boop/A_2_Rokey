@@ -26,6 +26,7 @@ TOPICS = {"/scan_corrected": LaserScan, "/odom": Odometry,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("navigation", "slam"))
+    parser.add_argument("--four-wheel", action="store_true")
     args = parser.parse_args()
     rclpy.init(args=[])
     node = Node("patrol_capture_ready", parameter_overrides=[Parameter("use_sim_time", value=True)])
@@ -66,6 +67,12 @@ def main():
                         if states.get(n) != State.PRIMARY_STATE_ACTIVE or not c.service_is_ready()]
             if not all(a.server_is_ready() for a in actions):
                 missing.append("NavigateToPose/Spin")
+            if args.four_wheel:
+                receivers = [q.node_name for q in node.get_subscriptions_info_by_topic("/cmd_vel")]
+                if receivers.count("patrol_fourwheel_drive") != 1 or "ridgeback_drive" in receivers:
+                    missing.append("single physical drive /cmd_vel subscriber (no dummy drive)")
+                if node.count_publishers("/cmd_vel") != 1:
+                    missing.append("single Nav2 /cmd_vel publisher")
             sim_ns = node.get_clock().now().nanoseconds
             if sim_ns <= 0:
                 missing.append("clock")
@@ -101,3 +108,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

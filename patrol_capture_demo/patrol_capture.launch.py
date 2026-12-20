@@ -26,6 +26,8 @@ def actions(context):
     v=lambda name: LaunchConfiguration(name).perform(context)
     repo=Path(v('repo_dir')).expanduser().resolve()
     mode=v('mode')
+    four_wheel=v('four_wheel').lower()=='true'
+    if four_wheel and mode!='navigation':raise ValueError('Four-wheel navigation only')
     view=v('view')
     if mode not in ('navigation','slam'):
         raise ValueError('mode must be navigation or slam')
@@ -48,15 +50,18 @@ def actions(context):
     params=tmp/'nav2.yaml'
     base=yaml.safe_load((cfg/'ridgeback_nav2_spill_test.yaml').read_text())
     params.write_text(yaml.safe_dump(nav_params(base,initial,speed,mode,
-        float(settings['marker_lifetime_sec'])),sort_keys=False))
+        float(settings['marker_lifetime_sec']),four_wheel=four_wheel),sort_keys=False))
     generate_presets(repo,tmp)
     common={'params_file':str(params),'use_sim_time':'true','autostart':'true'}
     sim={'use_sim_time':True}
     out=[
         LogInfo(msg=f'Capture mode={mode}, view={view}. RViz presets: {tmp}'),
-        Node(package='solvent',executable='ridgeback_scan_adapter',parameters=[sim],output='screen'),
-        Node(package='solvent',executable='ridgeback_drive',parameters=[
-            str(cfg/'ridgeback_drive.yaml'),sim,{'max_linear_speed':speed}],output='screen')]
+        Node(package='solvent',executable='ridgeback_scan_adapter',parameters=[sim],output='screen')]
+    if not four_wheel:
+        out.append(Node(package='solvent',executable='ridgeback_drive',parameters=[
+            str(cfg/'ridgeback_drive.yaml'),sim,{'max_linear_speed':speed}],output='screen'))
+    else:
+        out.append(LogInfo(msg='Physical AMR: dummy drive disabled; Isaac owns /cmd_vel subscription.'))
     if mode=='navigation':
         out.append(include('nav2_bringup','bringup_launch.py',dict(common,
             map=str(repo/'maps/solvent_facility/solvent_facility_v2.yaml'),slam='False')))
@@ -84,4 +89,6 @@ def generate_launch_description():
         DeclareLaunchArgument('initial_yaw',default_value='0.0'),
         DeclareLaunchArgument('speed',default_value=''),
         DeclareLaunchArgument('points',default_value=''),
+        DeclareLaunchArgument('four_wheel',default_value='false'),
         OpaqueFunction(function=actions)])
+

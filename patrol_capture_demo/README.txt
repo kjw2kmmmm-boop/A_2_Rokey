@@ -4,6 +4,40 @@ ROKEY 협동3 - SLAM / Navigation PPT 촬영 전용 테스트
 환경: Ubuntu 24.04 / ROS 2 Jazzy / Isaac Sim 5.x
 대상: 모의 환경 전용. 실제 로봇에서는 실행하지 말 것.
 
+0-A. 물리 4륜 AMR 순찰 실험 (r7r5 공통 속도 보정)
+----------------------------------------------------
+  cd ~/ROKEY_spill_demo
+  git switch 김창균_packages
+  git pull --ff-only
+  source /opt/ros/jazzy/setup.bash
+  colcon build --symlink-install --packages-select solvent_interfaces solvent
+  source install/setup.bash
+  python3 patrol_capture_demo/test_fourwheel.py
+  python3 patrol_capture_demo/run_play_test.py navigation --view patrol --four-wheel
+
+Isaac Scene ready 후 Play. 15초 이상 시뮬레이션 정착/정지 및 하중/IMU
+검사 후 센서/TF -> Nav2 readiness -> 원래 6지점 자동 순찰 순서.
+기존 dummy 조인트와 ROS ridgeback_drive를 사용하지 않는다. 전방향 이동
+대신 skid-steer, 전후진 0.05 m/s 및 회전 0.04 rad/s 제한, 좌우 대칭
+gyro 제어, 0.003 m/s 공통 전진 보정(제자리 회전 근처만), S-curve 형태
+가감속, 1.452 rad/s 바퀴 제한. 정지/통신 0.5s timeout 즉시 0 명령.
+구동에는 native IMU 각속도 및 /cmd_vel만 사용; 중심 보정에 GT 미사용.
+기존 장면 Compute Odometry/TF는 Nav2 통합 시험을 위해 유지한다.
+순찰 목적에 맞게 AMCL differential model, vy=0, timeout 600초/action (Spin 자체 시뮬레이션 180초)
+로 제한 조정. 기존 목표 좌표, 지도, costmap, 도착 조건은 동일하다.
+AMR 단독: 팔/그리퍼/D455 및 청소 도구 비활성화, 기존 LiDAR 유지.
+물리층은 r7r5 4륜 및 서스펜션, 보정 CoM, 마찰 0.1375, 120Hz PGS.
+창고 바닥에 동일 물리 재질 적용; 별도 실험용 평면은 넣지 않는다.
+일반 실행 슬램/더미와 spill 모드는 변경하지 않음. 수동 launch만
+four_wheel:=true로 실행하면 물리 씬/구동기가 준비되지 않으므로
+반드시 위 자동 실행 명령 사용. 다른 /cmd_vel 발행 실험 종료.
+log/patrol_play_*/isaac.log의 FOURWHEEL cmd/target/encoder/imu_wz 및
+preflight.log, ready.log, navigation.log, patrol.log 5개를 수집.
+순찰 성공은 6/6 실제 목표 판정 및 무중단 시에만 인정한다.
+이전 단독 테스트는 100mm 중심 이탈 guard에서 좌/우 회전 중단되었으며,
+이 모델은 통합 검증 후보일 뿐 90도 제자리 회전 합격 모델이 아니다.
+새 창고 6점 실주행/Isaac ROS 통합은 GPU PC에서 검증해야 한다.
+
 0. 빠른 실행 — Isaac Play 자동 테스트 (권장)
 ------------------------------------------------
 기존 spill_avoidance_demo 와 같은 실행 방식이다. 다른 Isaac Sim/ROS
@@ -302,3 +336,4 @@ Path와 Markers는 Visualizer가 종료되지 않는 동안 transient-local로
   적용된다. 기본 0.15 m/s는 촬영용 튜닝값이며 실제 장비 안전속도가 아니다.
 - 실제 6개 지점 완주 여부는 실행 로그에서 reached=6, skipped=0을
   확인한 경우에만 완주로 발표할 수 있다.
+

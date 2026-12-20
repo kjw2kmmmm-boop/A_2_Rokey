@@ -86,18 +86,28 @@ async def run():
     timeline = omni.timeline.get_timeline_interface()
     app = omni.kit.app.get_app()
     context = omni.usd.get_context()
+    runtime = None
     try:
         timeline.stop()
         manager = app.get_extension_manager()
         manager.set_extension_enabled_immediate("isaacsim.ros2.bridge", True)
         await app.next_update_async()
-        result = await context.open_stage_async(str(REPO / "isaac_sim/scenes/ridgeback_m0609_navigation.usda"))
+        physical = PROFILE == "patrol" and os.environ.get("ROKEY_FOUR_WHEEL") == "1"
+        if physical:
+            sys.path.insert(0, str(REPO / "patrol_capture_demo"))
+            from fourwheel_isaac import check_asset, prepare, Runtime
+            check_asset(REPO)
+        scene = "ridgeback_m0609_patrol_4wheel.usda" if physical else "ridgeback_m0609_navigation.usda"
+        result = await context.open_stage_async(str(REPO / "isaac_sim/scenes" / scene))
         if not result[0]:
             raise RuntimeError(f"Scene load failed: {result}")
         while context.get_stage_loading_status()[2] > 0:
             await app.next_update_async()
         stage = context.get_stage()
-        prepare_tools(stage)
+        if physical:
+            prepare(stage)
+        else:
+            prepare_tools(stage)
         scripts = REPO / "isaac_sim/scripts"
         assets = REPO / "isaac_sim/assets/contamination"
         os.environ["ISAAC_SCRIPTS_DIR"] = str(scripts)
@@ -132,19 +142,38 @@ async def run():
         else:
             raise RuntimeError(f"Unknown play profile: {PROFILE}")
         configure_contexts(stage)
+        if physical:
+            manager.set_extension_enabled_immediate("isaacsim.sensors.physics", True)
+            await app.next_update_async()
+            runtime = Runtime(stage)
         timeline.stop()
         state("ready")
         print(f"[{PROFILE} play] Press Play in Isaac Sim. Do not open another stage.")
         while not timeline.is_playing():
             await app.next_update_async()
+        if physical:
+            # At least one complete physics frame before initializing views.
+            await app.next_update_async()
+            await app.next_update_async()
+            runtime.start()
+            state("settling")
+            while timeline.is_playing() and not runtime.ready:
+                runtime.spin()
+                await app.next_update_async()
+            if not timeline.is_playing():
+                raise RuntimeError("Playback stopped before four-wheel stationary gate")
         state("playing")
         while timeline.is_playing():
+            if runtime is not None: runtime.spin()
             await app.next_update_async()
         state("stopped")
     except Exception as exc:
         timeline.stop()
         traceback.print_exc()
         state("failed: " + str(exc))
+    finally:
+        if runtime is not None: runtime.close()
 
 
 builtins._rokey_spill_play_task = asyncio.ensure_future(run())
+

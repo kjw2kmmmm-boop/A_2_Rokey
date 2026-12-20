@@ -33,6 +33,7 @@ def main():
                         help='Publish read-only status snapshots for RViz capture')
     parser.add_argument('--limit', type=int, default=1)
     parser.add_argument('--timeout', type=float, default=25.0, help='Wall seconds per Spin or NavigateToPose action')
+    parser.add_argument('--spin-timeout', type=int, default=30, help='Sim seconds for Spin action (physical AMR may need longer)')
     parser.add_argument('--attempts', type=int, default=3, help='Maximum full attempts per inspection point (including first)')
     parser.add_argument('--max-recoveries', type=int, default=2, help='Cancel a navigation action after this many Nav2 recoveries')
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
@@ -59,6 +60,7 @@ def main():
         return 0
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('--timeout must be positive and finite')
+    if args.spin_timeout < 1:parser.error('--spin-timeout must be positive')
     if args.attempts < 1 or args.max_recoveries < 1:
         parser.error('--attempts and --max-recoveries must be positive')
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
@@ -152,3 +154,4 @@ def main():
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
