@@ -1,0 +1,139 @@
+"""Isaac GUI startup: prepare the test scene and signal the external supervisor."""
+import asyncio
+import builtins
+import math
+import os
+import sys
+import traceback
+from pathlib import Path
+
+import omni.kit.app
+import omni.timeline
+import omni.usd
+from pxr import Sdf, Usd, UsdPhysics
+
+REPO = Path(os.environ["ROKEY_PLAY_REPO"])
+STATE = Path(os.environ["ROKEY_PLAY_STATE"])
+DOMAIN = int(os.environ["ROS_DOMAIN_ID"])
+TOOLS = ("/World/wet_extractor", "/World/mop")
+
+
+def state(value):
+    temp = STATE.with_suffix(".tmp")
+    temp.write_text(value)
+    temp.replace(STATE)
+    print(f"[spill play] {value}", flush=True)
+
+
+def prepare_tools(stage):
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        for prim in list(stage.Traverse()):
+            if prim.IsA(UsdPhysics.Joint):
+                j = UsdPhysics.Joint(prim)
+                targets = j.GetBody0Rel().GetTargets() + j.GetBody1Rel().GetTargets()
+                if any(t.HasPrefix(Sdf.Path(p)) for t in targets for p in TOOLS):
+                    j.CreateJointEnabledAttr(False)
+        for path in TOOLS:
+            prim = stage.GetPrimAtPath(path)
+            if prim.IsValid():
+                prim.SetActive(False)
+                print(f"[spill play] Disabled {path}")
+        robot = stage.GetPrimAtPath("/ridgeback")
+        if not robot.IsValid():
+            raise RuntimeError("Missing /ridgeback")
+        home = dict(zip((f"joint_{i}" for i in range(1, 7)),
+                        (0.0, -1.571, 2.007, 0.0, 1.309, 0.0)))
+        for prim in Usd.PrimRange(robot):
+            if prim.GetName() in home and prim.IsA(UsdPhysics.RevoluteJoint):
+                deg = math.degrees(home[prim.GetName()])
+                drive = UsdPhysics.DriveAPI.Get(prim, "angular") or UsdPhysics.DriveAPI.Apply(prim, "angular")
+                drive.CreateTargetPositionAttr().Set(deg)
+                position = prim.GetAttribute("state:angular:physics:position")
+                if position.IsValid():
+                    position.Set(deg)
+
+
+def configure_contexts(stage):
+    """Use the same domain for existing AMR and new CCTV contexts."""
+    import omni.graph.core as og
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        if not stage.GetPrimAtPath("/ROS2").IsValid():
+            raise RuntimeError("Missing embedded /ROS2 graph; check the robot USD and resources")
+        graph_root = stage.GetPrimAtPath("/ROS2")
+        if not graph_root.IsActive():
+            graph_root.SetActive(True)
+        count = 0
+        for prim in stage.Traverse():
+            node_type = prim.GetAttribute("node:type")
+            if not node_type or "ROS2Context" not in str(node_type.Get()):
+                continue
+            for name, value in (("domain_id", DOMAIN), ("useDomainIDEnvVar", True)):
+                attr = prim.GetAttribute("inputs:" + name)
+                if attr.IsValid():
+                    attr.Set(value)
+                # Also change the live OmniGraph value while stopped.
+                graph_attr = og.Controller.attribute(str(prim.GetPath()) + ".inputs:" + name)
+                if graph_attr.is_valid():
+                    og.Controller.set(graph_attr, value)
+            count += 1
+            print(f"[spill play] ROS context {prim.GetPath()} domain={DOMAIN}")
+        if not count:
+            raise RuntimeError("No ROS2Context nodes found in the stage")
+
+
+async def run():
+    timeline = omni.timeline.get_timeline_interface()
+    app = omni.kit.app.get_app()
+    context = omni.usd.get_context()
+    try:
+        timeline.stop()
+        manager = app.get_extension_manager()
+        manager.set_extension_enabled_immediate("isaacsim.ros2.bridge", True)
+        await app.next_update_async()
+        result = await context.open_stage_async(str(REPO / "isaac_sim/scenes/ridgeback_m0609_navigation.usda"))
+        if not result[0]:
+            raise RuntimeError(f"Scene load failed: {result}")
+        while context.get_stage_loading_status()[2] > 0:
+            await app.next_update_async()
+        stage = context.get_stage()
+        prepare_tools(stage)
+        scripts = REPO / "isaac_sim/scripts"
+        assets = REPO / "isaac_sim/assets/contamination"
+        os.environ["ISAAC_SCRIPTS_DIR"] = str(scripts)
+        sys.path[:0] = [str(scripts), str(assets)]
+        configure_contexts(stage)
+        # Do not save the source USD; runtime prims live in this test session.
+        stage.SetEditTarget(stage.GetSessionLayer())
+        camera_topics = set()
+        for prim in stage.Traverse():
+            attr = prim.GetAttribute("inputs:topicName")
+            if attr.IsValid():
+                camera_topics.add(str(attr.Get()).lstrip("/"))
+        wanted = {f"cctv/{name}/image_raw" for name in ("nw", "ne", "sw", "se")}
+        existing = camera_topics & wanted
+        if not existing:
+            import cctv_ros2_bridge
+        elif existing != wanted:
+            raise RuntimeError(f"Partial existing CCTV feeds: {existing}; refusing duplicate graph")
+        import leak_scenario
+        scenario = builtins._leak_scenario
+        scenario.external_cleaner = True
+        # Same instant, real rendered puddle in both comparison runs.
+        scenario.instant = True
+        configure_contexts(stage)
+        timeline.stop()
+        state("ready")
+        print("[spill play] Press Play in Isaac Sim. Do not open another stage.")
+        while not timeline.is_playing():
+            await app.next_update_async()
+        state("playing")
+        while timeline.is_playing():
+            await app.next_update_async()
+        state("stopped")
+    except Exception as exc:
+        timeline.stop()
+        traceback.print_exc()
+        state("failed: " + str(exc))
+
+
+builtins._rokey_spill_play_task = asyncio.ensure_future(run())

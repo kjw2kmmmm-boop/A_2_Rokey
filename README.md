@@ -7,6 +7,7 @@ ROS 2 Jazzy + Isaac Sim 기반 유류창고 자율 관리 로봇 (모바일 매�
 이 브랜치는 Final 기반에 오염물 회피 시연 전용 코드를 추가한 브랜치입니다. 기존 통합 시스템(청소/밸브/Task Manager)은 변경하거나 함께 실행하지 않습니다. **Isaac Sim 전용**이며 실제 로봇에는 실행하지 마세요.
 
 - **[오염물 회피 주행 실행 방법 및 검증 가이드](spill_avoidance_demo/README.md)**
+- 자동 실행: `python3 spill_avoidance_demo/run_play_test.py baseline` 또는 `avoidance`로 Isaac Sim을 띄우고 Play를 누르면 센서/TF 검사 후 전체 테스트가 시작됩니다.
 - 비교 모드: `baseline`(CCTV 검출만, 최초 경로 유지) / `avoidance`(기본값, CCTV 검출 → Global/Local Costmap 장애물 등록 → 동일 목적지 우회). 두 모드 모두 기존 LiDAR 장애물 처리를 유지합니다.
 - RViz에서는 최초 경로(노랑), 우회 경로(초록), 실제 궤적(하늘색), 검출된 오염 영역(빨강)을 비교할 수 있습니다.
 - 코드 배치는 `spill_avoidance_demo/`이며 원본 ROS 패키지 및 Nav2 YAML/RViz 설정은 Final 버전을 그대로 사용합니다.

@@ -4,6 +4,59 @@
 ROS 2 Jazzy, Isaac Sim 5.x. 테스트 코드만 저장소 루트의 spill_avoidance_demo/에 분리하였다. Final의 팀 소스/원본 YAML/RViz는 수정하지 않는다.
 **Isaac 테스트 전용. 실제 로봇에서 실행하지 말 것.** 실제 하드웨어/다른 ROS 그래프와 ROS_DOMAIN_ID를 분리한다.
 
+## 자동 실행: Play 한 번으로 테스트 (IsaacSim07 권장)
+
+기존 Isaac Sim, Nav2, Drive, RViz 및 다른 108 도메인 시뮬레이션을
+먼저 종료한다. 최초 clone 및 ROS 패키지 빌드는 기존 가이드를 참고한다.
+이미 빌드했다면 다시 빌드할 필요가 없다.
+
+```bash
+cd ~/ROKEY_spill_demo
+git pull --ff-only
+python3 spill_avoidance_demo/run_play_test.py baseline
+```
+
+실행기는 Isaac Sim 5.1 설치 경로를 자동 탐색한다. 설치가 여러 개이거나
+자동 탐색에 실패하면 다음처럼 한 번 경로를 지정할 수 있다.
+
+```bash
+python3 spill_avoidance_demo/run_play_test.py baseline --isaac /실제/isaac-sim.sh
+```
+
+Isaac 창고 씬이 자동으로 열리고 터미널에 `Scene ready. Press Play`가
+표시되면 **Play 버튼만 누른다.** Script Editor, ROS 환경 source, 별도
+Launch 또는 run_demo 실행, 2D Pose Estimate는 기본 초기 위치(1,6,0)에서
+필요하지 않다. 초기 정합은 RViz에서 반드시 확인할 수 있어야 한다.
+
+- Isaac과 ROS 프로세스의 ROS_DOMAIN_ID=108 및 rmw_fastrtps_cpp 자동 적용.
+  ~/.ros/fastdds_whitelist.xml 이 있으면 양쪽 모두 사용한다.
+- Isaac 5.1 내부 ROS 라이브러리와 외부 Jazzy ROS 환경을 분리한다.
+- 기존 씬을 열고 청소기/대걸레 및 연결 관절을 비활성화, 팔을 팀의 HOME 자세로 설정한다.
+- 기존 AMR ROS 그래프의 Context를 108로 설정하고 CCTV 및 유출 스크립트를 시작한다.
+  자동 청소는 비활성화한다. 원본 USD를 저장하지 않는다.
+- Play 후 /odom, /clock, /scan, /sim/leak_state, CCTV 4대 영상과
+  odom→base_link TF를 90초 내 확인한다. 실패하거나 중복 발행/주행 노드가
+  발견되면 Nav2를 실행하지 않는다. 가짜 정적 TF를 발행하지 않는다.
+- 검증 통과 시 RViz/Nav2/기존 run_demo.py를 자동 실행하고, 주행 결과를
+  터미널에 표시한다. 두 모드에서 동일하게 기존 Instant 기능으로 유출 위치에
+  실제 렌더링되는 웅덩이를 즉시 생성한다(성장 시간 차이를 제거하는 비교 조건).
+  최초 경로와 오염물 통과/우회 판정은 기존 로직을 유지한다.
+- PASS/FAIL 이후 RViz는 열려 있으므로 캡처한다. Stop/Pause 또는 Ctrl+C
+  하면 이번 시험의 모든 프로세스를 종료한다. 새 시험은 새 실행기로 시작한다.
+
+회피 적용 시험은 기존 실행기를 완전히 종료한 다음 다음 명령으로 진행한다.
+
+```bash
+python3 spill_avoidance_demo/run_play_test.py avoidance
+```
+
+두 시험 모두 동일한 깨끗한 씬과 위치로 새로 실행한다.
+로그는 `log/spill_play_날짜_시간/`의 preflight.log, navigation.log,
+demo.log로 각각 저장된다. Isaac의 ROS 그래프가 실제로 데이터를 전송하지
+않는 경우에는 preflight.log에 누락된 토픽과 TF가 표시된다.
+Isaac/ROS 실제 연동은 현장 검증이 필요하다. 아래 기존 수동 실행 방법은
+독립 문제 분석이 필요할 때 사용할 수 있다.
+
 ## 비교 시험 (동일한 조건으로 2회 실행)
 
 | 항목 | 미적용 (baseline) | 적용 (avoidance, 기본값) |
