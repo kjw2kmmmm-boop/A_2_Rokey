@@ -207,6 +207,8 @@ def main() -> None:
     parser.add_argument('--leak-cause', default='IBC_VALVE',
                         choices=['UNKNOWN', 'IBC_VALVE', 'SUPPLY_LINE', 'TRANSPORT'],
                         help='누출 원인 기본값 (IBC_VALVE: 먼저 밸브 잠금 후 청소)')
+    parser.add_argument('--auto-start', action='store_true',
+                        help='준비 끝나자마자 /task_manager/start 를 자동으로 호출한다 (기본: 웹 UI 시작 버튼 대기)')
     args = parser.parse_args()
     use_clean_environment()
     busy = busy_ports()
@@ -238,8 +240,10 @@ def main() -> None:
         os.environ['ROS_DOMAIN_ID'] = setup.domain    # Isaac 과 같게. rclpy 를 켜기 전에 정한다
         full.rclpy.init(signal_handler_options=full.SignalHandlerOptions.NO)
         run = full.Run('', 0.0)
-        run.prepare(args.leak_cause, args.forklift, args.sequence)
-        full.say(f'===== 준비 끝. {FRONTEND_URL} 에서 누출을 만드세요 ({MIN_SPEED_TEXT}) =====')
+        run.prepare(args.leak_cause, args.forklift, args.sequence, auto_start=args.auto_start)
+        action_guide = ('누출을 만드세요' if args.auto_start
+                        else "'작업 시작'을 누른 뒤 누출을 만드세요")
+        full.say(f'===== 준비 끝. {FRONTEND_URL} 에서 {action_guide} ({MIN_SPEED_TEXT}) =====')
         full.say(f'다른 PC 브라우저에서는 http://{args.host}:8000/#control (포트 8000·9090·8080 이 열려 있어야 함)')
         if not args.no_browser:
             webbrowser.open(FRONTEND_URL)
