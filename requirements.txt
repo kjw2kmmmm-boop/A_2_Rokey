@@ -1,9 +1,19 @@
-# pip로만 설치할 수 있는 Python 라이브러리 목록
-# 설치: pip install -r requirements.txt
+# Python 의존성
 #
-# 규칙
-# - ROS 패키지나 apt로 설치할 수 있는 것은 여기가 아니라 src/*/package.xml 에 적는다.
-# - 반드시 버전을 고정한다. 예) ultralytics==8.3.0
-# - numpy, opencv-python 은 추가하지 않는다 (시스템 apt 버전과 충돌해 cv_bridge가 깨질 수 있음).
+# 이 프로젝트의 필수 Python 라이브러리는 모두 Ubuntu 24.04 apt 패키지로 설치한다 (rosdep 이 package.xml 을 읽어 자동 설치).
+#   rosdep install --from-paths src --ignore-src -y
+# pip 로 numpy 2.x 나 opencv-python 을 따로 설치하면 apt 로 빌드된 cv_bridge 가 깨질 수 있으므로 pip 로 다시 설치하지 않는다.
 #
-# 아래에 한 줄에 하나씩 추가
+# 시연 PC(Ubuntu 24.04.5, Python 3.12.3)에서 확인한 버전
+#   numpy==1.26.4        (apt: python3-numpy)
+#   opencv==4.6.0        (apt: python3-opencv, cv2)
+#   scipy==1.11.4        (apt: python3-scipy)
+#   PyYAML==6.0.1        (apt: python3-yaml)
+#   pytest               (apt: python3-pytest, 테스트용)
+#
+# pip 로만 설치하는 라이브러리 (선택)
+# - 기본 실행에는 필요 없다. 아래 기능을 쓸 때만 주석을 풀고 설치한다: pip install -r requirements.txt
+# - onnxruntime: YOLO 누출 분할 모델(leak_yolo_segmentor)을 OpenCV DNN 대신 돌릴 때. 시연 PC 에는 설치하지 않았다
+# onnxruntime
+#
+# 학습용(ultralytics)은 Google Colab 에서만 쓴다 (src/solvent/solvent/vision/*_train_colab.py). 로컬에는 설치하지 않는다.

@@ -1,2 +1,2 @@
-@README.md
+@docs/team-rules.md
 @AGENTS.md
