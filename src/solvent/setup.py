@@ -31,11 +31,6 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'phase1_b_tf_check = solvent.phase1_b.tf_check:main',
-            'phase1_b_clean = solvent.phase1_b.action_servers:clean_main',
-            'phase1_b_nav = solvent.phase1_b.action_servers:nav_main',
-            'phase1_b_gate = solvent.phase1_b.control_gate:main',
-            'phase1_b = solvent.phase1_b.ros_node:main',
             'leak_detector = solvent.vision.leak_detector_node:main',
             'wrist_inspector = solvent.vision.wrist_inspector_node:main',
             'amr_control = solvent.arm.amr_control_node:main',
