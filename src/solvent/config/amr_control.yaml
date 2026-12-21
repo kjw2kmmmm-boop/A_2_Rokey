@@ -41,6 +41,8 @@ amr_control_node:
     nav_action_name: navigate_to_pose
     nav_server_timeout_sec: 5.0
     nav_timeout_sec: 120.0
+    nav_reject_retry_sec: 30.0           # Nav2 가 목표를 거절하면(시작 직후 활성화 전) 이 시간 동안 다시 보낸다
+    nav_reject_wait_sec: 2.0             # 다시 보내기 사이 간격
     nav_near_goal_m: 0.30                # Nav2 가 시간 초과·실패해도 정지점 이 거리 안이면 정밀 주차로 이어 감 (fine_park_max_error_m 보다 작게)
     fine_park_enabled: true              # Nav2 가 세운 뒤 정지점에 맞춘다 (Nav2 는 25 cm·14° 안이면 도착으로 봄)
     fine_park_tolerance_m: 0.02
@@ -55,6 +57,9 @@ amr_control_node:
     valve_fold_shift_m: 0.20             # 손잡이를 놓은 뒤 팔을 편 채 차체를 탱크에서 이만큼 먼저 뺀 다음 접는다 (바로 접으면 철창에 걸림). 0 이면 끔
     valve_fold_retries: 2                # 접다가 팔이 걸리면(목표 자세에 못 옴) 차체를 더 빼고 다시 접는 횟수. 0 이면 바로 실패
     valve_fold_retry_shift_m: 0.20       # 다시 접을 때마다 차체를 탱크에서 더 빼는 거리 (빼면 부딪히면 제자리에서 다시 접음)
+    # 잰 손잡이가 설정 자리에서 벗어나 팔이 닿지 않으면 벗어난 만큼 차체를 옮겨 다시 세운다 (12-21: 위치 추정 6 cm 오차로 10 cm 벗어남)
+    valve_repark_min_m: 0.03             # 이보다 적게 벗어났으면 옮겨도 소용없어 그대로 실패
+    valve_repark_max_m: 0.15             # 이보다 많이 벗어났으면 측정을 믿지 않고 그대로 실패. 0 이면 끔 (valve_max_shift_m 보다 작게)
     tf_timeout_sec: 3.0
 
     # 밸브 확인
@@ -71,6 +76,7 @@ amr_control_node:
     valve_image_timeout_sec: 5.0         # 새 영상을 기다리는 시간
     valve_sync_tolerance_sec: 0.05       # RGB 와 깊이의 찍힌 시각 차이 한계
     valve_view_tries: 3                  # 안 보이면 보는 자리를 바꿔 가며 이만큼 시도
+    valve_angle_mismatch_deg: 10.0       # 카메라 손잡이 각도가 밸브 각도 토픽과 이보다 다르면 토픽 각도로 맞춤 (12-21: 최대 22° 차이). 0 이면 끔
     valve_plan_timeout_sec: 60.0         # 경로 계산 제한 시간
     valve_min_gap_m: 0.005               # 팔·그리퍼와 탱크 사이 최소 틈
     valve_view_gap_m: 0.05               # 손잡이를 재기 전 최소 틈

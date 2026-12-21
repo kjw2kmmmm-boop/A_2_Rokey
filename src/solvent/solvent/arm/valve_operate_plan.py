@@ -246,13 +246,23 @@ def align_to_measurement(spec: OperateSpec, center_m: np.ndarray, direction: np.
     if not angles:
         raise ValueError(f'[{spec.valve_id}] 잰 손잡이 각도({math.degrees(angle):.0f}°)가 움직일 수 있는 범위 밖입니다')
     angle = min(angles, key=lambda a: float(np.linalg.norm(lever_center_at(spec, a) - center_m)))
-    shift = np.asarray(center_m, float) - lever_center_at(spec, angle)
+    return align_at_angle(spec, center_m, angle, options), angle
+
+
+def align_at_angle(spec: OperateSpec, center_m: np.ndarray, angle_rad: float,
+                   options: OperateOptions) -> OperateSpec:
+    """
+    손잡이 가운데(center_m, map m)가 angle_rad 에 있다고 보고 밸브 전체를 옮긴 spec. 너무 멀면 ValueError.
+
+    회전축은 손잡이 가운데에서 angle_rad 방향 반대로 정해진다. 각도가 틀리면 회전축도 틀려서 돌리는 동안 손이 원을
+    벗어난다. 그래서 각도를 다른 근거(밸브 각도 토픽)로 알면 이 함수로 그 각도에 맞춰 다시 옮긴다.
+    """
+    shift = np.asarray(center_m, float) - lever_center_at(spec, angle_rad)
     if np.linalg.norm(shift) > options.max_shift_m:
         raise ValueError(f'[{spec.valve_id}] 손잡이가 예상 자리에서 {np.linalg.norm(shift) * 100:.0f} cm 떨어져 있습니다')
-    moved = replace(spec, pivot_m=spec.pivot_m + shift, lever_center_m=spec.lever_center_m + shift,
-                    grip_m=spec.grip_m + shift, boxes_m=spec.boxes_m + shift,
+    return replace(spec, pivot_m=spec.pivot_m + shift, lever_center_m=spec.lever_center_m + shift,
+                   grip_m=spec.grip_m + shift, boxes_m=spec.boxes_m + shift,
                    neighbor_boxes_m=spec.neighbor_boxes_m + shift)
-    return moved, angle
 
 
 def gap_function(model: ArmModel, base_in_map: np.ndarray, boxes: np.ndarray) -> Callable:

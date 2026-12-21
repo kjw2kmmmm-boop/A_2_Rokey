@@ -50,7 +50,7 @@ from sensor_msgs.msg import JointState
 from solvent.arm.fine_park import park_command, ParkOptions
 from solvent.arm.m0609_kinematics import ArmModel, make_pose
 from solvent.arm.valve_close_plan import (
-    PlanOptions, STAGE_GRASPING, STAGE_RELEASING, StagePath,
+    PlanOptions, STAGE_GRASPING, STAGE_RELEASING, STAGE_TURNING, StagePath,
 )
 from solvent.arm.valve_operate_plan import (
     load_operate_specs, load_tank_places, OperateOptions, plan_home, plan_operate, plan_shift_then_home, side_spec,
@@ -172,6 +172,10 @@ class AmrControlNode(Node):
         self.nav_action_name = declare('nav_action_name', 'navigate_to_pose').value
         self.nav_server_timeout_sec = declare('nav_server_timeout_sec', 5.0).value
         self.nav_timeout_sec = declare('nav_timeout_sec', 120.0).value
+        self.nav_reject_retry_sec = float(declare('nav_reject_retry_sec', 30.0).value)
+        self.nav_reject_wait_sec = float(declare('nav_reject_wait_sec', 2.0).value)
+        if not (self.nav_reject_retry_sec >= 0.0 and self.nav_reject_wait_sec > 0.0):
+            raise ValueError('nav_reject_retry_sec 는 0 이상, nav_reject_wait_sec 는 0 보다 커야 합니다')
         self.nav_near_goal_m = float(declare('nav_near_goal_m', 0.30).value)
         self.valve_approach = str(declare('valve_approach', 'side').value)
         self.fine_park_enabled = bool(declare('fine_park_enabled', True).value)
@@ -187,6 +191,8 @@ class AmrControlNode(Node):
         self.valve_fold_shift_m = max(0.0, float(declare('valve_fold_shift_m', 0.20).value))
         self.valve_fold_retries = max(0, int(declare('valve_fold_retries', 2).value))
         self.valve_fold_retry_shift_m = max(0.0, float(declare('valve_fold_retry_shift_m', 0.20).value))
+        self.valve_repark_min_m = max(0.0, float(declare('valve_repark_min_m', 0.03).value))
+        self.valve_repark_max_m = max(0.0, float(declare('valve_repark_max_m', 0.15).value))
         self.tf_timeout_sec = declare('tf_timeout_sec', 3.0).value
         self.valve_feedback_timeout_sec = declare('valve_feedback_timeout_sec', 1.0).value
         self.tank_location_timeout_sec = declare('tank_location_timeout_sec', 3.0).value
@@ -307,17 +313,29 @@ class AmrControlNode(Node):
                     moved = True
                     self._fine_park(goal_handle, spec.valve_id, spec.stop)
                 self._set_gripper(goal_handle, closed=False)
+                expected = spec
                 spec, start_rad = self._locate_handle(goal_handle, spec, before)
                 self._feedback(goal_handle, STAGE_PLANNING, 0.25)
                 try:
                     plan = self._plan(goal_handle, spec, start_rad, goal_rad)
-                except StepFailed:
+                except StepFailed as error:
                     if self._valve_retreat:       # 팔을 뻗은 채 통로를 막지 않게 보던 자리에서 되돌아온다
                         self._follow(goal_handle, self._valve_retreat)
-                    raise
+                        self._valve_retreat = None
+                    if not (moved and self._repark_to_handle(goal_handle, expected, spec, error)):
+                        raise
+                    spec, start_rad = self._locate_handle(
+                        goal_handle, expected, self._fresh_valve_angle(goal_handle, valve_id))
+                    try:
+                        plan = self._plan(goal_handle, spec, start_rad, goal_rad)
+                    except StepFailed:
+                        if self._valve_retreat:
+                            self._follow(goal_handle, self._valve_retreat)
+                        raise
                 fold = (lambda: self._shift_before_fold(goal_handle, spec)) if moved else None
                 refold = (lambda: self._shift_and_refold(goal_handle, spec)) if moved else None
-                self._run_plan(goal_handle, plan, fold, refold)
+                self._run_plan(goal_handle, plan, fold, refold, turned=lambda: self._reached(
+                    self._fresh_valve_angle(goal_handle, valve_id), goal_rad))
                 # 놓고 물러난 뒤 새로 받은 각도로만 판정한다 (통합 환경 규약 ENV-03)
                 result.valve_angle_rad = self._fresh_valve_angle(goal_handle, valve_id)
             result.success, result.message = self._verify(opening, goal_rad, result.valve_angle_rad)
@@ -371,11 +389,12 @@ class AmrControlNode(Node):
         self.get_logger().info(f'[valve={spec.valve_id}] 탱크 자리 {place}')
         return moved
 
-    def _run_plan(self, goal_handle, plan, before_fold=None, refold=None) -> None:
+    def _run_plan(self, goal_handle, plan, before_fold=None, refold=None, turned=None) -> None:
         """
         계획대로 팔을 움직인다. before_fold: 마지막 단계(접기) 전에 부르는 함수. 새 접기 경로를 주면 그것을 따른다.
 
         refold: 접다가 팔이 걸렸을 때(ArmNotArrived) 새 접기 경로를 주는 함수. valve_fold_retries 번까지 다시 접는다.
+        turned: 돌리다 팔이 덜 왔을 때 부르는 함수. 밸브 각도 토픽으로 목표에 닿았으면 True (그때만 손을 놓고 잇는다).
         """
         count = len(plan.stages)
         for index, (stage, path, gripper_after) in enumerate(plan.stages):
@@ -385,6 +404,8 @@ class AmrControlNode(Node):
                 path = before_fold() or path
             if last and refold is not None:
                 self._fold_with_retries(goal_handle, path, refold)
+            elif stage == STAGE_TURNING:
+                self._turn(goal_handle, path, turned)
             else:
                 self._follow(goal_handle, path)
             if gripper_after is None:
@@ -395,6 +416,22 @@ class AmrControlNode(Node):
             self._set_gripper(goal_handle, closed=closing)
             if closing:
                 self._check_grasp(goal_handle.request.valve_id)
+
+    def _turn(self, goal_handle, path: list, turned) -> None:
+        """
+        손잡이를 돌린다. 팔이 끝까지 못 와도 밸브가 목표 각도에 닿았으면 그 자리에 세우고 성공으로 잇는다.
+
+        2026-12-21 Isaac (N_2): 레버는 0° 에 닿아 누출이 멈췄는데, 막힌 레버에 손이 걸려 팔이 2.9° 모자라
+        [TIMEOUT] 으로 손잡이를 쥔 채 실패했다. 각도 토픽으로 닿은 것을 확인한 경우만 넘기고, 아니면 그대로 실패.
+        """
+        try:
+            self._follow(goal_handle, path)
+        except ArmNotArrived as error:
+            if turned is None or not turned():
+                raise
+            self._hold()          # 막힌 레버를 계속 밀지 않게 지금 자세에 세운 뒤 손을 놓는다
+            self.get_logger().warn(f'[valve={goal_handle.request.valve_id}] 팔이 덜 돌았지만 ({error}) '
+                                   '밸브 각도는 목표에 닿음: 손을 놓고 이어서 진행')
 
     def _fold_with_retries(self, goal_handle, path: list, refold) -> None:
         """
@@ -553,12 +590,7 @@ class AmrControlNode(Node):
         if not self.nav_client.wait_for_server(timeout_sec=self.nav_server_timeout_sec):
             raise StepFailed(f'[ROBOT_ERROR] Nav2 액션 서버({self.nav_action_name})가 없습니다')
         x_m, y_m, yaw_rad = stop
-        stamp = self.get_clock().now().to_msg()
-        goal = NavigateToPose.Goal(pose=make_pose_stamped(x_m, y_m, yaw_rad, MAP_FRAME, stamp))
-        send = self.nav_client.send_goal_async(goal)
-        nav_handle = self._wait_future(goal_handle, send, self.nav_server_timeout_sec, '이동 요청')
-        if not nav_handle.accepted:
-            raise StepFailed('[ROBOT_ERROR] Nav2 가 이동 목표를 거절함')
+        nav_handle = self._send_nav_goal(goal_handle, valve_id, x_m, y_m, yaw_rad)
         try:
             done = self._wait_future(
                 goal_handle, nav_handle.get_result_async(), self.nav_timeout_sec, '이동', sim_time=True)
@@ -573,6 +605,31 @@ class AmrControlNode(Node):
         if done.status != GoalStatus.STATUS_SUCCEEDED and not self._near_stop(
                 valve_id, x_m, y_m, f'Nav2 상태 {done.status}'):
             raise StepFailed(f'[ROBOT_ERROR] 정지점 이동 실패 (Nav2 상태 {done.status})')
+
+    def _send_nav_goal(self, goal_handle, valve_id: str, x_m: float, y_m: float, yaw_rad: float):
+        """
+        Nav2 에 정지점을 보내 받아들인 목표 핸들을 준다. 거절하면 nav_reject_retry_sec 동안 다시 보낸다.
+
+        2026-12-21 Isaac: '준비 끝' 15초 뒤 누출이 바로 감지되자 bt_navigator 가 아직 활성화 전이라
+        (Action server is inactive) 목표를 거절해 밸브 잠금이 실패했다. 차체는 서 있으므로 기다려도 안전하다.
+        """
+        first = time.monotonic()
+        while True:
+            goal = NavigateToPose.Goal(pose=make_pose_stamped(
+                x_m, y_m, yaw_rad, MAP_FRAME, self.get_clock().now().to_msg()))
+            send = self.nav_client.send_goal_async(goal)
+            nav_handle = self._wait_future(goal_handle, send, self.nav_server_timeout_sec, '이동 요청')
+            if nav_handle.accepted:
+                return nav_handle
+            waited = time.monotonic() - first
+            if waited >= self.nav_reject_retry_sec:
+                raise StepFailed(f'[ROBOT_ERROR] Nav2 가 이동 목표를 거절함 ({waited:.0f} s 다시 보냄)')
+            self.get_logger().warn(f'[valve={valve_id}] Nav2 가 목표를 거절함 (아직 준비 전일 수 있음): '
+                                   f'{self.nav_reject_wait_sec:.0f} s 뒤 다시 보냄 ({waited:.0f} s 지남)')
+            end = time.monotonic() + self.nav_reject_wait_sec
+            while time.monotonic() < end:
+                self._check_cancel(goal_handle)
+                time.sleep(0.05)
 
     def _near_stop(self, valve_id: str, x_m: float, y_m: float, why: str) -> bool:
         """
@@ -606,6 +663,29 @@ class AmrControlNode(Node):
         aisle = (math.sin(tank_yaw), -math.cos(tank_yaw))          # 탱크 앞면에서 통로 쪽
         return (x_m + self.prestop_aisle_m * aisle[0] - self.prestop_back_m * math.cos(yaw),
                 y_m + self.prestop_aisle_m * aisle[1] - self.prestop_back_m * math.sin(yaw), yaw)
+
+    def _repark_to_handle(self, goal_handle, expected, found, error: StepFailed) -> bool:
+        """
+        잰 손잡이가 설정 자리에서 벗어나 팔이 닿지 않으면, 벗어난 만큼 차체를 옮겨 다시 세운다. 옮겼으면 True.
+
+        2026-12-21 Isaac: 차체 위치 추정(map)이 실제보다 6 cm 어긋나 잰 손잡이가 설정보다 10 cm 옆에 있었다.
+        그대로는 완전히 열린 손잡이(89°)에 손이 닿지 않는다. 팔은 이미 처음 자세로 돌아와 있어야 한다.
+        valve_repark_max_m 보다 많이 벗어났거나 valve_repark_min_m 보다 적으면 옮겨도 소용없어 하지 않는다.
+        """
+        shift = np.asarray(found.pivot_m[:2], float) - np.asarray(expected.pivot_m[:2], float)
+        distance_m = float(np.linalg.norm(shift))
+        if ('[UNREACHABLE]' not in str(error) or expected.stop is None
+                or self.valve_repark_max_m <= 0.0
+                or not self.valve_repark_min_m <= distance_m <= self.valve_repark_max_m):
+            return False
+        x_m, y_m, yaw_rad = expected.stop
+        stop = (x_m + float(shift[0]), y_m + float(shift[1]), yaw_rad)
+        self.get_logger().warn(f'[valve={expected.valve_id}] 팔이 닿지 않아 잰 손잡이에 맞춰 차체를 '
+                               f'{distance_m * 100:.0f} cm 옮겨 다시 세움 ({shift[0] * 100:+.0f}, '
+                               f'{shift[1] * 100:+.0f}) cm: {error}')
+        self._feedback(goal_handle, STAGE_MOVING_BASE, 0.2)
+        self._drive_to(goal_handle, expected.valve_id, stop, '손잡이에 맞춘 다시 주차')
+        return True
 
     def _fine_park(self, goal_handle, valve_id: str, stop: tuple) -> None:
         """

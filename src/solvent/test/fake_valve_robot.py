@@ -49,6 +49,10 @@ class FakeRobot(Node):
         self._commands, self._mute_until = 0, 0.0
         # 손잡이를 놓은 뒤 차체를 처음 움직이면 팔이 걸려 안 움직이다가, 이 횟수째 움직이면 풀린다 (0 이면 안 걸림)
         self.stuck_until_drives, self._released, self._stuck, self._drives, self._driving = 0, False, False, 0, False
+        # True 면 /cmd_vel 대로 차체를 옮긴다 (정밀 주차·다시 주차 시험). 기본은 예전처럼 차체가 서 있다
+        self.drive_base, self._last_drive = False, None
+        # 이 각도(rad)보다 더 돌리려 하면 레버가 막혀 쥔 팔도 멈춘다 (Isaac 에서 0° 에 닿은 레버). None 이면 안 막힘
+        self.lever_stop_rad = None
         self.tank_pub = self.create_publisher(TankState, '/facility/tank_state', 10)
         self.arm = ArmModel(make_pose(params['arm_mount_xyz_m']), tcp_offset_m=params['tcp_offset_m'])
         self.camera = ArmModel(make_pose(params['arm_mount_xyz_m']))
@@ -64,24 +68,45 @@ class FakeRobot(Node):
         self.create_timer(0.02, self._publish)
         self.create_timer(0.3, self._publish_image)
 
-    def _grip(self) -> np.ndarray:
-        tcp = self.base @ self.arm.fk(self.q)
+    def _grip(self, q=None) -> np.ndarray:
+        tcp = self.base @ self.arm.fk(self.q if q is None else q)
         return tcp[:3, 3] + tcp[:3, 2] * self.back_off
+
+    def _lever_angle(self, q) -> float:
+        start, now = self._grip_at(0.0) - self.spec.pivot_m, self._grip(q) - self.spec.pivot_m
+        return math.atan2(np.cross(start, now) @ self.spec.axis, start @ now)
 
     def _grip_at(self, angle: float) -> np.ndarray:
         return self.spec.pivot_m + axis_angle_matrix(self.spec.axis, angle) @ (self.spec.grip_m - self.spec.pivot_m)
 
     def _on_cmd_vel(self, msg: Twist) -> None:
         moving = any(abs(v) > 1e-9 for v in (msg.linear.x, msg.linear.y, msg.angular.z))
+        if self.drive_base:
+            self._move_base(msg)
         if moving and not self._driving and self._released:
             self._drives += 1
             self._stuck = self._drives < self.stuck_until_drives
         self._driving = moving
 
+    def _move_base(self, msg: Twist) -> None:
+        """지난 명령부터 지금까지 받은 속도(차체 기준 m/s, rad/s)로 차체를 옮긴다. 0.2 s 넘게 끊겼으면 그 사이는 뺀다."""
+        now = time.monotonic()
+        dt = 0.0 if self._last_drive is None else min(now - self._last_drive, 0.2)
+        self._last_drive = now
+        yaw = math.atan2(self.base[1, 0], self.base[0, 0])
+        moved = self.base.copy()
+        moved[0, 3] += (msg.linear.x * math.cos(yaw) - msg.linear.y * math.sin(yaw)) * dt
+        moved[1, 3] += (msg.linear.x * math.sin(yaw) + msg.linear.y * math.cos(yaw)) * dt
+        moved[:3, :3] = axis_angle_matrix((0.0, 0.0, 1.0), yaw + msg.angular.z * dt)
+        self.base = moved
+
     def _on_command(self, msg: JointState) -> None:
         joints = dict(zip(msg.name, msg.position))
-        if not self._stuck:
-            self.q = np.array([joints[name] for name in self.names])
+        wanted = np.array([joints[name] for name in self.names])
+        blocked = (self.held and self.lever_stop_rad is not None
+                   and self._lever_angle(wanted) < self.lever_stop_rad)
+        if not (self._stuck or blocked):
+            self.q = wanted
         self._commands += 1
         if self.mute_after and self._commands == self.mute_after:
             self._mute_until = time.monotonic() + self.mute_sec
@@ -95,9 +120,7 @@ class FakeRobot(Node):
                 self.held = False
             self.finger = (HOLDING_RAD if self.held else CLOSED_RAD) if closing else 0.0
         if self.held:
-            start, now = self._grip_at(0.0) - self.spec.pivot_m, self._grip() - self.spec.pivot_m
-            angle = math.atan2(np.cross(start, now) @ self.spec.axis, start @ now)
-            self.angle = min(max(angle, 0.0), self.spec.open_angle_rad)
+            self.angle = min(max(self._lever_angle(self.q), 0.0), self.spec.open_angle_rad)
 
     def _publish(self) -> None:
         if time.monotonic() < self._mute_until:

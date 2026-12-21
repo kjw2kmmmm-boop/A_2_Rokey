@@ -595,3 +595,67 @@ def test_does_not_return_home_by_default():
     run = Runner()
     _finish_clean(run)
     assert run.flow.state == State.DONE and run.flow.command is None
+
+
+# amr_control_node._verify 가 낸 실제 문구 (2026-12-21 Isaac)
+NOT_CLOSED = '[VALVE_FAILED] 잠김 아님: 밸브 각도 23° (목표 0°)'
+
+
+def _valve_run(**config):
+    run = Runner(**config)
+    run.flow.on_phase('INSPECT_SOURCE')
+    run.flow.on_valve_order('N_2')
+    run.expect(Op.WAIT)
+    return run
+
+
+def test_half_closed_valve_is_closed_again():
+    """손을 놓은 뒤 덜 잠긴 것으로 나오면 같은 밸브를 다시 잠그게 하고, 되면 그대로 다음 단계로 간다."""
+    run = _valve_run()
+    first = run.expect(Op.CLOSE_VALVE, success=False, message=NOT_CLOSED)
+    again = run.flow.command
+    assert (again.op, again.tank_id, again.attempt) == (Op.CLOSE_VALVE, 'N_2', 1)
+    assert again.number != first.number
+    assert run.flow.state == State.CLOSE_VALVE
+    run.expect(Op.CLOSE_VALVE)
+    assert run.flow.state == State.FOLD_APPROACH
+
+
+def test_valve_retries_are_limited():
+    """valve_retries 번 다시 해도 안 잠기면 실패로 끝내 운영자를 부른다."""
+    run = _valve_run(valve_retries=2)
+    for _ in range(3):
+        run.expect(Op.CLOSE_VALVE, success=False, message=NOT_CLOSED)
+    assert run.flow.state == State.FAILED
+    assert run.flow.command is None
+
+
+def test_valve_is_not_retried_when_stopped_holding_the_handle():
+    """팔이 도중에 멈춘 실패(손잡이를 쥐고 있을 수 있음)나 0 회 설정은 다시 하지 않는다."""
+    run = _valve_run()
+    run.expect(Op.CLOSE_VALVE, success=False, message='[TIMEOUT] 팔이 목표 자세에 도착하지 못함 (최대 오차 3.5°)')
+    assert run.flow.state == State.FAILED
+    run = _valve_run(valve_retries=0)
+    run.expect(Op.CLOSE_VALVE, success=False, message=NOT_CLOSED)
+    assert run.flow.state == State.FAILED
+
+
+def test_negative_valve_retries_is_refused():
+    """음수 재시도 횟수는 설정 단계에서 막는다."""
+    with pytest.raises(ValueError):
+        FlowConfig(valve_retries=-1)
+
+
+@pytest.mark.parametrize('robot, right_side', [
+    ((-1.6, 0.0, 0.0), ('y_min_m', -0.5)),             # +x 를 보면 오른쪽은 -y
+    ((1.6, 0.0, math.pi), ('y_max_m', 0.5)),           # -x 를 보면 오른쪽은 +y (예전에는 이쪽이 잘렸다)
+    ((0.0, -1.6, math.pi / 2), ('x_max_m', 0.5)),      # +y 를 보면 오른쪽은 +x (예전에는 잘렸다)
+    ((0.0, 1.6, -math.pi / 2), ('x_min_m', -0.5)),     # -y 를 보면 오른쪽은 -x
+])
+def test_wide_spill_keeps_the_robot_right_edge(robot, right_side):
+    """폭이 clean_width_m 보다 넓으면 습식 청소기가 시작하는 로봇 오른쪽 끝을 남기고 폭만큼 자른다."""
+    strip, = cleanable((Box(-0.5, -0.5, 0.5, 0.5),), 0.5, 0.9, robot)
+    name, value = right_side
+    assert math.isclose(getattr(strip, name), value)
+    side = ('x_min_m', 'x_max_m') if name.startswith('x') else ('y_min_m', 'y_max_m')
+    assert math.isclose(getattr(strip, side[1]) - getattr(strip, side[0]), 0.9)

@@ -161,10 +161,21 @@ def test_extractor_leaves_tenth_and_mop_clears_it():
     assert np.count_nonzero(model.h >= s.SPILL_THRESHOLD_M) == 0
 
 
-def test_finish_by_mop_clears_what_is_left():
-    """밀대 회차가 끝나면 줄 밖에 남은 칸까지 지운다."""
+def test_finish_by_mop_leaves_what_is_left_by_default():
+    """기본(MOP_CLEARS_LEFTOVER 끔)은 밀대가 끝나도 남은 칸을 지우지 않는다 (다음 회차가 닦는다)."""
     from types import SimpleNamespace
 
+    ctrl, _jet, _ = _stopped_puddle()
+    cleared = []
+    s.LeakScenario.finish_by_mop(SimpleNamespace(controller=ctrl, _clear=lambda: cleared.append(1)))
+    assert cleared == [] and not s.MOP_CLEARS_LEFTOVER
+
+
+def test_finish_by_mop_clears_what_is_left(monkeypatch):
+    """켜면 밀대 회차가 끝날 때 줄 밖에 남은 칸까지 지운다."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(s, 'MOP_CLEARS_LEFTOVER', True)
     ctrl, _jet, _ = _stopped_puddle()
     cleared = []
     scenario = SimpleNamespace(controller=ctrl, _clear=lambda: cleared.append(1))

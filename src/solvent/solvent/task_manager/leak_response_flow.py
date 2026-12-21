@@ -139,6 +139,10 @@ class Verdict(Enum):
 _RETRYABLE = (Op.FOLD, Op.APPROACH, Op.ADJUST, Op.LOOK)
 # 이동 노드(spill_approach)가 누출에 너무 붙어 출발을 거절할 때 쓰는 말. 같은 자리에서 다시 해도 또 거절된다
 _TOO_CLOSE = '차체와 누출 간격'
+# 밸브 노드가 다 돌리고 손을 놓고 팔을 접은 뒤 잰 각도가 목표가 아닐 때 쓰는 말 (amr_control_node._verify).
+# 이때만 밸브 잠금을 다시 한다: 손잡이를 쥔 채 멈춘 실패(팔 도착 시간 초과 등)는 중간 상태를 몰라 다시 하지 않는다.
+# 2026-12-21 Isaac: 손잡이가 돌다가 손에서 빠져 16~53° 에 남았다 (8번 중 6번 실패)
+_VALVE_NOT_DONE = '아님: 밸브 각도'
 
 
 @dataclass(frozen=True)
@@ -191,6 +195,7 @@ class FlowConfig:
     min_region_m2: float = 0.006            # 이보다 작은 덩어리는 잡티 (바닥선·그림자에서 2~8 cm 로 나온다)
     min_clean_coverage: float = 0.90        # 잡티만 남았을 때 이 비율 이상 봤으면 깨끗한 것으로 본다
     motion_retries: int = 1                 # 이동·팔 자세가 실패하면 같은 동작을 다시 하는 횟수
+    valve_retries: int = 2                  # 밸브가 덜 잠겼으면(_VALVE_NOT_DONE) 지금 각도에서 다시 잡고 돌리는 횟수
     body_front_m: float = 0.52              # 재확인 때 이 안(로봇 중심에서 앞뒤)의 덩어리는 로봇 자신
     body_side_m: float = 0.45               # 같은 뜻, 좌우
     max_checks: int = 5                     # 비전이 '모름'일 때 다시 찍는 횟수 (처음 포함)
@@ -223,6 +228,8 @@ class FlowConfig:
             raise ValueError('min_region_m2 는 0 이상이어야 합니다')
         if not 0.0 < self.min_clean_coverage <= 1.0 or self.motion_retries < 0:
             raise ValueError('min_clean_coverage 는 0 초과 1 이하, motion_retries 는 0 이상이어야 합니다')
+        if self.valve_retries < 0:
+            raise ValueError(f'valve_retries 는 0 이상이어야 합니다: {self.valve_retries}')
         if self.max_back_offs < 0:
             raise ValueError('max_back_offs 는 0 이상이어야 합니다')
         if not all(math.isfinite(v) for v in (self.home_x_m, self.home_y_m, self.home_yaw_rad)):
@@ -299,10 +306,27 @@ def cleanable(regions: BoxTuple, depth_m: float, width_m: float, robot_pose: tup
     strip = bounding_box(tuple(
         Box(max(r.x_min_m, low[0]), max(r.y_min_m, low[1]), min(r.x_max_m, high[0]), min(r.y_max_m, high[1]))
         for r in touching))
-    if max(_size(strip)[side] - width_m, 0.0) > 0.0:               # 옆으로 너무 길면 한쪽 끝부터
-        name = ('x_max_m', 'y_max_m')[side]
-        strip = replace(strip, **{name: getattr(strip, name.replace('max', 'min')) + width_m})
+    if max(_size(strip)[side] - width_m, 0.0) > 0.0:               # 옆으로 너무 길면 로봇 오른쪽 끝부터
+        # 두 도구 청소는 습식 청소기가 오른쪽 끝 줄부터 닦는다. map 의 작은 쪽을 남기면 로봇 방향에 따라
+        # 오른쪽 끝이 잘려 습식 청소기가 가운데부터 닦고 오른쪽이 남았다 (2026-12-21). 남은 왼쪽은 재확인 뒤 다음 회차
+        keep_max = _right_is_max(front, to_spill[front])
+        axis = ('x', 'y')[side]
+        if keep_max:
+            strip = replace(strip, **{f'{axis}_min_m': getattr(strip, f'{axis}_max_m') - width_m})
+        else:
+            strip = replace(strip, **{f'{axis}_max_m': getattr(strip, f'{axis}_min_m') + width_m})
     return (strip,)
+
+
+def _right_is_max(front: int, to_spill_front_m: float) -> bool:
+    """
+    로봇이 누출을 바라볼 때 로봇 오른쪽이 옆 축(map)의 큰 쪽인지.
+
+    front: 로봇이 바라보는 map 축 (0=x, 1=y). to_spill_front_m: 그 축으로 로봇 → 누출 (m, 부호가 방향).
+    +x 를 보면 오른쪽은 -y, -x 면 +y, +y 면 +x, -y 면 -x (REP-103: x 앞, y 왼쪽).
+    """
+    facing_positive = to_spill_front_m > 0.0
+    return facing_positive if front == 1 else not facing_positive
 
 
 def spill_offset(robot_pose: tuple, regions: BoxTuple) -> tuple:
@@ -334,6 +358,7 @@ class _Incident:
     hazard_circles: tuple = ()
     source_report: Report = Report.SOURCE_RESOLVED
     motion_failures: int = 0         # 지금 단계에서 이어서 실패한 횟수
+    valve_failures: int = 0          # 밸브가 덜 잠겨 다시 한 횟수
     checks: RetryCounter = field(default_factory=lambda: RetryCounter(1))
     reports: RetryCounter = field(default_factory=lambda: RetryCounter(1))
 
@@ -470,6 +495,9 @@ class LeakResponseFlow:
         elif (command.op in (Op.APPROACH, Op.ADJUST) and _TOO_CLOSE in message
               and self._incident.back_offs < self.config.max_back_offs):
             self._back_off(message)
+        elif (command.op == Op.CLOSE_VALVE and _VALVE_NOT_DONE in message
+              and self._incident.valve_failures < self.config.valve_retries):
+            self._retry_valve(command, message)
         elif (command.op in _RETRYABLE
               and self._incident.motion_failures < self.config.motion_retries):
             self._incident.motion_failures += 1
@@ -477,6 +505,15 @@ class LeakResponseFlow:
             self.command = replace(command, number=self._number)
         else:
             self.fail(f'{self.state.name} 실패: {message}')
+
+    def _retry_valve(self, command: Command, message: str) -> None:
+        """덜 잠긴 밸브를 다시 잠그게 한다. 밸브 노드가 지금 각도를 새로 재서 거기서부터 돌린다."""
+        item = self._incident
+        item.valve_failures += 1
+        self._number += 1
+        self.command = replace(command, number=self._number, attempt=item.valve_failures)
+        self.detail = (f'{item.valve_tank} 밸브가 덜 잠김, 다시 잡고 돌림 '
+                       f'{item.valve_failures}/{self.config.valve_retries}: {message}')
 
     def _back_off(self, reason: str) -> None:
         """누출에 너무 붙어 이동이 거절됐다: 물러난 뒤 다시 보고 자리를 잡는다 (팔은 이미 접혀 있다)."""
