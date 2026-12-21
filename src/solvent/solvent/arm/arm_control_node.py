@@ -26,7 +26,7 @@ physical 일 때만: 발행 /sim/clean_command, 구독 /sim/clean_state (std_msg
   - physical 청소가 도중에 멈추면 도구를 들고 있을 수 있어 새 팔·밸브 작업을 모두 거절한다 (씬을 새로 열 때까지)
   - 자세를 바꿀 때 그리퍼 명령은 보내지 않는다 (들고 있는 도구를 떨어뜨리지 않게)
 """
-from dataclasses import fields
+from dataclasses import fields, replace
 import math
 import time
 from typing import Callable, Optional
@@ -46,7 +46,8 @@ from solvent.arm.leak_inspect_plan import InspectOptions, look_target, plan_dire
 from solvent.arm.m0609_kinematics import ArmModel, make_pose, rotation_vector
 from solvent.arm.physical_clean import head_center_area, parse_state, PhysicalCleanJob
 from solvent.arm.grid_clean_plan import grid_path
-from solvent.arm.valve_operate_plan import align_to_measurement, lever_center_at, plan_views
+from solvent.arm.valve_operate_plan import (
+    align_at_angle, align_to_measurement, lever_center_at, plan_views)
 from solvent.common.constants import (
     ARM_JOINT_STATES_TOPIC, BASE_FRAME, CLEAN_AREA_ACTION, MAP_FRAME, MOVE_ARM_ACTION,
     SIM_CLEAN_COMMAND_TOPIC, SIM_CLEAN_STATE_TOPIC, WRIST_CAMERA_FRAME,
@@ -107,6 +108,13 @@ class ArmControlNode(AmrControlNode):
         if not (self.look_options.view_backs_m and self.look_options.view_heights_m
                 and self.look_options.view_rolls_deg):
             raise ValueError('view_backs_m, view_heights_m, view_rolls_deg 는 비울 수 없습니다')
+        # 2회차부터는 남은 작은 얼룩을 낮게(0.6 m) 내려다봐 깊이가 안 나오는 곳이 생겼다 (2026-12-21 Isaac:
+        # 예상 100%, 실제 55~68% 관측 → 재확인 UNKNOWN 3번 → 청소 실패). 그때만 카메라를 이 높이 이상으로 든다
+        min_height_m = float(self.declare_parameter('rework_look_min_height_m', 1.2).value)
+        if not (math.isfinite(min_height_m) and min_height_m >= 0.0):
+            raise ValueError(f'rework_look_min_height_m 는 0 이상이어야 합니다: {min_height_m}')
+        self.rework_look_min_height_m = min_height_m
+        self._last_clean = ('', 0)       # (사건 ID, 마지막으로 시작한 청소 회차)
         self.clean_options = CleanOptions(plan=self.plan_options,
                                           **self._declare_options(CleanOptions))
         self._connect_valve_camera()
@@ -133,6 +141,10 @@ class ArmControlNode(AmrControlNode):
             'valve_image_timeout_sec', declare('valve_image_timeout_sec', 5.0).value)
         self.valve_view_tries = int(require_positive(
             'valve_view_tries', declare('valve_view_tries', 3).value))
+        mismatch_deg = float(declare('valve_angle_mismatch_deg', 10.0).value)
+        if not (math.isfinite(mismatch_deg) and mismatch_deg >= 0.0):
+            raise ValueError(f'valve_angle_mismatch_deg 는 0 이상이어야 합니다: {mismatch_deg}')
+        self.valve_angle_mismatch_deg = mismatch_deg
         self.handle_params = HandleDetectorParams(**{
             item.name: item.type(declare(f'handle_{item.name}', item.default).value)
             for item in fields(HandleDetectorParams)})
@@ -243,8 +255,31 @@ class ArmControlNode(AmrControlNode):
                 f'{label} 손잡이 찾음: 예상에서 ({shift_cm[0]:+.1f}, {shift_cm[1]:+.1f}, {shift_cm[2]:+.1f}) cm, '
                 f'각도 {math.degrees(angle_rad):.0f}° (토픽 {math.degrees(feedback_rad):.0f}°)')
             self._valve_retreat = path[::-1]
-            return found, angle_rad
+            return self._trust_feedback_angle(spec, found, angle_rad, feedback_rad)
         raise StepFailed(f'[VALVE_FAILED] 손잡이를 찾지 못함: {reason}')
+
+    def _trust_feedback_angle(self, spec, found, angle_rad: float, feedback_rad: float) -> tuple:
+        """
+        카메라 각도가 밸브 각도 토픽과 valve_angle_mismatch_deg 넘게 다르면 토픽 각도로 다시 맞춘 (spec, 각도 rad).
+
+        빨간 손잡이의 긴 방향은 옆 배관·누출 줄기가 섞이면 틀어진다. 2026-12-21 Isaac: 카메라 67° (토픽 89°) 로 잡고
+        67° 만 돌려 23° 에 남았다. 자리(손잡이 가운데)는 카메라 값을 그대로 쓰고 각도만 바꾼다. 0 이면 끈다.
+        """
+        label = f'[valve={spec.valve_id}]'
+        gap_deg = (abs(math.degrees(angle_rad - feedback_rad))
+                   if math.isfinite(feedback_rad) else 0.0)
+        if self.valve_angle_mismatch_deg <= 0.0 or gap_deg <= self.valve_angle_mismatch_deg:
+            return found, angle_rad
+        center_m = lever_center_at(found, angle_rad)
+        try:
+            moved = align_at_angle(spec, center_m, feedback_rad, self.valve_options)
+        except ValueError as error:
+            self.get_logger().warn(f'{label} 카메라 각도가 토픽과 {gap_deg:.0f}° 다르지만 토픽 각도로 맞추지 못해 '
+                                   f'카메라 값을 씀: {error}')
+            return found, angle_rad
+        self.get_logger().warn(f'{label} 카메라 각도 {math.degrees(angle_rad):.0f}° 가 토픽 '
+                               f'{math.degrees(feedback_rad):.0f}° 와 {gap_deg:.0f}° 달라 토픽 각도로 맞춤')
+        return moved, feedback_rad
 
     def _measure_handle(self, goal_handle, spec) -> tuple:
         """지금 자리에서 새로 찍은 영상으로 잰다. 팔과 로봇이 서 있으므로 지금 관절값으로 카메라 자리를 구한다."""
@@ -276,7 +311,9 @@ class ArmControlNode(AmrControlNode):
 
         def work() -> str:
             self._move_feedback(goal_handle, label, STAGE_PLANNING)
-            path, result.coverage, text = self._plan_move(goal_handle)
+            # 이 사건에서 이미 닦았다면 다음 회차 전 재관측이다 (2회차 이상)
+            cleaned = bool(goal.incident_id) and self._last_clean[0] == goal.incident_id
+            path, result.coverage, text = self._plan_move(goal_handle, rework=cleaned)
             self._check_cancel(goal_handle)
             self._move_feedback(goal_handle, label, STAGE_MOVING)
             self._follow(goal_handle, path)
@@ -297,6 +334,7 @@ class ArmControlNode(AmrControlNode):
 
         def work() -> str:
             feedback(STAGE_PLANNING, 0.0)
+            self._last_clean = (goal.incident_id, int(goal.attempt))
             if self.clean_backend == CLEAN_PHYSICAL:
                 done = self._clean_physically(goal_handle, feedback)
             else:
@@ -305,7 +343,7 @@ class ArmControlNode(AmrControlNode):
                 done = self._clean_by_sweep(goal_handle, feedback)
             feedback(STAGE_LOOKING, 0.8)
             self._wait_for_joints(goal_handle)
-            path, result.coverage, text = self._plan_look(goal_handle)
+            path, result.coverage, text = self._plan_look(goal_handle, rework=goal.attempt >= 2)
             self._follow(goal_handle, path)
             self._settle(goal_handle)
             return f'{done}, {text}'
@@ -400,29 +438,45 @@ class ArmControlNode(AmrControlNode):
                 self._busy = False
         return result
 
-    def _plan_move(self, goal_handle) -> tuple:
+    def _plan_move(self, goal_handle, rework: bool = False) -> tuple:
         """(관절 경로, 예상 관측 비율, 결과 문구). 할 수 없으면 StepFailed/ValueError."""
         goal = goal_handle.request
         if goal.pose not in (MoveArm.Goal.POSE_LOOK_DOWN, MoveArm.Goal.POSE_HOME):
             raise ValueError(f'[BAD_REQUEST] 모르는 자세 번호: {goal.pose}')
         if goal.pose == MoveArm.Goal.POSE_LOOK_DOWN:
-            return self._plan_look(goal_handle)
+            return self._plan_look(goal_handle, rework)
         path = plan_direct(self.camera_model, self._base_in_map(), self._current_arm(),
                            self.home_joints_rad, self.plan_options, self.floor_z_m)
         return path, 0.0, '접은 자세 도착'
 
-    def _plan_look(self, goal_handle) -> tuple:
-        """Regions 를 내려다보는 (관절 경로, 예상 관측 비율, 결과 문구)."""
+    def _look_options_for(self, rework: bool) -> InspectOptions:
+        """확인 자세 후보. rework(2회차 이상)면 rework_look_min_height_m 이상 높이만 (없으면 원래 후보)."""
+        if not rework or self.rework_look_min_height_m <= 0.0:
+            return self.look_options
+        heights = tuple(h for h in self.look_options.view_heights_m
+                        if h >= self.rework_look_min_height_m)
+        return replace(self.look_options, view_heights_m=heights) if heights else self.look_options
+
+    def _plan_look(self, goal_handle, rework: bool = False) -> tuple:
+        """Regions 를 내려다보는 (관절 경로, 예상 관측 비율, 결과 문구). rework: 2회차 이상이면 높이 든다."""
         center, radius = look_target(self._goal_boxes(goal_handle.request))
         base, current = self._base_in_map(), self._current_arm()
+        options = self._look_options_for(rework)
         try:
             plan = plan_look(self.camera_model, base, center, current, self._seeds(),
-                             self.look_options, self.floor_z_m, radius,
+                             options, self.floor_z_m, radius,
                              self._plan_checkpoint(goal_handle, '확인 자세를'))
         except ValueError as error:
-            raise StepFailed(f'[UNREACHABLE] {error}') from error
+            if options is self.look_options:
+                raise StepFailed(f'[UNREACHABLE] {error}') from error
+            # 높은 후보로 닿는 자세가 없으면 원래 후보로 (재확인을 아예 못 하는 것보다 낫다)
+            self.get_logger().warn(f'재작업 확인 자세를 높이 {self.rework_look_min_height_m:.1f} m 이상에서 '
+                                   f'못 찾아 원래 후보로 다시 찾음: {error}')
+            return self._plan_look(goal_handle, rework=False)
         text = (f'확인 자세 도착: 카메라 높이 {plan.height_m:.1f} m, '
                 f'구역 {plan.coverage * 100:.0f}% 보일 예정')
+        if options is not self.look_options:
+            text += ' (2회차 이상: 카메라를 높이 듦)'
         if plan.coverage < self.look_options.min_coverage:
             text += ' (다 안 보임: 로봇을 옮기거나 구역을 나눠야 함)'
         return plan.path, float(plan.coverage), text

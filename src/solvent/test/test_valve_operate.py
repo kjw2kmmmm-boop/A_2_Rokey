@@ -274,3 +274,34 @@ def test_every_valve_plan_avoids_deck_tool_handles(valve_id):
         released = plan_operate(ARM, spec, base, HOME, HOME, spec.open_angle_rad, 0.0, DECK).stages[2][1][-1]
         _, fold = plan_shift_then_home(ARM, spec, base, released, HOME, 0.20, DECK)
         assert not _path_hits_deck(fold)
+
+
+def test_align_at_angle_keeps_the_measured_center():
+    """카메라 각도가 틀려도 토픽 각도로 맞추면 회전축이 실제 자리로 온다 (2026-12-21: 카메라 67°, 실제 89°)."""
+    from solvent.arm.valve_operate_plan import align_at_angle
+    spec = VALVES[LOW]
+    real = _moved(spec, (-0.10, 0.04, 0.0))
+    true_rad, wrong_rad = math.radians(89.0), math.radians(67.0)
+    center = lever_center_at(real, true_rad)
+    wrong = align_at_angle(spec, center, wrong_rad, OPTIONS)
+    right = align_at_angle(spec, center, true_rad, OPTIONS)
+    assert np.linalg.norm(right.pivot_m - real.pivot_m) < 1e-9
+    # 틀린 각도면 회전축이 1 cm 넘게 어긋난다
+    assert np.linalg.norm(wrong.pivot_m - real.pivot_m) > 0.01
+    assert np.allclose(lever_center_at(wrong, wrong_rad), center)
+    seen_arm_m = lever_center_at(real, true_rad) - real.pivot_m
+    found, angle = align_to_measurement(spec, center, seen_arm_m, OPTIONS)
+    assert np.allclose(found.pivot_m, align_at_angle(spec, center, angle, OPTIONS).pivot_m)
+
+
+@pytest.mark.parametrize('start_deg', [16.0, 23.0, 39.0, 53.0])
+def test_low_valve_closes_again_from_a_partial_angle(start_deg):
+    """덜 잠긴 각도(2026-12-21 실패 각도)에서 다시 잡고 0° 까지 돌리는 경로가 있고 탱크에 닿지 않는다."""
+    from solvent.arm.valve_operate_plan import side_spec
+    spec = side_spec(VALVES[LOW])
+    base = _base(spec)
+    gap = gap_function(ARM, base, obstacles(spec))
+    plan = plan_operate(ARM, spec, base, HOME, HOME, math.radians(start_deg), 0.0, OPTIONS)
+    for index, (_, path, _) in enumerate(plan.stages):
+        for a, b in zip(path[:-1], path[1:]):
+            assert min(gap(a + (b - a) * k / 10, index == 1) for k in range(11)) > 0.0

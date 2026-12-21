@@ -20,7 +20,7 @@ import yaml
 rclpy = pytest.importorskip('rclpy')
 from fake_valve_robot import FakeRobot, robot_pose  # noqa: E402
 from nav2_msgs.action import NavigateToPose  # noqa: E402
-from rclpy.action import ActionClient, ActionServer  # noqa: E402
+from rclpy.action import ActionClient, ActionServer, GoalResponse  # noqa: E402
 from rclpy.executors import MultiThreadedExecutor  # noqa: E402
 from solvent_interfaces.action import CloseValve  # noqa: E402
 
@@ -35,7 +35,9 @@ def _params(file_name: str, node: str) -> dict:
 
 def _run(valve_id: str, action: str, start_deg: float, camera: bool = True, place: str = '',
          navigate: bool = False, approach: str = 'side', mute: tuple = (0, 0.0), stuck_drives: int = 0,
-         extra: dict = None) -> tuple:
+         extra: dict = None, tank_shift_m: tuple = (0.04, -0.03, 0.0),
+         base_offset: tuple = (0.05, -0.03, 4.0), drive_base: bool = False,
+         lever_stop_deg: float = None, nav_rejects: int = 0) -> tuple:
     """(액션 결과, 가짜 로봇). 로봇은 정지점에서, 탱크는 설정 자리에서 벗어나 있다."""
     from solvent.arm.arm_control_node import ArmControlNode
     from rclpy.parameter import Parameter
@@ -52,10 +54,11 @@ def _run(valve_id: str, action: str, start_deg: float, camera: bool = True, plac
         spec = spec_at_place(spec, place, load_tank_places(data, specs))
     if approach == 'side' and not spec.is_top:
         spec = side_spec(spec)       # 노드와 같은 정지점 근처에 세운다
-    shift = np.array([0.04, -0.03, 0.0])
+    shift = np.array(tank_shift_m, float)
     real = replace(spec, **{item.name: getattr(spec, item.name) + shift for item in fields(spec)
                             if item.name in ('pivot_m', 'lever_center_m', 'grip_m', 'boxes_m')})
-    base = robot_pose(spec.stop[0] + 0.05, spec.stop[1] - 0.03, math.degrees(spec.stop[2]) + 4.0)
+    base = robot_pose(spec.stop[0] + base_offset[0], spec.stop[1] + base_offset[1],
+                      math.degrees(spec.stop[2]) + base_offset[2])
     rclpy.init(args=['--ros-args', *(part for name, value in params.items()
                                      for part in ('-p', f'arm_control_node:{name}:={_text(value)}'))],
                domain_id=90 + os.getpid() % 10)
@@ -63,10 +66,17 @@ def _run(valve_id: str, action: str, start_deg: float, camera: bool = True, plac
     robot.camera_on, robot.place = camera, place
     robot.mute_after, robot.mute_sec = mute
     robot.stuck_until_drives = stuck_drives
+    robot.drive_base = drive_base
+    robot.lever_stop_rad = None if lever_stop_deg is None else math.radians(lever_stop_deg)
     node = ArmControlNode()
     assert node.get_parameter('use_sim_time').type_ == Parameter.Type.BOOL
     client = ActionClient(robot, CloseValve, action)
-    robot.stops = []
+    robot.stops, robot.nav_asked = [], 0
+
+    def nav_goal(_request) -> GoalResponse:
+        """가짜 Nav2: 처음 nav_rejects 번은 활성화 전처럼 목표를 거절한다."""
+        robot.nav_asked += 1
+        return GoalResponse.REJECT if robot.nav_asked <= nav_rejects else GoalResponse.ACCEPT
 
     def drive(handle) -> NavigateToPose.Result:
         """가짜 Nav2: 목표를 적고, 처음(밸브 앞)은 조금 어긋나게, 다음은 정확히 옮긴다."""
@@ -78,7 +88,10 @@ def _run(valve_id: str, action: str, start_deg: float, camera: bool = True, plac
             robot.base = moved
         handle.succeed()
         return NavigateToPose.Result()
-    server = ActionServer(robot, NavigateToPose, node.nav_action_name, drive) if navigate else None
+    server = None
+    if navigate:
+        server = ActionServer(robot, NavigateToPose, node.nav_action_name, drive,
+                              goal_callback=nav_goal)
     executor = MultiThreadedExecutor(num_threads=6)
     for item in (robot, node):
         executor.add_node(item)
@@ -178,3 +191,50 @@ def test_gives_up_after_fold_retries():
     result, robot = _run(LOW, '/amr_control/close_valve', 90.0, navigate=True, stuck_drives=9, extra=fast)
     assert not result.success and '목표 자세에 도착하지 못함' in result.message
     assert robot._stuck and robot._drives == 2       # 처음 빼기 + 다시 접기 1번
+
+
+def test_reparks_to_the_measured_handle_when_the_arm_cannot_reach():
+    """
+    손잡이가 설정 자리에서 10 cm 넘게 벗어나 89° 손잡이에 손이 닿지 않으면, 벗어난 만큼 차체를 옮겨 다시 잰 뒤 잠근다.
+
+    2026-12-21 Isaac: 차체 위치 추정이 6 cm 어긋나 잰 손잡이가 (-9, +9) cm 벗어났고 경로가 없었다.
+    """
+    result, robot = _run(LOW, '/amr_control/close_valve', 89.0, navigate=True,
+                         tank_shift_m=(-0.092, 0.091, 0.0), base_offset=(0.0, 0.0, -2.0),
+                         drive_base=True)
+    assert result.success, result.message
+    assert abs(math.degrees(robot.angle)) < 10.0
+
+
+def test_lever_stopped_at_the_goal_still_counts_as_closed():
+    """레버가 목표 근처(3°)에서 막혀 팔이 덜 와도, 각도 토픽이 잠김이면 손을 놓고 성공한다 (2026-12-21 Isaac N_2)."""
+    fast = {'settle_timeout_sec': 1.0}
+    result, robot = _run(LOW, '/amr_control/close_valve', 90.0, lever_stop_deg=3.0, extra=fast)
+    assert result.success, result.message
+    assert not robot.held and abs(math.degrees(robot.angle) - 3.0) < 1.0
+
+
+def test_lever_stopped_far_from_the_goal_still_fails_holding():
+    """레버가 목표와 먼 곳(30°)에서 막히면 예전처럼 쥔 채 그 자리에서 멈추고 실패한다."""
+    fast = {'settle_timeout_sec': 1.0}
+    result, robot = _run(LOW, '/amr_control/close_valve', 90.0, lever_stop_deg=30.0, extra=fast)
+    assert not result.success and '목표 자세에 도착하지 못함' in result.message
+    assert robot.held
+
+
+def test_waits_for_nav2_to_accept_after_startup():
+    """Nav2 가 시작 직후 목표를 두 번 거절해도 다시 보내 잠근다 (2026-12-21 Isaac: bt_navigator 활성화 전)."""
+    fast = {'fine_park_timeout_sec': 1.0, 'nav_reject_wait_sec': 0.2}
+    result, robot = _run(LOW, '/amr_control/close_valve', 90.0, navigate=True, nav_rejects=2,
+                         extra=fast)
+    assert result.success, result.message
+    assert robot.nav_asked >= 3
+
+
+def test_gives_up_when_nav2_keeps_rejecting():
+    """계속 거절하면 nav_reject_retry_sec 뒤 실패하고 팔은 움직이지 않는다."""
+    fast = {'nav_reject_retry_sec': 0.5, 'nav_reject_wait_sec': 0.2}
+    result, robot = _run(LOW, '/amr_control/close_valve', 90.0, navigate=True, nav_rejects=99,
+                         extra=fast)
+    assert not result.success and '거절' in result.message
+    assert not robot.held

@@ -335,7 +335,7 @@ class CleanBridge:
             elif self._reconnected():
                 self._unlock_base()
                 self.progress, self.cleaned = 1.0, True
-                self.scenario.finish_by_mop()      # 밀대까지 끝났다: 줄 밖에 남은 칸도 지운다
+                self.scenario.finish_by_mop()      # 밀대까지 끝났다: 남은 칸 수를 알린다 (지우기는 설정)
                 self._go(DONE, f'두 도구 청소·반납 완료 ({cleaner.plan.duration_sec:.0f}초 경로)')
 
     def _reconnected(self) -> bool:

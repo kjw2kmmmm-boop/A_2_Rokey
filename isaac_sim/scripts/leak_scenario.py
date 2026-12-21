@@ -81,6 +81,9 @@ DROP_DEPOSIT_M = 0.00045
 # 흡입기가 남기는 얼룩의 넓이 비율은 two_tool_clean.EXTRACTOR_LEAVES (약 10%, 대걸레가 닦는다)
 MAX_CLEAN_STEPS = 25                          # 한 프레임에 돌리는 청소 step 상한 (jet_spill_live.advance 와 같음)
 MIN_AREA_M2 = 0.0025                          # RealSense 잡음 기준(0.002 m²)과 맞춰 미세 잔여 점도 정리
+# 대걸레 회차가 끝나면 도구가 안 닿은 칸까지 지울지. 끔(사용자 결정 2026-12-21): 남은 얼룩은 카메라 재확인 뒤
+# 다음 회차가 닦는다. 켜면 폭을 잘라 안 닦은 가장자리도 사라져 2회차가 생기지 않았다 (2026-12-21 Isaac S_3 1.0 m)
+MOP_CLEARS_LEFTOVER = False
 
 # 도구 치수: config/amr_control.yaml tcp_offset_m, config/clean_area.yaml 과 같다
 TCP_OFFSET_M = 0.19
@@ -561,13 +564,16 @@ class LeakScenario:
 
     def finish_by_mop(self) -> None:
         """
-        밀대까지 끝까지 돌았으면 남은 칸까지 지운다 (사용자 결정 2026-12-18: 밀대가 무조건 마무리).
+        밀대까지 끝까지 돌았을 때 부른다. 남은 칸 수를 알리고, MOP_CLEARS_LEFTOVER 일 때만 남은 칸까지 지운다.
 
-        밀대 줄은 카메라가 본 넓이로 정해져, 그 밖 가장자리의 칸 몇 개가 남아 누출이 끝나지 않을 수 있다.
+        밀대 줄은 카메라가 본 넓이로 정해져, 그 밖 가장자리의 칸이 남을 수 있다 (2026-12-18 에는 지웠다).
         """
         if self.controller is None:
             return
         left = int(np.count_nonzero(self.controller.model.h >= SPILL_THRESHOLD_M))
+        if not MOP_CLEARS_LEFTOVER:
+            print(f'[누출] 대걸레 끝: 남은 {left}칸은 그대로 둠 (재확인 뒤 다음 회차)')
+            return
         print(f'[누출] 대걸레 마무리: 남은 {left}칸까지 지움')
         self._clear()
 
