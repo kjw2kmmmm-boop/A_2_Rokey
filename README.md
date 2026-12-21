@@ -1,28 +1,204 @@
-# A_2_Rokey
+# 유류창고 자율 관리 로봇 (A_2_Rokey)
 
-ROS 2 Jazzy + Isaac Sim 기반 유류창고 자율 관리 로봇 (모바일 매니퓰레이터 + 리프트 로봇)
+폐유·유류 탱크(IBC) 창고에서 **탱크 운반과 주입을 자동으로 진행하고, 바닥에 누출이 생기면 스스로 멈춰 밸브를 잠그고 청소까지 하는** 다중 로봇 시스템입니다.
+ROS 2 Jazzy와 Isaac Sim 5.1로 만든 디지털 트윈에서 동작합니다.
 
-## 구조
+`ROS 2 Jazzy` `Isaac Sim 5.1` `Python 3.12` `Nav2` `OpenCV` `YOLO` `rosbridge`
+
+## 왜 만들었나
+
+유류창고에서 누출이 나면 사람이 직접 들어가 밸브를 잠그고 바닥을 닦아야 합니다. 미끄러짐, 유증기, 화재 위험이 있는 자리입니다.
+이 프로젝트는 **감지 → 차단 → 확인 → 청소 → 재확인**을 로봇이 맡고, 사람은 화면에서 상황을 보고 재개를 승인하도록 만들었습니다.
+
+## 주요 기능
+
+| 기능 | 내용 |
+|---|---|
+| 탱크 운반 | 지게차가 저장 칸의 IBC 탱크를 작업장으로 옮기고, 주입이 끝나면 제자리로 돌려놓습니다. |
+| 밸브 조작 | 모바일 매니퓰레이터가 탱크 위 밸브(주입)와 아래 밸브(배출)를 직접 돌립니다. |
+| 누출 감지 | CCTV 4대의 영상에서 바닥 누출을 찾고, 같은 자리에 1.5초 이상 보이면 누출로 확정합니다. |
+| 손목 카메라 확인 | 로봇이 다가가 손목의 RGB-D 카메라로 진짜 누출인지, 중심과 넓이가 얼마인지 다시 확인합니다. |
+| 청소와 재확인 | 습식 흡입기와 대걸레로 닦은 뒤 다시 확인합니다. 남아 있으면 처음을 포함해 최대 3회까지 청소합니다. |
+| 안전 관리 | 누출이 나면 공급을 끊고 로봇을 멈춥니다. 복구는 운영자가 승인해야 진행됩니다. |
+| 관제 화면 | 지도, 로봇·탱크·밸브 상태, 카메라 영상, 작업 제어, 비상정지를 웹에서 다룹니다. |
+
+## 동작 흐름
+
+```mermaid
+flowchart TD
+    subgraph N["정상 운영"]
+        A[지게차: 탱크를 작업장으로 운반] --> B[로봇: 위 밸브 열기]
+        B --> C[900 L 주입]
+        C --> D[공급 정지 확인 후 밸브 잠금]
+        D --> E[지게차: 탱크를 제자리로]
+    end
+    subgraph L["누출 대응"]
+        F[CCTV 누출 감지] --> G[공급 차단, 로봇 정지]
+        G --> H[로봇: 누출 탱크 밸브 잠금]
+        H --> I[누출 지점으로 접근]
+        I --> J{손목 카메라 확인}
+        J -- 누출 맞음 --> K[흡입, 닦기]
+        K --> M{깨끗한가?}
+        M -- "아니오 (최대 3회)" --> K
+    end
+    N -. 작업 중 누출 .-> F
+    M -- 예 --> O[운영자 승인]
+    O --> P[멈춘 작업 재개]
+    M -- 3회 모두 실패 --> Q[HOLD: 정지하고 사람을 기다림]
+```
+
+시간 초과나 통신 끊김처럼 판단할 수 없는 상황에서는 로봇을 멈추는 쪽을 선택합니다.
+
+## 시스템 구조
+
+```mermaid
+flowchart LR
+    subgraph ISAAC["Isaac Sim"]
+        W[창고, 탱크, 누출]
+        R[마스터 로봇, 지게차]
+        CAM[CCTV 4대, 손목 카메라, 라이다]
+    end
+    subgraph ROS["ROS 2 (src/solvent)"]
+        V["vision<br/>누출 감지, 손목 확인"]
+        T["task_manager<br/>작업 순서, 안전 단계, 누출 대응"]
+        NAV["nav<br/>Nav2 주행, 누출 접근"]
+        ARM["arm<br/>팔, 밸브, 청소"]
+        FAC["facility<br/>작업장, 지게차, 공급"]
+    end
+    UI["관제 화면 (frontend)"]
+    CAM -->|영상| V
+    V -->|누출 위치| T
+    T -->|이동 요청| NAV
+    T -->|밸브, 청소 요청| ARM
+    T -->|운반, 차단 요청| FAC
+    NAV -->|속도 명령| R
+    ARM -->|관절 목표| R
+    FAC <-->|브리지| W
+    UI <-->|rosbridge| T
+    CAM -->|web_video_server| UI
+```
+
+ROS 노드는 Isaac Sim 코드를 직접 불러오지 않고 토픽, 서비스, 액션으로만 통신합니다.
+
+| 폴더 | 대표 노드 | 역할 |
+|---|---|---|
+| `task_manager/` | `task_manager`, `leak_response` | 작업 배정과 안전 단계 관리, 누출 대응 순서 실행 |
+| `vision/` | `leak_detector`, `wrist_inspector` | CCTV 누출 감지, 손목 카메라 확인 |
+| `nav/` | `spill_approach`, `ridgeback_drive` | 누출 앞까지 주행, 차체 속도 제어 |
+| `arm/` | `amr_control`, `arm_control` | 밸브 조작, 팔 자세와 청소 동작 |
+| `facility/` | `isaac_bridge`, `fill_valve_coordinator` | 지게차·작업장 연결, 주입 밸브 순서 |
+
+## 로봇과 환경
+
+- **마스터 로봇**: Clearpath Ridgeback(전방향 이동 차체) + Doosan M0609(6축 팔) + OnRobot RG2(그리퍼) + RealSense D455(손목 카메라) + 2D 라이다. 습식 흡입기와 대걸레를 씁니다.
+- **리프트 로봇**: NVIDIA ForkliftB
+- **창고**: 12 × 7 m, IBC 탱크 8기, 주입 작업장 2곳(A, B), CCTV 4대
+- 시연 씬: [`isaac_sim/scenes/demo_final.usda`](isaac_sim/scenes/demo_final.usda)
+
+## 폴더 구조
 
 ```
 A_2_Rokey/
-├── src/                     # ROS 2 패키지 (colcon 빌드)
-│   ├── solvent_interfaces/  # msg / srv / action 정의
-│   └── solvent/             # 노드 (Python)
-│       ├── solvent/
-│       │   ├── arm/          # 로봇팔
-│       │   ├── nav/          # AMR 자율주행
-│       │   ├── vision/       # 인식 (누출, 오염 감지)
-│       │   ├── task_manager/ # 전체 작업 흐름 조율
-│       │   └── common/       # 공통 함수/상수 (노드 X)
-│       ├── launch/
-│       └── config/          # 파라미터 yaml
-├── frontend/                # 웹 UI
-├── db/                      # DB 스키마 (DB 종류 미정)
-└── isaac_sim/               # 시뮬레이션 씬, 에셋, 스크립트
+├── src/
+│   ├── solvent_interfaces/     # msg / srv / action 정의
+│   └── solvent/                # ROS 2 노드 (Python), launch, config, test
+├── isaac_sim/
+│   ├── scenes/  assets/        # 시뮬레이션 씬과 에셋
+│   ├── scripts/                # Isaac Sim 안에서 도는 스크립트
+│   └── tetete/                 # 전체 실행기 (start_all.py)
+├── frontend/                   # 웹 관제 화면 (HTML/JS, 빌드 불필요)
+├── db/                         # 이력 DB 스키마
+├── yolo_spill_dataset_2000/    # YOLO 학습용 합성 데이터셋
+└── docs/                       # 설계, 실행 문서
 ```
 
-## 왜 이렇게 나눴나
+## 설치
+
+Ubuntu 24.04와 ROS 2 Jazzy가 필요합니다. 로봇까지 움직이려면 Isaac Sim 5.1과 NVIDIA GPU가 있어야 합니다.
+
+```bash
+git clone https://github.com/kjw2kmmmm-boop/A_2_Rokey.git
+cd A_2_Rokey
+source /opt/ros/jazzy/setup.bash
+sudo apt install ros-jazzy-rosbridge-suite ros-jazzy-web-video-server
+rosdep install --from-paths src --ignore-src -y
+colcon build --symlink-install      # 반드시 저장소 루트에서
+source install/setup.bash
+```
+
+## 실행
+
+### 1. 화면만 보기 (ROS, Isaac Sim 불필요)
+
+```bash
+python3 frontend/tools/serve.py
+```
+
+브라우저에서 `http://localhost:8000/?mock=1`을 열면 가짜 데이터로 화면을 볼 수 있습니다.
+
+### 2. 가짜 로봇으로 흐름 보기 (Isaac Sim 불필요)
+
+터미널마다 `source install/setup.bash`를 먼저 실행합니다.
+
+```bash
+ros2 launch solvent leak_response.launch.py                      # 터미널 1
+ros2 launch rosbridge_server rosbridge_websocket_launch.xml      # 터미널 2
+python3 frontend/tools/serve.py                                  # 터미널 3 → http://localhost:8000
+```
+
+### 3. Isaac Sim으로 전체 실행 (PC 한 대)
+
+1. Isaac Sim 5.1을 켜고 `Window → Extensions`에서 `isaacsim.code_editor.vscode`를 켭니다. 지게차 에셋을 내려받으므로 인터넷이 필요합니다.
+2. 저장소 루트에서 실행합니다. 씬, Nav2, 노드, 화면이 함께 켜지며 `Ctrl+C`로 끝냅니다.
+
+```bash
+python3 isaac_sim/tetete/start_all.py --isaac 127.0.0.1 --forklift
+```
+
+PC 여러 대로 나눠 실행하려면 [노트북 3대 구성](docs/three-laptop-setup.md)을 따릅니다.
+
+### 누출 만들어 보기
+
+2번이나 3번으로 켠 뒤 화면의 **작업 제어 → 작업 시작 → 누출 시험**에서 탱크를 고르면, 누출이 생기고 대응 과정이 화면에 표시됩니다.
+
+## 테스트
+
+```bash
+colcon test --packages-select solvent && colcon test-result --verbose
+cd isaac_sim/scripts && python3 -m pytest tests -q
+```
+
+## 개선 결과
+
+모두 Isaac Sim 시뮬레이션 기준입니다.
+
+| 항목 | 이전 | 이후 |
+|---|---|---|
+| 누출 확정에 필요한 시간 | 3.0초 | 1.5초 |
+| 탱크를 내려놓는 위치 오차 | 약 10 cm | 0.9 cm 이내 |
+| 저장 칸 정위치 안착 | 9회 중 0회 | 3회 중 3회 |
+| 시뮬레이션 속도 | 17 FPS | 26.5 FPS |
+
+## 현재 한계
+
+- 실제 로봇이 아닌 시뮬레이션에서만 확인했습니다.
+- 주입 배관 연결과 주입량은 물리 계산이 아니라 모의 신호입니다.
+- 기본 누출 감지는 색을 기준으로 검은 누출을 찾습니다. 합성 이미지 2,000장으로 학습한 YOLO 분할 모델은 아직 기본 실행에 연결되어 있지 않습니다.
+- 이력은 조회 기능과 DB 스키마까지 있으며, 운영 기록을 자동으로 저장하는 노드는 아직 포함되어 있지 않습니다.
+
+## 문서
+
+- [노트북 3대 구성 실행법](docs/three-laptop-setup.md)
+- [ROS 인터페이스 초안](docs/ros-interface-draft.md)
+- [관제 화면 안내](frontend/README.md)
+- [손목 카메라 누출 확인](leak_inspect.md)
+- [DB 요구사항](db.md)
+- [AI 작업 규칙](AGENTS.md)
+
+<details>
+<summary>폴더를 나눈 이유, 노드·인터페이스 추가 방법, .gitignore, AI 작업 규칙</summary>
+
+### 왜 이렇게 나눴나
 
 - **solvent_interfaces 분리**: msg/srv/action은 CMake 패키지에서만 생성되고, `solvent`는 Python 패키지라서 분리했습니다. 노드, 프론트, Isaac Sim이 같이 쓰는 공통 약속입니다.
 - **frontend / db / isaac_sim은 src 밖**: ROS 패키지가 아니라서 src 밖에 뒀습니다. frontend는 npm으로 빌드하고, isaac_sim은 Isaac 전용 Python으로 실행합니다. src 안에 있으면 colcon이 불필요한 파일까지 탐색해서 빌드가 느려지거나 꼬일 수 있습니다.
@@ -34,7 +210,7 @@ A_2_Rokey/
   - 프론트엔드: `frontend/js/common/` — `dom`, `freshness`(신호 끊김 배지), `geometry`, `format`
 - **DB (종류 미정: SQLite / MySQL 등 검토 중)**: 이력 기록용입니다. 로봇 제어는 ROS 토픽/액션으로 바로 하고, DB에는 `db_node`가 기록만 합니다.
 
-## 규칙
+### 규칙
 
 - **인터페이스 추가**: `msg/`, `srv/`, `action/`에 파일만 넣으면 됩니다(CMake 수정 불필요). 파일 이름은 `LeakEvent.msg`처럼 CamelCase로 씁니다.
 - **노드 추가**: 기능 폴더에 `*_node.py`를 만들고 `setup.py`의 `console_scripts`에 등록합니다.
@@ -45,7 +221,7 @@ A_2_Rokey/
 - **수치(속도, 좌표, 임계값 등)는 코드 대신 `config/*.yaml`에** 둡니다. 노드에서는 `declare_parameter`로 읽습니다.
 - **DB에 직접 쓰는 건 `db_node`만** 합니다. 다른 노드는 토픽이나 서비스로 요청합니다(DB 접근 창구를 하나로 모아 충돌과 중복 코드를 막음).
 
-## .gitignore
+### .gitignore
 
 자동으로 생성되는 것, 큰 파일, 비밀 정보는 올리지 않습니다.
 
@@ -57,47 +233,4 @@ GitHub은 100MB 넘는 파일을 받지 않습니다. 큰 에셋(USD, 모델)은
 
 `.gitkeep`은 빈 폴더를 git에 올리기 위한 빈 파일입니다.
 
-## 빌드
-
-```bash
-cd ~/project3/A_2_Rokey        # 반드시 루트에서
-source /opt/ros/jazzy/setup.bash
-rosdep install --from-paths src --ignore-src -y
-colcon build --symlink-install
-source install/setup.bash
-```
-
-`requirements.txt`는 pip로만 설치할 수 있는 라이브러리 목록입니다. 아직 비어 있습니다.
-Ubuntu 24.04는 그냥 `pip install`을 막아 두었기 때문에, 목록이 생기면 설치 방법을 팀에서 정해 여기에 적습니다.
-
-## 누출 대응 실행
-
-```bash
-ros2 launch solvent leak_response.launch.py                # 가짜 로봇: Isaac 없이 흐름·화면 시험
-ros2 launch solvent leak_response.launch.py robot:=real    # Isaac 로봇: Nav2 와 isaac_sim/scripts/leak_scenario.py 를 먼저 켠다
-ros2 launch rosbridge_server rosbridge_websocket_launch.xml
-
-ros2 launch solvent leak_response_isaac.launch.py          # Isaac 로봇 + Nav2·RViz·rosbridge·카메라 영상·화면까지 한 번에
-```
-
-화면(`frontend/README.md`)의 **작업 제어 → 작업 시작 → 누출 시험**에서 탱크를 골라 누출을 만듭니다. 흐름 설명은 `launch/leak_response.launch.py`와 `task_manager/leak_response_node.py` 맨 위에 있습니다.
-
----
-
-## AI 작업 규칙
-
-AI로 코드를 작성할 때 따라야 할 규칙은 **[AGENTS.md](AGENTS.md)**에 있습니다.
-
-- 비슷한 기능이 `common/`이나 다른 폴더에 있으면 새로 만들기 전에 먼저 묻습니다.
-- 바뀔 가능성이 높은 값은 `config/*.yaml`로 뺄지 제안합니다.
-- 다른 사람의 코드, 인터페이스, 토픽에 영향이 있으면 수정하기 전에 묻습니다.
-- 안전(fail-safe), 타임아웃, 로깅, 테스트 같은 현업 기준을 지킵니다.
-- 작업 후에는 변경 파일, 영향 범위, 검증 결과, 놓친 부분을 보고합니다.
-
-| AI 도구 | 적용 방법 |
-|---|---|
-| Claude Code | `CLAUDE.md`를 자동으로 읽습니다 (README와 AGENTS.md를 불러옴). |
-| Codex, Cursor, Antigravity | `AGENTS.md`를 자동으로 읽습니다. (Antigravity는 최신 버전으로 업데이트) |
-| ChatGPT 등 웹 채팅 | `AGENTS.md` 내용을 복사해서 첫 메시지에 붙여 넣습니다. |
-
-저장소 **루트 폴더**(`A_2_Rokey/`)를 열고 작업해야 자동으로 읽습니다. 처음에 "이 프로젝트 규칙 요약해줘"라고 물어서 적용됐는지 확인하세요.
+</details>
